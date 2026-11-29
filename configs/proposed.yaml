@@ -88,7 +88,7 @@ train:
     semantic_top_quota: 2
     semantic_context_quota: 2
     relational_pair_mining: true  # Same-ID pair mining for all four query types.
-    warmup_epochs: 6
+    warmup_epochs: 8
     refresh_every_epochs: 4
     pool_size: 128
     partial_id_quota: 6
