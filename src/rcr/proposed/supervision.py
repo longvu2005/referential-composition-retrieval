@@ -301,9 +301,9 @@ def prepare_train_supervision(cfg):
 
     cache_paths(cfg)
     data_cfg = cfg["data"]
-    cache_file = cfg.get("cache", {}).get("supervision_cache")
+    cache_file = cfg.get("cache", {}).get("supervision_file")
     if cache_file is None:
-        raise ValueError("prepare-supervision requires cache.supervision_cache")
+        raise ValueError("prepare-supervision requires cache.supervision_file")
     data = load_rcr_data(data_cfg["final_dir"], data_cfg["image_root"])
     cache = DetectionCache(data_cfg["detection_cache"])
     cache.check_config(cfg["detector"])

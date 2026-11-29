@@ -43,10 +43,10 @@ def gallery_cache_options(cfg: dict) -> dict:
     """Use the same joined cache paths and memory limits in train and retrieval."""
     data, cache = cfg["data"], cfg.get("cache", {})
     return {
-        "root": data["fafa_image_cache"],
+        "root": data["person_image_cache"],
         "scene_root": data.get("scene_cache"),
         "detection_root": data["detection_cache"],
-        "query_root": data.get("fafa_query_cache"),
+        "query_root": data.get("person_query_cache"),
         "lru_mib": cache.get("lru_mib", 0),
         "native_lru_mib": cache.get("native_lru_mib", 0),
         "mmap_shards": cache.get("mmap_shards", False),
@@ -130,7 +130,7 @@ class GalleryCache:
                 "rebuild FAFA caches after separating detections"
             )
         if index.get("layout") == "persons":
-            raise ValueError("old FAFA person cache; rebuild data.fafa_image_cache")
+            raise ValueError("old FAFA person cache; rebuild data.person_image_cache")
         if index.get("layout") == "fafa" and not separated:
             if scene_root is None:
                 raise ValueError("FAFA person cache requires data.scene_cache")

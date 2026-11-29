@@ -429,8 +429,8 @@ def inputs(tmp_path):
     for key in (
         "detection_cache",
         "scene_cache",
-        "fafa_image_cache",
-        "fafa_query_cache",
+        "person_image_cache",
+        "person_query_cache",
     ):
         cfg["data"][key] = str(tmp_path / key)
     paths = {}
@@ -601,8 +601,8 @@ def test_fafa_and_queries_are_independent_of_scene_but_bind_exact_detections(
         fafa.finish_fafa_cache(changed, stage="fafa-image")
     # Real cache orchestration runs with no scene files present.
     fafa.finish_fafa_cache(cfg)
-    image_root = Path(cfg["data"]["fafa_image_cache"])
-    query_root = Path(cfg["data"]["fafa_query_cache"])
+    image_root = Path(cfg["data"]["person_image_cache"])
+    query_root = Path(cfg["data"]["person_query_cache"])
     before = [
         p.read_bytes() for p in (image_root / "index.pt", query_root / "index.pt")
     ]

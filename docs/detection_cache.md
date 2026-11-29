@@ -7,9 +7,9 @@ Set their paths in [configs/proposed.yaml](../configs/proposed.yaml).
 | --- | --- |
 | `data.detection_cache` | Ordered person boxes and image sizes |
 | `data.scene_cache` | Scene and global image features |
-| `data.fafa_image_cache` | Person features and native target tokens |
-| `data.fafa_query_cache` | Text-conditioned query features |
-| `cache.supervision_cache` | Separate train annotation alignment |
+| `data.person_image_cache` | Person features and native target tokens |
+| `data.person_query_cache` | Text-conditioned query features |
+| `cache.supervision_file` | Separate train annotation alignment |
 
 The four feature directories must be distinct. Configure the raw image path and
 person encoder environment before extraction.

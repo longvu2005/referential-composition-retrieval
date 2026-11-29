@@ -1050,7 +1050,7 @@ def test_configured_grid_matches_official_replay_with_fixed_tail(
             source, **{key: row[key] for key in CALIBRATED_RETRIEVAL_KEYS}
         )
         result = evaluate_retrieval_output(
-            data, samples, direct, cfg["candidate_ks"], split="val"
+            data, samples, direct, cfg["evaluation"]["candidate_ks"], split="val"
         )
         assert {
             key: row[key] for key in selection_metrics(result)
@@ -1320,7 +1320,11 @@ def test_offline_calibration_selects_and_freezes_without_checkpoint_or_caches(
     ):
         assert selected["retrieval"][key] == best[key] == expected["score_config"][key]
         assert selected["selected_retrieval"][key] == best[key]
-    assert selected["candidate_ks"] == cfg["candidate_ks"] == [1, 2]
+    assert (
+        selected["evaluation"]["candidate_ks"]
+        == cfg["evaluation"]["candidate_ks"]
+        == [1, 2]
+    )
     assert all("candidate_recall_2" in row for row in rows)
     source = sources[paths.index(Path(best["score_source"]))]
     assert torch.equal(expected["rankings"], source["rankings"])
@@ -1539,7 +1543,7 @@ main(['calibrate', '--config', sys.argv[1]])
     selected = yaml.safe_load(
         (Path(settings["output_dir"]) / "selected.yaml").read_text()
     )
-    assert selected["candidate_ks"] == cfg["candidate_ks"]
+    assert selected["evaluation"]["candidate_ks"] == cfg["evaluation"]["candidate_ks"]
     assert (
         selected["selected_checkpoint_sha256"]
         == source["provenance"]["checkpoint_sha256"]
@@ -1553,7 +1557,7 @@ def test_standalone_retrieve_save_evaluate_and_ranking_only_evaluation(
     saved_pipeline,
 ):
     cfg, data, scale = saved_pipeline
-    cfg["candidate_ks"] = [1]
+    cfg["evaluation"]["candidate_ks"] = [1]
     torch.use_deterministic_algorithms(False)
     output = retrieve.retrieve(cfg)
     assert torch.are_deterministic_algorithms_enabled()

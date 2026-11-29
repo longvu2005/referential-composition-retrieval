@@ -95,11 +95,11 @@ def resume_signature(cfg, data, cache, device, amp) -> dict:
         "image_root",
         "detection_cache",
         "scene_cache",
-        "fafa_image_cache",
-        "fafa_query_cache",
+        "person_image_cache",
+        "person_query_cache",
     ):
         config["data"].pop(key, None)
-    config.get("cache", {}).pop("supervision_cache", None)
+    config.get("cache", {}).pop("supervision_file", None)
     package = Path(__file__).resolve().parents[1]
     files = {
         str(path.relative_to(package)): sha256_file(path)

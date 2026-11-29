@@ -19,7 +19,12 @@ import yaml
 from torch import nn
 from transformers import CLIPTextConfig, CLIPTextModelWithProjection
 
-from rcr.common.config import override_config, validate_training_schedule
+from rcr.common.config import (
+    RENAMED_KEYS,
+    load_config,
+    override_config,
+    validate_training_schedule,
+)
 from rcr.common.io import sha256_file
 from rcr.common.runtime import configure_determinism, resolve_device
 from rcr.evaluation.runner import evaluate_run
@@ -187,7 +192,7 @@ def test_training_warmup_and_validation_selected_checkpoint(
     assert "training_state" not in saved
     assert last["training_state"]["progress"]["epoch"] == 3
     assert last["training_state"]["progress"]["phase"] == "epoch_end"
-    cache_path = Path(cfg["cache"]["supervision_cache"])
+    cache_path = Path(cfg["cache"]["supervision_file"])
     supplemental = json.loads(cache_path.read_text())["supplemental_identities"]
     assert supplemental == {image: ["p1"] for image in ("q", "a", "n")}
     assert wandb_run.finished
@@ -552,7 +557,7 @@ def test_training_validation_matches_run_with_the_same_parameters(
     cfg, cache, _, _ = tiny_training_run
     if use_lora:
         _enable_text_lora(cfg, monkeypatch)
-    cfg["candidate_ks"] = [1]
+    cfg["evaluation"]["candidate_ks"] = [1]
     checkpoint = training.train(cfg)
     data = training.load_rcr_data(None)
     monkeypatch.setattr(retrieve, "load_rcr_data", lambda *args: data)
@@ -1532,10 +1537,10 @@ def test_partial_sampling_keeps_gt_masks_and_prefetch_mined_provenance(tiny_rank
     assert {sampled.images[0][i] for i in rejected} == {"a", "n", "vq", "vn"}
 
 
-@pytest.mark.parametrize("rejection_loss_mode", ["softplus", "hinge"])
+@pytest.mark.parametrize("context_rejection_mode", ["softplus", "hinge"])
 @pytest.mark.parametrize("variant", ["both", "semantic", "rejection"])
 def test_train_runs_mining_and_validation_after_warmup(
-    tiny_training_run, monkeypatch, variant, rejection_loss_mode
+    tiny_training_run, monkeypatch, variant, context_rejection_mode
 ):
     cfg, cache, wandb, _ = tiny_training_run
     data = training.load_rcr_data(None)
@@ -1562,7 +1567,7 @@ def test_train_runs_mining_and_validation_after_warmup(
     rejection_weight = 0.2 if variant != "semantic" else 0
     cfg["loss"].update(
         context_rejection_weight=rejection_weight,
-        rejection_loss_mode=rejection_loss_mode,
+        context_rejection_mode=context_rejection_mode,
     )
     mine, observed = training.mine_hard_negatives, []
     hinge_calls = []
@@ -1587,7 +1592,7 @@ def test_train_runs_mining_and_validation_after_warmup(
     ]
     assert len(observed) == 2
     assert len(hinge_calls) == (
-        2 if rejection_loss_mode == "hinge" and rejection_weight else 0
+        2 if context_rejection_mode == "hinge" and rejection_weight else 0
     )
     assert all(
         pools["train"].get("identity", []) == (["n"] if rejection_weight else [])
@@ -1634,7 +1639,7 @@ def test_train_runs_mining_and_validation_after_warmup(
     saved = torch.load(checkpoint, weights_only=True)
     assert saved["config"]["method"] == "proposed"
     assert saved["config"]["loss"]["context_rejection_weight"] == rejection_weight
-    assert saved["config"]["loss"]["rejection_loss_mode"] == rejection_loss_mode
+    assert saved["config"]["loss"]["context_rejection_mode"] == context_rejection_mode
     assert saved["config"]["retrieval"]["context_weight"] == 0.1
     assert wandb.finished
 
@@ -1737,8 +1742,8 @@ def test_rejection_hinge_empty_pairs_backward(positive, valid):
 
 @pytest.mark.parametrize("mode", ["invalid", "HINGE", "", None, True, 1, []])
 def test_loss_settings_reject_invalid_rejection_modes(mode):
-    with pytest.raises(ValueError, match="loss.rejection_loss_mode"):
-        losses.loss_settings({"rejection_loss_mode": mode})
+    with pytest.raises(ValueError, match="loss.context_rejection_mode"):
+        losses.loss_settings({"context_rejection_mode": mode})
 
 
 def test_semantic_gradient_uses_detached_base_margin(objective_batch, monkeypatch):
@@ -1779,10 +1784,10 @@ def test_legacy_rejection_mode_matches_explicit_softplus(objective_batch):
     model, batch = objective_batch
     batch["hard_identity_negative_mask"][0, 2] = True
     legacy = {**_only_loss("context"), "context_rejection_weight": 0.5}
-    legacy.pop("rejection_loss_mode")
+    legacy.pop("context_rejection_mode")
     resolved = losses.loss_settings(legacy)
-    explicit = losses.loss_settings({**legacy, "rejection_loss_mode": "softplus"})
-    assert resolved == explicit and resolved["rejection_loss_mode"] == "softplus"
+    explicit = losses.loss_settings({**legacy, "context_rejection_mode": "softplus"})
+    assert resolved == explicit and resolved["context_rejection_mode"] == "softplus"
     reference, reference_parts = compute_loss(model, batch, (2, 2), **explicit)
     reference_grad = torch.autograd.grad(reference, batch["target_persons"])[0]
     for settings in (legacy, resolved):
@@ -1829,7 +1834,7 @@ def test_context_hinge_reuses_scores_and_detaches_binding_and_coverage(
         (2, 2),
         **{
             **_only_loss("context"),
-            "rejection_loss_mode": "hinge",
+            "context_rejection_mode": "hinge",
             "context_rejection_weight": 0.5,
             "context_temperature": temperature,
         },
@@ -2039,7 +2044,7 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
     settings = {
         **_only_loss("context"),
         "context_rejection_weight": 0.5,
-        "rejection_loss_mode": mode,
+        "context_rejection_mode": mode,
     }
     baseline, before = compute_loss(model, batch, (2, 2), **settings)
     filtered, after = compute_loss(
@@ -2413,9 +2418,9 @@ def test_context_recovery_adds_only_missing_pairs_and_keeps_each_route_gradient(
     assert recovered_scores.grad[0, 1] == 0 and recovered_scores.grad[0, 2] > 0
 
 
-@pytest.mark.parametrize("rejection_loss_mode", ["softplus", "hinge"])
+@pytest.mark.parametrize("context_rejection_mode", ["softplus", "hinge"])
 def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
-    tiny_training_run, monkeypatch, rejection_loss_mode
+    tiny_training_run, monkeypatch, context_rejection_mode
 ):
     cfg, cache, _, _ = tiny_training_run
     data = training.load_rcr_data(None)
@@ -2443,8 +2448,8 @@ def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
     cfg["evaluation"]["enabled"] = cfg["wandb"]["enabled"] = False
     cfg["loss"]["context_rejection_weight"] = 0.5
     cfg["loss"]["context_swap_weight"] = 0.0
-    assert cfg["loss"]["rejection_loss_mode"] == "hinge"
-    cfg["loss"]["rejection_loss_mode"] = rejection_loss_mode
+    assert cfg["loss"]["context_rejection_mode"] == "hinge"
+    cfg["loss"]["context_rejection_mode"] = context_rejection_mode
     assert cfg["loss"]["context_swap_weight"] == 0
     assert cfg["retrieval"]["coverage_weight"] == 0.04
     assert cfg["retrieval"]["context_weight"] == 0.1
@@ -2454,7 +2459,7 @@ def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
     schedule, mining = [], []
 
     def observe(*args, **settings):
-        assert settings["rejection_loss_mode"] == rejection_loss_mode
+        assert settings["context_rejection_mode"] == context_rejection_mode
         schedule.append(
             (
                 settings["context_weight"],
@@ -3178,7 +3183,7 @@ def test_incompatible_resume_leaves_run_untouched(
     [
         ("train.sampling.partial_id_quota", 7),
         ("train.sampling.rejection_mining_context_weight", 0.006),
-        ("loss.rejection_loss_mode", "softplus"),
+        ("loss.context_rejection_mode", "softplus"),
         ("loss.context_verify_members", False),
         ("loss.context_recover_members", False),
         ("model.context_person_tokens", False),
@@ -3201,6 +3206,20 @@ def test_changed_training_settings_require_a_new_run(
     assert sha256_file(path) == digest
     with pytest.raises(FileExistsError, match="new output.dir"):
         training.train(cfg)
+
+
+@pytest.mark.parametrize("old,new", sorted(RENAMED_KEYS.items()))
+def test_config_with_a_renamed_key_is_rejected(tmp_path, old, new):
+    cfg = load_config("configs/proposed.yaml")
+    *parents, name = old.split(".")
+    section = cfg
+    for part in parents:
+        section = section[part]
+    section[name] = "stale"
+    path = tmp_path / "stale.yaml"
+    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match=f"{old} was renamed to {new}"):
+        load_config(path)
 
 
 def test_resume_accepts_changed_checkpoint_cadence(tiny_training_run, monkeypatch):
@@ -3237,7 +3256,6 @@ def test_training_lock_rejects_another_writer_and_releases_after_failure(tmp_pat
     ],
 )
 def test_resume_survives_a_new_process_and_hash_seed(tmp_path, device):
-    from rcr.common.config import load_config
 
     root = Path(__file__).resolve().parents[1]
     base = tmp_path / "base.json"

@@ -17,7 +17,7 @@ from rcr.proposed.nn.encoders import check_clip_config
 
 
 def load_fafa_config(cfg: dict) -> dict:
-    path = Path(cfg["person_encoder"]["fafa_config"])
+    path = Path(cfg["person_encoder"]["config"])
     return load_config(path)
 
 
@@ -74,8 +74,8 @@ def check_cache_config(
         raise ValueError("cache detector differs from config")
     if person_backend == "fafa":
         if cache.native is None:
-            raise ValueError("build a FAFA image cache in data.fafa_image_cache")
-        native_path = cfg["person_encoder"].get("fafa_config")
+            raise ValueError("build a FAFA image cache in data.person_image_cache")
+        native_path = cfg["person_encoder"].get("config")
         if native_path is None or not Path(native_path).is_file():
             return  # Cache-only train/retrieve uses the recorded native provenance.
         native_cfg = load_fafa_config(cfg)
@@ -115,7 +115,7 @@ def check_query_text_config(cache: GalleryCache, cfg: dict) -> None:
     """
     if cache.native.metadata.get("version") != NATIVE_VERSION:
         return
-    path = cfg.get("person_encoder", {}).get("fafa_config")
+    path = cfg.get("person_encoder", {}).get("config")
     if path is None or not Path(path).is_file():
         return
     if cache.native.text_policy != text_policy(load_config(path)):
@@ -141,11 +141,16 @@ def cache_paths(cfg: dict) -> tuple[Path, Path, Path, Path]:
         )
     if "cache" in data or "native_cache" in data:
         raise ValueError(
-            "replace data.cache/data.native_cache with data.fafa_image_cache and "
-            "data.fafa_query_cache, and add data.detection_cache; "
+            "replace data.cache/data.native_cache with data.person_image_cache and "
+            "data.person_query_cache, and add data.detection_cache; "
             "rebuild FAFA features for the separated crop contract"
         )
-    keys = ("detection_cache", "scene_cache", "fafa_image_cache", "fafa_query_cache")
+    keys = (
+        "detection_cache",
+        "scene_cache",
+        "person_image_cache",
+        "person_query_cache",
+    )
     missing = [key for key in keys if key not in data]
     if missing:
         raise ValueError(f"separated caches require data keys: {', '.join(missing)}")

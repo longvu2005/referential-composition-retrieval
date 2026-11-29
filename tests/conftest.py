@@ -110,10 +110,10 @@ def tiny_training_run(tmp_path, monkeypatch):
         "image_root": "unused",
         "scene_cache": "unused-scene",
         "detection_cache": "unused-detections",
-        "fafa_image_cache": "unused-fafa-images",
-        "fafa_query_cache": "unused-fafa-queries",
+        "person_image_cache": "unused-person-images",
+        "person_query_cache": "unused-person-queries",
     }
-    cfg["cache"]["supervision_cache"] = str(tmp_path / "supervision.json")
+    cfg["cache"]["supervision_file"] = str(tmp_path / "supervision.json")
     cfg["runtime"]["device"] = "cpu"
     cfg["model"].update(dim=6, identity_dim=6, state_dim=4, num_heads=2, geo_dim=4)
     cfg["train"].update(
@@ -126,7 +126,7 @@ def tiny_training_run(tmp_path, monkeypatch):
     cfg["retrieval"].update(
         top_m=2, fine_batch_size=1, identity_batch_size=2, coarse_batch_size=2
     )
-    cfg["candidate_ks"] = [1, 2]
+    cfg["evaluation"]["candidate_ks"] = [1, 2]
     cfg["output"]["dir"] = str(tmp_path / "run")
     return cfg, cache, wandb_run, wandb_init
 
@@ -216,7 +216,7 @@ def saved_pipeline(tmp_path, monkeypatch):
         top_m=2, fine_batch_size=1, identity_batch_size=2, coarse_batch_size=2
     )
     cfg["runtime"]["device"] = "cpu"
-    cfg["candidate_ks"] = [1, 2]
+    cfg["evaluation"]["candidate_ks"] = [1, 2]
     cfg["output"]["dir"] = str(tmp_path / "run")
     cfg["checkpoint"] = str(tmp_path / "checkpoint.pt")
     model = RCRModel.from_config(

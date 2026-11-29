@@ -369,7 +369,7 @@ def test_lazy_scenes_load_only_eligible_pairs_once_outside_checkpoint(
     settings = losses.loss_settings(
         {
             "context_rejection_weight": 0.5 if enabled else 0.0,
-            "rejection_loss_mode": rejection if enabled else "softplus",
+            "context_rejection_mode": rejection if enabled else "softplus",
         }
     )
     expected, _ = losses.compute_loss(reference, expected_batch, (2, 2), **settings)

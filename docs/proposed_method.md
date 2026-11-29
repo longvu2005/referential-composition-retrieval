@@ -209,13 +209,13 @@ Rejection and optional direction swaps retain predicted assignments. Ordinary
 retrieval and mining also retain predicted ownership and matching. Recovery
 therefore addresses missing training comparisons, not inference matching errors.
 
-`loss.rejection_loss_mode=softplus` retains the baseline rejection objective:
+`loss.context_rejection_mode=softplus` retains the baseline rejection objective:
 
 ```text
 L_rej = retrieval_loss(F / tau_c, P, (P | N) & (C > 0))
 ```
 
-The supplied experiment uses `loss.rejection_loss_mode=hinge`. For each Full
+The supplied experiment uses `loss.context_rejection_mode=hinge`. For each Full
 Positive `p` and mined wrong-ID negative `n`, both with `C > 0`, it computes:
 
 ```text

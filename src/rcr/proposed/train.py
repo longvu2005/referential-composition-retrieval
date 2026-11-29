@@ -119,7 +119,6 @@ def _wandb_run(cfg, output, cache, num_train_samples, num_val_samples, progress)
             "optimizer",
             "loss",
             "retrieval",
-            "candidate_ks",
         )
     }
     tracked_config.update(
@@ -464,7 +463,7 @@ def _train(cfg, output, resumed):
     supervision = TrainSupervision(
         data,
         cache,
-        cache_file=cache_cfg.get("supervision_cache"),
+        cache_file=cache_cfg.get("supervision_file"),
     )
     identity_settings = cfg["train"]["identity_sampling"]
     use_extra_identities = (

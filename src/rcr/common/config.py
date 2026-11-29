@@ -1,4 +1,7 @@
-"""Plain YAML loading and explicit dotted overrides; no config inheritance."""
+"""Plain YAML configs: loading, dotted overrides and shared setting checks.
+
+There is no config inheritance; each experiment file is complete.
+"""
 
 import math
 from copy import deepcopy
@@ -8,14 +11,38 @@ import yaml
 
 from rcr.proposed.contracts import CALIBRATION_PARAMETERS
 
+# Renamed or moved keys. Files that still use an old name are rejected, because
+# reading them with defaults would silently change paths, checks or metrics.
+RENAMED_KEYS = {
+    "data.fafa_image_cache": "data.person_image_cache",
+    "data.fafa_query_cache": "data.person_query_cache",
+    "person_encoder.fafa_config": "person_encoder.config",
+    "cache.supervision_cache": "cache.supervision_file",
+    "loss.rejection_loss_mode": "loss.context_rejection_mode",
+    "candidate_ks": "evaluation.candidate_ks",
+}
+
+
+def reject_renamed_keys(cfg: dict, source: str | Path) -> None:
+    """Fail on a key from ``RENAMED_KEYS`` and name its replacement."""
+    for old, new in RENAMED_KEYS.items():
+        *parents, name = old.split(".")
+        section = cfg
+        for part in parents:
+            section = section.get(part) if isinstance(section, dict) else None
+        if isinstance(section, dict) and name in section:
+            raise ValueError(f"{source}: {old} was renamed to {new}")
+
 
 def load_config(path: str | Path) -> dict:
+    """Read one YAML mapping and reject keys that were renamed."""
     try:
         cfg = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except yaml.YAMLError as error:
         raise ValueError(f"{path}: invalid YAML: {error}") from error
     if not isinstance(cfg, dict):
         raise ValueError(f"{path}: config must be a YAML mapping")
+    reject_renamed_keys(cfg, path)
     return cfg
 
 
@@ -42,6 +69,7 @@ def override_config(cfg: dict, overrides: dict) -> dict:
 
 
 def parse_overrides(items: list[str]) -> dict:
+    """Parse command-line ``KEY=VALUE`` items; each value is read as YAML."""
     overrides = {}
     for item in items:
         key, separator, value = item.partition("=")

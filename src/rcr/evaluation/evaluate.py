@@ -31,7 +31,7 @@ _RANK_BLOCK = 4096
 
 def candidate_cutoffs(cfg: dict) -> list[int]:
     """Candidate-recall cutoffs: the configured ks plus the retrieval shortlist."""
-    cutoffs = set(cfg.get("candidate_ks", (500,)))
+    cutoffs = set(cfg.get("evaluation", {}).get("candidate_ks", (500,)))
     if "top_m" in cfg.get("retrieval", {}):
         cutoffs.add(cfg["retrieval"]["top_m"])
     return sorted(cutoffs)

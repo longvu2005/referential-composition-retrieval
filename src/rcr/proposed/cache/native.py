@@ -282,7 +282,9 @@ class NativeFAFACache:
             self.query_cache.validate_samples(samples)
             return
         if self.queries is None:
-            raise ValueError("FAFA query cache is required; set data.fafa_query_cache")
+            raise ValueError(
+                "FAFA query cache is required; set data.person_query_cache"
+            )
         for sample in samples:
             entry = self.queries.get(sample["sample_id"])
             if entry is None or entry["key"] != query_key(sample):

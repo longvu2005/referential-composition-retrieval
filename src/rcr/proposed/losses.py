@@ -50,7 +50,7 @@ def loss_settings(config: dict) -> dict:
         "context_verify_members": False,
         "context_recover_members": False,
         "context_rejection_weight": 0.0,
-        "rejection_loss_mode": "softplus",
+        "context_rejection_mode": "softplus",
         "context_swap_weight": 0.0,
         "context_temperature": 0.1,
         "state_weight": 1.0,
@@ -66,9 +66,11 @@ def loss_settings(config: dict) -> dict:
             if type(value) is not bool:
                 raise ValueError(f"loss.{key} must be a boolean")
             continue
-        if key == "rejection_loss_mode":
+        if key == "context_rejection_mode":
             if type(value) is not str or value not in ("softplus", "hinge"):
-                raise ValueError("loss.rejection_loss_mode must be softplus or hinge")
+                raise ValueError(
+                    "loss.context_rejection_mode must be softplus or hinge"
+                )
             continue
         if (
             type(value) not in (int, float)
@@ -677,7 +679,7 @@ def compute_loss(
     coarse_temperature: float,
     state_temperature: float,
     context_rejection_weight: float = 0.0,
-    rejection_loss_mode: str = "softplus",
+    context_rejection_mode: str = "softplus",
     context_verify_members: bool = False,
     context_recover_members: bool = False,
     context_swap_weight: float = 0.0,
@@ -1021,13 +1023,13 @@ def compute_loss(
                 "rejection negatives must lack required identities",
             )
             rejection_valid = (positive | hard) & (coverage > 0)
-            if rejection_loss_mode == "softplus":
+            if context_rejection_mode == "softplus":
                 rejection = retrieval_loss(
                     scores["fine_scores"] / context_temperature,
                     positive,
                     rejection_valid,
                 )
-            elif rejection_loss_mode == "hinge":
+            elif context_rejection_mode == "hinge":
                 rejection = rejection_hinge_loss(
                     base,
                     scores["context_contribution"],
@@ -1036,7 +1038,9 @@ def compute_loss(
                     context_temperature,
                 )
             else:
-                raise ValueError("loss.rejection_loss_mode must be softplus or hinge")
+                raise ValueError(
+                    "loss.context_rejection_mode must be softplus or hinge"
+                )
             rejection_active = (
                 ((positive & rejection_valid).any(1) & (hard & rejection_valid).any(1))
                 .float()

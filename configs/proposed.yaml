@@ -1,12 +1,18 @@
+# Proposed method: training, validation retrieval and evaluation.
+# Override any key from the command line with `--set section.key=value`.
 method: proposed
 split: val
+
+# Dataset annotations, source images and precomputed feature caches.
 data:
   final_dir: dataset/data/final
   image_root: dataset/data/raw/images
   detection_cache: cache/detections
-  fafa_image_cache: cache/person-images
-  fafa_query_cache: cache/person-queries
+  person_image_cache: cache/person-images
+  person_query_cache: cache/person-queries
   scene_cache: cache/scene
+
+# Frozen encoders used to build the caches. Changing them requires new caches.
 detector:
   model: IDEA-Research/grounding-dino-tiny
   threshold: 0.3
@@ -18,16 +24,20 @@ image_encoder:
   - 224
   - 224
 person_encoder:
-  python: .venv-person-encoder/bin/python
-  fafa_config: configs/person_encoder.yaml
+  python: .venv-person-encoder/bin/python  # Separate environment for the encoder.
+  config: configs/person_encoder.yaml
   batch_size: 4
+
+# Cache storage precision, the train supervision file and CPU memory limits.
 cache:
   storage_dtype: float16
   lru_mib: 1024
   native_lru_mib: 256
-  supervision_cache: cache/train-supervision.json
+  supervision_file: cache/train-supervision.json
   mmap_shards: false
   text_lru_mib: 768
+
+# Model architecture. A checkpoint stores these values, and retrieval uses them.
 model:
   text_model: openai/clip-vit-base-patch32
   text_lora:
@@ -52,6 +62,8 @@ model:
     identity_threshold: 0.2
     missing_penalty: 1.1
     duplicate_iou: 0.9
+
+# Training schedule, batching and negative sampling.
 train:
   epochs: 25
   context_warmup_epochs: 4  # Train the base and text LoRA before enabling context.
@@ -86,6 +98,8 @@ optimizer:
   text_lora_lr: 0.0001
   min_lr_ratio: 0.1
   weight_decay: 0.01
+
+# Loss weights and temperatures.
 loss:
   grounding_weight: 1.0
   identity_weight: 0.1
@@ -97,10 +111,13 @@ loss:
   context_recover_members: true
   context_temperature: 0.1
   context_rejection_weight: 0.5
-  rejection_loss_mode: hinge
+  context_rejection_mode: hinge
   context_swap_weight: 0.0
   state_weight: 1.0
   state_temperature: 0.1
+
+# Coarse ranking of the full gallery, then fine reranking of the Top-M shortlist.
+# Batch sizes, prefetch_batches and gpu_cache_mib tune speed and memory.
 retrieval:
   pooling: subject_mean
   fine_score_mode: linear
@@ -115,16 +132,20 @@ retrieval:
   query_batch_size: 8
   gpu_cache_mib: 512
   prefetch_batches: 1
-candidate_ks:
-- 500
+
+# Validation during training and the grid searched by validation calibration.
 evaluation:
   enabled: true
   every_epochs: 2
+  candidate_ks:  # Candidate-recall cutoffs; retrieval.top_m is always added.
+  - 500
   calibration:
-    # First tuple is the reference from the previous top-two, pool-128 checkpoint.
+    # The first value of each list is the reference; ties keep the earliest point.
     coverage_weights: [0.045, 0.0, 0.02, 0.04, 0.06, 0.08, 0.09, 0.12]
     context_weights: [0.02375, 0.0, 0.0025, 0.005, 0.01, 0.0125, 0.015, 0.02, 0.04, 0.1]
     fine_coarse_weights: [0.10625, 0.0875, 0.1, 0.125, 0.1375, 0.15, 0.175]
+
+# Experiment tracking, device and output locations.
 wandb:
   enabled: true
   project: referential-composition-retrieval
@@ -134,6 +155,6 @@ wandb:
 runtime:
   device: cuda
   deterministic: true
-checkpoint: runs/proposed/best.pt
+checkpoint: runs/proposed/best.pt  # Checkpoint read by retrieval.
 output:
   dir: runs/proposed

@@ -10,7 +10,12 @@ from time import perf_counter
 import torch
 from tqdm import tqdm
 
-from rcr.common.config import calibration_settings, override_config, save_config
+from rcr.common.config import (
+    calibration_settings,
+    override_config,
+    reject_renamed_keys,
+    save_config,
+)
 from rcr.common.data import (
     load_rcr_data,
     split_fingerprint,
@@ -252,6 +257,7 @@ def _load_candidate(path: Path) -> dict:
         or cfg.get("split") != "val"
     ):
         raise ValueError("rankings.pt must embed its proposed validation config")
+    reject_renamed_keys(cfg, path)
     digest = provenance.get("checkpoint_sha256", "")
     if (
         not isinstance(digest, str)

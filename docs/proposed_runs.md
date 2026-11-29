@@ -13,11 +13,15 @@ and experiment:
 | `data.final_dir`, `data.image_root` | Benchmark annotations and raw images |
 | `data.*_cache` | Detection, scene and person feature directories |
 | `person_encoder` | Extraction environment and encoder configuration |
-| `cache.supervision_cache` | Separate train annotation alignment |
+| `cache.supervision_file` | Separate train annotation alignment |
 | `output.dir` | Run artifacts |
 
 Model, loss, sampling, retrieval and runtime settings are defined in the same
 file. `--set key=value` overrides existing configuration keys.
+A YAML config (including `selected.yaml`) or a validation `rankings.pt` given to
+calibration that still uses a renamed key (listed in `RENAMED_KEYS` in
+`src/rcr/common/config.py`) is rejected, and the error names the new key.
+Update the file, or retrieve and calibrate again.
 See [GPU performance](gpu_performance.md) for prefetch, packed feature transfers,
 gallery/text budgets, runtime diagnostics and CUDA profiling commands.
 Fine evaluation also uses bounded `retrieval.prefetch_batches=1`; set it to
@@ -95,7 +99,7 @@ Calibration compares all 560 triples by checkpoint score. The winner for each
 epoch is recorded in its selection file, and `selected.yaml` freezes the
 winner for the best checkpoint.
 The supplied RCR experiment retains the name `proposed`, uses
-`loss.rejection_loss_mode=hinge` and writes to `runs/proposed`.
+`loss.context_rejection_mode=hinge` and writes to `runs/proposed`.
 Configurations missing this key resolve to `softplus`,
 preserving the baseline objective. The mode changes only the rejection term;
 candidate eligibility, quotas, mining schedule and calibration follow the same
@@ -182,9 +186,9 @@ experiment and W&B name `proposed` and use `runs/proposed` within their workspac
 
 ```bash
 .venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.rejection_loss_mode=softplus train.seed=0
+  --set loss.context_rejection_mode=softplus train.seed=0
 .venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.rejection_loss_mode=hinge train.seed=0
+  --set loss.context_rejection_mode=hinge train.seed=0
 ```
 
 Each workspace must have a fresh `runs/proposed`. Compare validation-selected
