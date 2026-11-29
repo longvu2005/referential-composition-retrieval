@@ -50,7 +50,7 @@ def build_supervision(identity_rows, subjects, vocabulary=None):
 
 
 def _multi_head_crops(image_ids, canonical_rows, conservative_ids):
-    """Flag labeled crops excluded by the existing single-head check."""
+    """Flag canonical matches that are too ambiguous to supervise a crop."""
     return torch.tensor(
         [
             [
@@ -286,7 +286,7 @@ def prepare_visual_batch(
     t_scene, t_people, t_boxes, t_mask = target
 
     positives = [set(row["positive_image_ids"]) for row in samples]
-    q_ids = supervision.load_ids(query_image_ids, q_people.shape[1])
+    q_ids = supervision.load_ids(query_image_ids, q_people.shape[1], supplemental=True)
     t_ids = [[None] * t_people.shape[1] for _ in range(len(target_indices))]
     context_ids = t_ids.copy() if audit_context_members else None
     label_scope = identity_image_ids if audit_context_members else positives
@@ -296,15 +296,25 @@ def prepare_visual_batch(
         for j, image_id in enumerate(image_ids)
         if image_id in label_scope[n]
     ]
-    if labeled_slots:
+    positive_slots = [
+        (index, image_id)
+        for index, image_id in labeled_slots
+        if image_id in positives[index // candidates_per_query]
+    ]
+    if positive_slots:
+        rows = supervision.load_ids(
+            [image_id for _, image_id in positive_slots],
+            t_people.shape[1],
+            supplemental=True,
+        )
+        for (index, _), identities in zip(positive_slots, rows, strict=True):
+            t_ids[index] = identities
+    if labeled_slots and context_ids is not None:
         rows = supervision.load_ids(
             [image_id for _, image_id in labeled_slots], t_people.shape[1]
         )
-        for (index, image_id), identities in zip(labeled_slots, rows, strict=True):
-            if image_id in positives[index // candidates_per_query]:
-                t_ids[index] = identities
-            if context_ids is not None:
-                context_ids[index] = identities
+        for (index, _), identities in zip(labeled_slots, rows, strict=True):
+            context_ids[index] = identities
 
     vocabulary: dict[str, int] = {}
     grounding_targets, query_labels = build_supervision(
@@ -424,14 +434,11 @@ def prepare_visual_batch(
         anchor_seen = set()
         for n, (row, ids) in enumerate(zip(samples, q_ids, strict=True)):
             requested = set(map(str, required_identity_ids(row)))
-            safe = safe_ids[row["query_image_id"]]
             for person, identity in enumerate(ids):
                 key = (row["query_image_id"], person)
                 if (
                     q_mask[n, person]
                     and identity is not None
-                    and person < len(safe)
-                    and safe[person] == str(identity)
                     and str(identity) in requested
                     and key not in anchor_seen
                 ):
@@ -513,7 +520,12 @@ def prepare_visual_batch(
         # Keep extra Context labels out of the existing identity supervision.
         batch.update(
             context_member_labels(
-                samples, q_ids, target_image_ids, context_ids, safe_ids, vocabulary
+                samples,
+                supervision.load_ids(query_image_ids, q_people.shape[1]),
+                target_image_ids,
+                context_ids,
+                safe_ids,
+                vocabulary,
             )
         )
     batch["identity_positive_mask"] = torch.tensor(

@@ -101,6 +101,7 @@ def retrieval_metadata(
         "schema_version": output["schema_version"],
         "score_config": output["score_config"],
         "clip_text_stats": output.get("clip_text_stats"),
+        "context_trained": output.get("context_trained", True),
         **{
             key: settings[key]
             for key in (

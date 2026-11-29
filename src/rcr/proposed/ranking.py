@@ -15,7 +15,7 @@ from tqdm import tqdm
 from rcr.common.data import inference_samples
 from rcr.common.runtime import evaluating
 from rcr.common.tensor_checks import check_tensor, checked, cpu_tensors
-from rcr.proposed.matching import PersonMatching
+from rcr.proposed.matching import PersonMatching, fixed_identity_matching
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
@@ -727,6 +727,7 @@ def retrieve_rankings(
     description: str = "retrieve",
     text_cache: QueryTextCache | None = None,
     state_trained: bool = True,
+    context_trained: bool = True,
     query_batch_size: int = 1,
     gpu_cache_mib: int = 512,
     prefetch_batches: int = 1,
@@ -746,6 +747,8 @@ def retrieve_rankings(
     if not samples:
         raise ValueError("retrieval requires samples")
     samples = inference_samples(samples)
+    if not context_trained:
+        context_weight = 0.0
     settings = retrieval_settings(
         {
             "top_m": top_m,
@@ -877,6 +880,7 @@ def retrieve_rankings(
                     pooling,
                     context_weight,
                     coverage_weight,
+                    compute_context=context_trained,
                     prefetch_batches=prefetch_batches,
                     return_cpu=True,
                 )
@@ -924,6 +928,7 @@ def retrieve_rankings(
         "clip_text_stats": text_stats,
         "binding_scale": binding_scale,
         "state_trained": state_trained,
+        "context_trained": context_trained,
         "fine_matching": dict(model.fine_matching),
         "score_config": score_configuration(settings, binding_scale),
         "provenance": {},
@@ -950,9 +955,15 @@ def _verified_inversions(
     base,
     coverage,
     assignments,
+    *,
+    cache,
+    model,
+    image_indices,
+    settings,
 ):
-    """Eligible S0 inversions between the supplied positives and same-ID negatives."""
+    """Compare pair margins using the same correspondence and base as the loss."""
     from rcr.proposed.batch import build_supervision, context_member_labels
+    from rcr.proposed.cache.native import NativeTargetBatch
     from rcr.proposed.losses import _recovered_context_members, _verified_context_pairs
 
     device = query.membership.device
@@ -964,7 +975,12 @@ def _verified_inversions(
     ids = ref_ids + target_ids
     safe = dict(zip(ids, supervision.load_ids(ids, supplemental=True), strict=True))
     vocab = {}
-    grounding, query_labels = build_supervision(q_ids, [sample["subjects"]], vocab)
+    clean_query = [
+        safe[ref_ids[0]] + [None] * (query.membership.shape[-1] - len(safe[ref_ids[0]]))
+    ]
+    grounding, query_labels = build_supervision(
+        clean_query, [sample["subjects"]], vocab
+    )
     batch = context_member_labels([sample], q_ids, target_ids, t_ids, safe, vocab)
     # Recovery intersects its mask with labeled crops. Padding and unlabeled
     # detections are thus equivalent here; neither can be a teacher match.
@@ -987,11 +1003,37 @@ def _verified_inversions(
         covered,
         pairs & covered[:, :, None] & covered[:, None, :],
     )
-    if recover_members:
-        _, _, complete = _recovered_context_members(query, batch)
-        verified |= pairs & complete[:, :, None] & complete[:, None, :]
     margins = base[None, npos:] - base[:npos, None]
     eligible = verified[0, :npos, npos:].cpu() & (margins >= 0)
+    if recover_members:
+        members, fixed, complete = _recovered_context_members(query, batch)
+        recovered = (pairs & ~verified & complete[:, :, None] & complete[:, None, :])[0]
+        needed = (recovered.any(0) | recovered.any(1)).cpu().nonzero().flatten()
+        if len(needed):
+            recovered_base = torch.zeros_like(base)
+            for rows in needed.split(settings["fine_batch_size"]):
+                indices = fixed[0].index_select(0, rows.to(device))
+                matching = fixed_identity_matching(
+                    indices,
+                    members.expand(len(rows), -1, -1),
+                    query.subjects.expand(len(rows), -1),
+                )
+                binding = fafa_binding_scores(
+                    query.fafa.expand(len(rows), -1, -1, -1),
+                    NativeTargetBatch(cache, image_indices[rows], width),
+                    matching=matching,
+                    k=model.fda_k,
+                    missing_penalty=model.fine_matching["missing_penalty"],
+                    pooling=settings["pooling"],
+                )
+                values = model.binding_scale * binding + (
+                    settings["coverage_weight"] * matching.coverage
+                )
+                recovered_base.index_copy_(0, rows, values.cpu())
+            recovered = recovered[:npos, npos:].cpu()
+            recovered_margin = recovered_base[None, npos:] - recovered_base[:npos, None]
+            margins = torch.where(recovered, recovered_margin, margins)
+            eligible |= recovered & (recovered_margin >= 0)
     return {
         target_ids[i]: {
             target_ids[npos + j]: float(margins[i, j])
@@ -1031,8 +1073,8 @@ def mine_hard_negatives(
     binding, coverage and coarse fusion over their union at H=0.
     The optional rejection slot compares ranks with/without H on the same
     wrong-ID shortlist. Requested same-ID shortlists also rank by raw H.
-    Optional training pairs compare verified positives with the screened
-    same-ID negatives on the base scale. Labels stay outside the scorer.
+    Optional training pairs compare verified positives with screened same-ID
+    negatives on the semantic loss's base scale, using their loss correspondence.
     """
     from rcr.proposed.nn.encoders import QueryTextCache, encode_query_text
 
@@ -1222,8 +1264,8 @@ def mine_hard_negatives(
                     needs_context = (wrong & context_mining) | (
                         ~wrong & semantic_context
                     )
-                    # Keep positives in a separate pass so base negative scoring
-                    # and its normalization population are identical to raw-H mining.
+                    # Positives are scored only for pair mining. Normalize the
+                    # original negative union independently.
                     negative_count = len(shortlist)
                     groups = [
                         (flag, (needs_context == flag).nonzero().flatten())
@@ -1284,16 +1326,10 @@ def mine_hard_negatives(
                         settings["context_weight"],
                         settings["coverage_weight"],
                     )
-                    base_options = {}
-                    if with_pairs:
-                        base_options["reference"] = (
-                            torch.arange(len(shortlist)) < negative_count
-                        )
                     fused = fuse_fine_coarse_scores(
-                        fine["fine_scores"],
-                        scores[shortlist],
+                        fine["fine_scores"][:negative_count],
+                        scores[shortlist[:negative_count]],
                         settings["fine_coarse_weight"],
-                        **base_options,
                     )
                     ranked = fused.argsort(descending=True, stable=True)
                     covered = components["coverage"] > 0
@@ -1328,9 +1364,13 @@ def mine_hard_negatives(
                             recover_members,
                             [gallery_ids[i] for i in shortlist[positions].tolist()],
                             len(positives),
-                            fused[positions],
+                            fine["fine_scores"][positions],
                             components["coverage"][positions],
                             components["matched_indices"][positions],
+                            cache=cache,
+                            model=model,
+                            image_indices=image_indices[shortlist[positions]],
+                            settings=settings,
                         )
                     if context_mining and wrong.any():
                         wrong = ~same_id[shortlist]

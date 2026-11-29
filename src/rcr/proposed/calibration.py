@@ -105,6 +105,8 @@ def calibrate_rankings(
         for key, parameter in CALIBRATION_PARAMETERS.items()
     }
     validate_artifact(output)
+    if not output.get("context_trained", True):
+        grid["context_weight"] = [0.0]
     reference = evaluate_retrieval_output(
         data, samples, output, candidate_cutoffs(cfg), split="val"
     )

@@ -559,7 +559,7 @@ def test_warmup_skips_target_scene_reads_with_identical_loss_and_gradients(
     text = TextEncoder(TextBackbone(), dim=8).to(device)
     reference_text = deepcopy(text)
     supervision = SimpleNamespace(
-        load_ids=lambda ids, width: [["p1"] * width for _ in ids]
+        load_ids=lambda ids, width, supplemental=False: [["p1"] * width for _ in ids]
     )
     args = ([_sample("train", "q", "a")], [["a", "n"]], cache, Tokenizer())
     options = {"supervision": supervision, "identity_image_ids": [{"a", "n"}]}
@@ -700,6 +700,23 @@ def test_matching_preserves_private_nulls_duplicates_and_masked_nan(device):
     )
     assert nulls.indices.cpu().tolist() == [[-1, -1, -1]]
     assert nulls.coverage.cpu().tolist() == [0.0]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("near_threshold", [0.19999, 0.20001])
+def test_matching_keeps_threshold_decisions_in_fp32_under_autocast(
+    device, near_threshold
+):
+    query = torch.tensor([[[1.0, 0.0]]], device=device)
+    target = torch.tensor(
+        [[[near_threshold, (1 - near_threshold**2) ** 0.5]]], device=device
+    )
+    membership = torch.ones(1, 1, 1, device=device)
+    subjects = torch.ones(1, 1, dtype=torch.bool, device=device)
+    dtype = torch.bfloat16 if device == "cpu" else torch.float16
+    with torch.autocast(device, dtype=dtype):
+        matching = partial_identity_matching(query, target, membership, subjects)
+    assert matching.indices.tolist() == [[0 if near_threshold > 0.2 else -1]]
 
 
 @pytest.mark.parametrize("device", DEVICES)

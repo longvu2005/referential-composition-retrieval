@@ -44,6 +44,7 @@ class TrainingProgress:
     global_step: int = 0
     state_pairs_seen: int = 0
     state_pairs_epoch: int = 0
+    context_trained: bool = False
     best: dict = field(
         default_factory=lambda: {
             "epoch": None,
@@ -168,6 +169,12 @@ def load_resume(path: Path, output: Path) -> dict:
             "resume from last.pt in output.dir; keep the complete run directory"
         )
     progress = TrainingProgress(**state["progress"])
+    if checkpoint.get("context_trained", progress.context_trained) is not (
+        progress.context_trained
+    ):
+        raise ValueError(
+            "checkpoint context availability disagrees with training progress"
+        )
     expected_shared = progress.epoch <= checkpoint["config"]["train"].get(
         "context_warmup_epochs", 0
     )

@@ -96,9 +96,9 @@ members. Identity encoding, hard matching and native FDA retain their existing
 features and formulas. Setting the option to `false` removes the token reader.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
-`reasoning_binding` refer to the same `EvidenceBinding` instance. Scheduled
-validation in warmup uses the warmed binding directly. At the start of the
-next epoch, before mining or training, the model copies its parameters and
+`reasoning_binding` refer to the same `EvidenceBinding` instance. Warmup
+validation scores the base with `b=0`. At the start of the next epoch,
+before mining or training, the model copies its parameters and
 buffers into an independent `reasoning_binding`. Grounding retains its
 optimizer moments and step counters. Reasoning begins with fresh optimizer
 state and learns independently from context supervision. With zero warmup
@@ -166,6 +166,10 @@ scale the CLS score: `C=0.5, h_cls=0.8` gives `H=0.8`.
 
 ## Objective and ranking
 
+Training annotations first reserve one-to-one matches for person crops
+containing a single annotated head. Grounding and crop-level identity losses
+use these clean crops. Ambiguous canonical matches are retained for diagnostics.
+
 From epoch 1 the supplied configuration also supervises the identity embeddings
 on sampled partial-ID targets for queries with multiple required identities.
 Each verified query person chooses among real crops and a private null. Real logits are the normalized identity
@@ -197,11 +201,11 @@ each query, then queries with at least one valid pair. Semantic context starts
 with same-ID pairs with positive coverage. At equal raw context margins, a
 negative with a larger base advantage induces a larger gradient through H.
 
-With `loss.context_verify_members=true`, a predicted assignment verifies a
-member if the reference and target crops have the same annotated ID and the
-reference crop belongs to its predicted Subject. A pair must verify the same
-set of distinct member IDs in both images for every active Subject, with at
-least one member per Subject. This allows equal partial sets within a group.
+With `loss.context_verify_members=true`, every selected reference crop must
+belong to its predicted Subject and represent a unique, clean annotated member.
+Every real target match must be a clean crop with the same ID. A pair must
+match the same set of member IDs in both images for every active Subject, with
+at least one member per Subject. This allows equal partial sets within a group.
 Those pairs use the predicted assignment. The control setting `false` uses the
 original same-ID and coverage criteria and requires recovery to be disabled.
 
@@ -219,8 +223,9 @@ assignment. Each pair belongs to exactly one route. The loss sums both routes'
 pair losses, divides by their combined pair count within each query, and then
 averages active queries. It does not add two separately normalized losses.
 Rejection and optional direction swaps retain predicted assignments. Ordinary
-retrieval and mining also retain predicted ownership and matching. Recovery
-therefore addresses missing training comparisons, not inference matching errors.
+retrieval and the base negative pools use predicted ownership and matching.
+Pair mining verifies candidates on the correspondence route used by the
+semantic loss.
 
 `loss.context_rejection_mode=softplus` retains the baseline rejection objective:
 
@@ -286,12 +291,11 @@ Base mining uses `b=0` on the screened semantic/wrong-ID union. The supplied
 sampler reserves the two highest-ranked eligible same-ID negatives when its
 mined quota permits, then samples the other mined slots from the same window.
 For all four query types, the miner also scores each eligible train Full-positive
-at H=0 using the negative union's normalization statistics. Among the
-unprotected mined slots, it prioritizes same-ID negatives whose base score
-equals or exceeds a sampled positive's score and whose role correspondences
-pass the semantic loss's verification or enabled recovery at refresh time.
-The positive and negative share the same correspondence route. Raw H supplies
-fallbacks for any unfilled slots.
+on the detached semantic base `D`. Among the unprotected mined slots, it
+prioritizes same-ID negatives whose `D` equals or exceeds a sampled positive's
+`D`. Both scores use predicted matches for verified pairs or recompute FDA and
+coverage with the recovered assignments for both images. Pair margins use the
+raw scale of the loss. Raw H supplies fallbacks for any unfilled slots.
 For one rejection slot, the miner computes H on the screened wrong-ID group
 (including zero overlap and partial identity). On that list it compares
 `z(B' + a*C) + eta*z(G)` with `z(B' + a*C + b_mine*H) + eta*z(G)`, where
@@ -300,8 +304,9 @@ For one rejection slot, the miner computes H on the screened wrong-ID group
 ties. The first two candidates with improved rank under this fusion form a pool for
 one random batch slot; the other hard slots use the base wrong-ID pool. See the
 [run guide](proposed_runs.md) for quotas, partial-ID sampling and refresh timing.
-The mining coefficient affects selection only. Validation collects raw `H`
-before multiplying by `b`. The existing Top-M fusion scorer
+The mining coefficient affects selection only. Validation collects raw `H` for
+checkpoints with context supervision. Before then, the validation grid fixes
+`b=0`. The existing Top-M fusion scorer
 calibrates `(a,b,eta)` and selects the checkpoint; the rest of the gallery keeps
 its coarse order. Calibrated coefficients serve retrieval, while losses keep
 `a_train,b_train` from the original training config. Test uses the validation

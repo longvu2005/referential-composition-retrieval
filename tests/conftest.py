@@ -139,7 +139,7 @@ def objective_batch():
     cache = TinyCache()
 
     supervision = SimpleNamespace(
-        load_ids=lambda ids, width: [["p1"] * width for _ in ids]
+        load_ids=lambda ids, width, supplemental=False: [["p1"] * width for _ in ids]
     )
     model = training.RCRModel(
         dim=8,
@@ -235,6 +235,7 @@ def saved_pipeline(tmp_path, monkeypatch):
         person_dim=8,
         best={"epoch": 2, "full_map": 0.1, "macro_full_map": 0.1, "score": 0.1},
         state_pairs=1,
+        context_trained=True,
     )
     torch.save(checkpoint, cfg["checkpoint"])
     monkeypatch.setattr(retrieve, "load_rcr_data", lambda *args: data)

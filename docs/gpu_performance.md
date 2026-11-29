@@ -65,7 +65,8 @@ control or when that extra input batch exceeds the available VRAM.
 Retrieval preserves query output order and FP32 inference. Mining skips the reasoner and target
 scene loading in separated caches for candidates that only need base scores.
 Fine scoring uses the same packed assigned-token path as training. Validation
-still collects context evidence for coefficient calibration. Gallery residency is
+collects context evidence for coefficient calibration after context receives
+supervision. Matching computes cosine in FP32 under AMP. Gallery residency is
 used only when the projections fit both the configured budget and half the
 available CUDA memory, including reusable blocks held by the PyTorch allocator;
 otherwise coarse scoring uses CPU-backed chunks.

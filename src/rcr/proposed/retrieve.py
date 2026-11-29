@@ -91,6 +91,16 @@ def retrieve(
     settings = retrieval_settings(
         cfg["retrieval"], model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
     )
+    # Older checkpoints did not record supervision support. Their training
+    # config and epoch can still identify declared warmup and context-off runs.
+    context_trained = checkpoint.get(
+        "context_trained",
+        train_cfg.get("loss", {}).get("context_weight", 1.0) > 0
+        and checkpoint.get("epoch", 1)
+        > train_cfg.get("train", {}).get("context_warmup_epochs", 0),
+    )
+    if not context_trained:
+        settings["context_weight"] = 0.0
     trained_settings = retrieval_settings(
         train_cfg["retrieval"], model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
     )
@@ -160,6 +170,7 @@ def retrieve(
         **settings,
         description=cfg["split"],
         state_trained=state_trained,
+        context_trained=context_trained,
     )
     metadata = retrieval_metadata(
         data,

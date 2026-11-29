@@ -175,6 +175,16 @@ class PersonMatching:
         return self.indices >= 0
 
 
+def fixed_identity_matching(indices, membership, subjects, *, indices_cpu=None):
+    """Build matching evidence for an already verified train correspondence."""
+    active = subjects.bool()
+    members = membership.detach().float().masked_fill(~active[..., None], 0)
+    weights = members / members.sum(-1, keepdim=True).clamp_min(1e-6)
+    per_subject = (weights * (indices >= 0)[:, None]).sum(-1).clamp(0, 1)
+    coverage = per_subject.sum(-1) / active.sum(-1).clamp_min(1)
+    return PersonMatching(indices, members, active, per_subject, coverage, indices_cpu)
+
+
 @torch.no_grad()
 def partial_identity_matching(
     query_identity: Tensor,
@@ -222,9 +232,10 @@ def partial_identity_matching(
             query_identity.detach().float().masked_fill(~(confidence > 0)[..., None], 0)
         )
         target = target_identity.detach().float().masked_fill(~valid[..., None], 0)
-        similarity = torch.einsum(
-            "bqd,btd->bqt", F.normalize(query, dim=-1), F.normalize(target, dim=-1)
-        )
+        with torch.autocast(query.device.type, enabled=False):
+            similarity = torch.einsum(
+                "bqd,btd->bqt", F.normalize(query, dim=-1), F.normalize(target, dim=-1)
+            )
         # Assignment and box suppression share one device-to-host transfer.
         parts = [similarity.float().flatten(1), importance, confidence, valid.float()]
         deduplicate = target_boxes is not None and duplicate_iou != 1 and t > 1

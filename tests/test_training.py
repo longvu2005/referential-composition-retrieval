@@ -158,7 +158,7 @@ def test_partial_matching_uses_image_presence_before_crop_alignment(
             {**head, "identity_id": "other", "x": 0.1}
         )
     supervision = TrainSupervision(data, cache)
-    supervision.prepare([sample], all_train=True, supplemental=True)
+    supervision.prepare([sample], all_train=True)
     _, partials = annotation_candidate_pools(data, [sample], ["a", "n"])
     options = dict(
         supervision=supervision,
@@ -191,6 +191,47 @@ def test_partial_matching_uses_image_presence_before_crop_alignment(
         assert len(rows) == 1 and batch["partial_matching_unverified_present"] == 1
     assert batch["partial_matching_present_rows"] == len(rows) - 1
     assert batch["target_identity_labels"][0, 0].tolist() == [-1, -1]
+
+
+def test_clean_crop_takes_priority_and_ambiguous_labels_stay_out_of_training(
+    tiny_training_run,
+):
+    cfg, cache, _, _ = tiny_training_run
+    data = training.load_rcr_data()
+    sample = data.samples_by_id["train"]
+    for img in ("q", "a"):
+        data.gt_head_boxes_by_image[img] = [
+            {"identity_id": "p1", "x": 4.5, "y": 0.5, "width": 1.0, "height": 1.0},
+            {"identity_id": "other", "x": 7.5, "y": 3.5, "width": 1.0, "height": 1.0},
+        ]
+    cache.boxes = torch.tensor([[0.0, 0.0, 10.0, 10.0], [1.0, 0.0, 6.0, 8.0]]).expand(
+        len(cache.image_ids), -1, -1
+    )
+    cache.persons = cache.persons.expand(-1, 2, -1)
+    cache.mask = cache.mask.expand(-1, 2)
+    cache_path = Path(cfg["cache"]["supervision_file"])
+    supervision = TrainSupervision(data, cache, cache_file=cache_path)
+    supervision.prepare([sample], all_train=True)
+    # Reopen the persisted labels to exercise both cache paths.
+    supervision = TrainSupervision(data, cache, cache_file=cache_path)
+    supervision.prepare([sample], all_train=True)
+    assert supervision.load_ids(["q"]) == [["other", "p1"]]
+    assert supervision.load_ids(["q"], supplemental=True) == [[None, "p1"]]
+    assert supervision.identity_crops()["p1"][:2] == [("q", 1), ("a", 1)]
+
+    batch = prepare_visual_batch(
+        [sample],
+        [["a", "n"]],
+        cache,
+        supervision=supervision,
+        identity_image_ids=[{"a"}],
+        audit_context_members=True,
+    )
+    assert batch["grounding_targets"].tolist() == [[[0.0, 1.0]]]
+    assert batch["query_identity_labels"].tolist() == [[-1, 0]]
+    assert batch["target_identity_labels"][0, 0].tolist() == [-1, 0]
+    assert batch["context_query_multi_head_crops"].tolist() == [[True, False]]
+    assert batch["context_target_multi_head_crops"][0, 0].tolist() == [True, False]
 
 
 def test_partial_matching_loss_balances_rows_and_masks_padded_gradients():
@@ -305,7 +346,14 @@ def test_training_warmup_and_validation_selected_checkpoint(
     for epoch in evaluated_epochs:
         directory = checkpoint.parent / "evaluation" / f"epoch_{epoch:03d}"
         assert (directory / "val_metrics.json").is_file()
-    best = max(evaluated, key=lambda row: row["val_checkpoint_score"])
+    for row in evaluated:
+        assert not row["context_trained"] and row["val_context_weight"] == 0
+        directory = checkpoint.parent / "evaluation" / f"epoch_{row['epoch']:03d}"
+        summary = (directory / "summary.csv").read_text().splitlines()
+        column = summary[0].split(",").index("context_weight")
+        assert all(float(line.split(",")[column]) == 0 for line in summary[1:])
+    eligible = [row for row in evaluated if row["epoch"] > warmup]
+    best = max(eligible, key=lambda row: row["val_checkpoint_score"])
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     last = torch.load(
         checkpoint.parent / "last.pt", map_location="cpu", weights_only=True
@@ -315,7 +363,9 @@ def test_training_warmup_and_validation_selected_checkpoint(
     assert last["epoch"] == 3
     assert saved["config"]["retrieval"]["fine_score_mode"] == "linear"
     assert saved["config"]["retrieval"]["context_weight"] == 0.23
+    assert not saved["context_trained"]
     selected = yaml.safe_load((checkpoint.parent / "selected.yaml").read_text())
+    assert selected["retrieval"]["context_weight"] == 0
     for config in (saved["config"], last["config"], selected):
         assert config["model"]["fine_matching"]["owner_mode"] == "crop_log_softmax"
     assert saved["scene_cache_id"] == cache.scene_cache_id
@@ -756,7 +806,10 @@ def test_training_selects_checkpoint_after_calibration_without_feedback(
     from rcr.evaluation.report import load_run
 
     cfg, cache, wandb_run, _ = tiny_training_run
-    cfg["train"].update(epochs=2, context_warmup_epochs=1)
+    cfg["train"].update(epochs=2)
+    cfg["model"]["fine_matching"].update(
+        selection_threshold=0.0001, identity_threshold=-1.0
+    )
     cfg["retrieval"]["top_m"] = 3
     data = training.load_rcr_data(None)
     _add_gallery_image(cache, data, "vx", "val")
@@ -765,6 +818,7 @@ def test_training_selects_checkpoint_after_calibration_without_feedback(
 
     def controlled(*args, **kwargs):
         calls.append(kwargs["fine_coarse_weight"])
+        assert kwargs["context_trained"]
         source = retrieve_rankings(*args, **kwargs)
         context = [5.6, 6.2, 1.6] if len(calls) == 1 else [6.2, 5.6, 1.6]
         return _fusion_example(source, context)
@@ -784,7 +838,7 @@ def test_training_selects_checkpoint_after_calibration_without_feedback(
     assert [row["val_fine_coarse_weight"] for row in history] == [0.25, 0.15]
     assert best["epoch"] == best["best_epoch"] == 1
     assert last["epoch"] == 2 and last["best_epoch"] == 1
-    assert best["binding_shared"] is True and last["binding_shared"] is False
+    assert not best["binding_shared"] and not last["binding_shared"]
     assert best["validation"]["fine_coarse_weight"] == 0.25
     assert last["validation"]["fine_coarse_weight"] == 0.15
     assert best["best_fine_coarse_weight"] == last["best_fine_coarse_weight"] == 0.25
@@ -2115,13 +2169,14 @@ def test_context_losses_receive_the_exact_semantic_and_rejection_logits(
 
 
 @pytest.mark.parametrize("mode", ["softplus", "hinge"])
+@pytest.mark.parametrize("corruption", ["incorrect_id", "unknown_id", "multi_head"])
 def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
-    objective_batch, monkeypatch, mode
+    objective_batch, monkeypatch, mode, corruption
 ):
     model, batch = objective_batch
-    roles = torch.tensor([[[1, 1, 1, 0], [0, 0, 0, 1]]] * 2).bool()
+    roles = torch.tensor([[[1, 1, 0, 0], [0, 0, 1, 0]]] * 2).bool()
     memberships = roles.clone()
-    memberships[1] = torch.tensor([[1, 1, 0, 1], [0, 0, 1, 0]])
+    memberships[1, 0, 3] = True  # Bystander is selected, even when unmatched.
     query = SimpleNamespace(
         logits=memberships.float(),
         identity=torch.ones(2, 4, 8),
@@ -2130,15 +2185,15 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
     )
     monkeypatch.setattr(model, "encode_query", lambda *args, **kwargs: query)
     raw = torch.tensor([[0.4, 0.6, 0.2, 0.3, 1.0, 1.2]] * 2, requires_grad=True)
-    # The two partial images match different crop slots of the same annotated ID.
+    # Each role has a match in every image, even the corrupt negative.
     assignment = torch.tensor(
         [
-            [0, -1, -1, 2],
-            [0, -1, 1, 2],
-            [-1, 0, -1, 2],
-            [-1, 0, 1, 2],
-            [0, -1, 1, 3],
-            [0, -1, 1, 2],
+            [0, -1, 2, -1],
+            [0, 1, 2, -1],
+            [0, -1, 2, -1],
+            [0, 1, 2, -1],
+            [0, 1, 2, -1],
+            [0, 1, 2, -1],
         ]
     ).expand(2, -1, -1)
     monkeypatch.setattr(
@@ -2152,17 +2207,17 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
         ),
     )
     multi_head = torch.zeros(2, 6, 4, dtype=torch.bool)
-    multi_head[0, 2, 0] = True
+    multi_head[0, 4, 1] = corruption == "multi_head"
+    target_labels = torch.tensor([[[0, 1, 2, 3]] * 5 + [[-1] * 4]] * 2)
+    target_labels[0, 4, 1] = {"incorrect_id": 3, "unknown_id": -1, "multi_head": 1}[
+        corruption
+    ]
     batch.update(
-        query_identity_labels=torch.tensor([[0, 0, 1, 2]] * 2),
+        query_identity_labels=torch.tensor([[0, 1, 2, 3]] * 2),
         grounding_targets=roles,
         context_required_member_counts=torch.tensor([[2, 1]] * 2),
-        context_target_identity_labels=torch.tensor(
-            [[[0, 1, 2, 3]] * 5 + [[-1, -1, -1, -1]]] * 2
-        ),
-        context_query_multi_head_crops=torch.tensor(
-            [[False, True, False, False], [False] * 4]
-        ),
+        context_target_identity_labels=target_labels,
+        context_query_multi_head_crops=torch.zeros(2, 4, dtype=torch.bool),
         context_target_multi_head_crops=multi_head,
         positive_mask=torch.tensor([[True, True, False, False, False, False]] * 2),
         identity_positive_mask=torch.tensor(
@@ -2220,8 +2275,10 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
     assert reported["fine_matched_pairs_dual"] == 4
     assert reported["fine_owner_pairs_relational"] == 0
     assert reported["fine_full_pairs_dual"] == reported["fine_partial_pairs_dual"] == 1
-    assert reported["fine_multi_head_query_crops_dual"] == 1
-    assert reported["fine_multi_head_target_matches_dual"] == 1
+    assert reported["fine_multi_head_query_crops_dual"] == 0
+    assert reported["fine_multi_head_target_matches_dual"] == (
+        corruption == "multi_head"
+    )
 
 
 def _recovery_annotations():
@@ -3021,7 +3078,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
             "signal": 5,
             "after_step": 4,
             "validation": 3,
-            "selection": 3,
+            "selection": 6,
         }[fault]
     )
     assert pending["binding_shared"] == (state["progress"]["epoch"] <= 1)
@@ -3047,6 +3104,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
         "best_epoch",
         "best_score",
         "state_supervised_pairs",
+        "context_trained",
     ):
         _equal(last[key], reference_last[key])
         _equal(best[key], reference_best[key])
@@ -3535,6 +3593,14 @@ def test_relational_mining_filters_actual_pairs_before_using_the_margin():
         [[0, 1], [0, 1], [0, 1], [-1, -1], [0, 1], [-1, -1], [-1, -1], [-1, -1]]
     )
 
+    query.fafa = torch.tensor([1.0, 0.0]).expand(1, 2, 2, 2)
+    tokens = torch.tensor(
+        [[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [0.6, 0.8]] + [[1.0, 0.0]] * 4
+    )
+
+    def native_targets(indices, width):
+        return tokens[indices, None, None].expand(-1, width, 1, -1)
+
     def pairs(recover):
         return ranking._verified_inversions(
             sample,
@@ -3547,10 +3613,25 @@ def test_relational_mining_filters_actual_pairs_before_using_the_margin():
             torch.tensor([2.0, 5.0, 2.0, 4.0, 1.0, 8.0, 8.0, 8.0]),
             (assigned >= 0).any(1).float(),
             assigned,
+            cache=SimpleNamespace(native_targets=native_targets),
+            model=SimpleNamespace(
+                fda_k=1, binding_scale=1.0, fine_matching={"missing_penalty": 1.1}
+            ),
+            image_indices=torch.arange(len(targets)),
+            settings={
+                "fine_batch_size": 1,
+                "pooling": "subject_mean",
+                "coverage_weight": 0.04,
+            },
         )
 
     assert pairs(False) == {"p": {"matched": 0.0}}
-    assert pairs(True) == {"p": {"matched": 0.0, "recovered": 2.0}}
+    # On the predicted route, recovered appears harder than p and easier than
+    # p2. Real FDA under the recovered matching reverses both conclusions.
+    assert pairs(True) == {
+        "p": {"matched": 0.0},
+        "p2": {"recovered": pytest.approx(0.6)},
+    }
 
 
 @pytest.mark.parametrize("case", CASE_TYPES)

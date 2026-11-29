@@ -253,6 +253,7 @@ def _evaluate(
     output,
     *,
     state_trained,
+    context_trained,
 ):
     started = perf_counter()
     directory = output / "evaluation" / f"epoch_{epoch:03d}"
@@ -264,6 +265,8 @@ def _evaluate(
         if saved.get("checkpoint_sha256") != checkpoint_sha256:
             raise ValueError("pending validation cache differs from last.pt")
         rankings = saved["rankings"]
+        if rankings.get("context_trained") is not context_trained:
+            raise ValueError("pending validation cache differs in context availability")
     else:
         rankings = retrieve_rankings(
             samples,
@@ -276,6 +279,7 @@ def _evaluate(
             text_cache=text_cache,
             description=f"val epoch {epoch}",
             state_trained=state_trained,
+            context_trained=context_trained,
             **cfg["retrieval"],
         )
         save_torch(
@@ -305,6 +309,7 @@ def _make_checkpoint(
     person_dim,
     best,
     state_pairs,
+    context_trained,
     validation=None,
 ):
     return {
@@ -342,6 +347,7 @@ def _make_checkpoint(
         **{f"best_{key}": best.get(key) for key in CALIBRATED_RETRIEVAL_KEYS},
         "validation": validation,
         "state_supervised_pairs": state_pairs,
+        "context_trained": context_trained,
     }
 
 
@@ -480,9 +486,6 @@ def _train(cfg, output, resumed):
     supervision.prepare(
         train_samples,
         all_train=use_extra_identities or context_enabled or partial_matching,
-        supplemental=context_enabled
-        or partial_matching
-        or (use_extra_identities and identity_settings["hard_negative_fraction"] > 0),
         include_direction_swaps=context_enabled
         and bool(cfg["loss"]["context_swap_weight"]),
     )
@@ -620,6 +623,7 @@ def _train(cfg, output, resumed):
             person_dim=person_dim,
             best=progress.best,
             state_pairs=progress.state_pairs_seen + progress.state_pairs_epoch,
+            context_trained=progress.context_trained,
             validation=validation,
         )
 
@@ -1082,9 +1086,33 @@ def _train(cfg, output, resumed):
                         key: value.item()
                         for key, value in checks.cpu_values(norms).items()
                     }
+                has_context_signal = (
+                    not progress.context_trained
+                    and epoch_loss["context_weight"]
+                    and (
+                        (
+                            cfg["retrieval"]["context_weight"]
+                            and (
+                                values["context_active_fraction"]
+                                or values["context_rejection"]
+                            )
+                        )
+                        or (
+                            epoch_loss["context_swap_weight"]
+                            and values["context_swap_active_fraction"]
+                        )
+                    )
+                )
+                # Only the first supervised update needs to check for an AMP skip.
+                previous_scale = (
+                    scaler.get_scale() if has_context_signal and amp else None
+                )
                 scaler.step(optimizer)
                 scaler.update()
-
+                if has_context_signal and (
+                    previous_scale is None or scaler.get_scale() >= previous_scale
+                ):
+                    progress.context_trained = True
                 if fine_counts is not None:
                     _record_fine_counts(progress.fine_case_totals, rows, fine_counts)
                 for key in crop_totals:
@@ -1148,6 +1176,7 @@ def _train(cfg, output, resumed):
             epoch_log = {
                 "epoch": epoch,
                 "phase": phase,
+                "context_trained": progress.context_trained,
                 "context_weight": epoch_loss["context_weight"],
                 "context_rejection_weight": epoch_loss["context_rejection_weight"],
                 "context_swap_weight": epoch_loss["context_swap_weight"],
@@ -1189,6 +1218,7 @@ def _train(cfg, output, resumed):
                         cfg["loss"]["state_weight"]
                         and (progress.state_pairs_seen + progress.state_pairs_epoch)
                     ),
+                    context_trained=progress.context_trained,
                 )
                 result = validation.metrics
                 metrics = {
@@ -1212,8 +1242,16 @@ def _train(cfg, output, resumed):
                 epoch_log.update(
                     {f"val_{key}": value for key, value in metrics.items()}
                 )
-                if (
-                    progress.best["score"] is None
+                best_epoch = progress.best["epoch"]
+                best_has_context = (
+                    best_epoch is not None
+                    and progress.history[best_epoch - 1]["context_trained"]
+                )
+                # Log warmup as a baseline. A joint run with no usable H
+                # can select a baseline until supervised context is available.
+                if not in_warmup and (
+                    best_epoch is None
+                    or (progress.context_trained and not best_has_context)
                     or metrics["checkpoint_score"] > progress.best["score"]
                 ):
                     progress.best = {

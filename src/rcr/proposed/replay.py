@@ -100,6 +100,9 @@ def validate_artifact(output: dict) -> None:
         raise ValueError("offline replay has an incompatible score_config")
     if type(output["state_trained"]) is not bool:
         raise ValueError("artifact must record whether the state branch is trained")
+    context_trained = output.get("context_trained", True)
+    if type(context_trained) is not bool:
+        raise ValueError("artifact context availability must be a boolean")
     if not isinstance(output["fine_matching"], dict) or not isinstance(
         output["provenance"], dict
     ):
@@ -149,6 +152,8 @@ def validate_artifact(output: dict) -> None:
             or (key != "coarse_topm_scores" and torch.isneginf(value).any())
         ):
             raise ValueError(f"{key} contains invalid nonfinite scores")
+    if not context_trained and (config["context_weight"] or output["context"].any()):
+        raise ValueError("an untrained context branch must have zero weight and scores")
     if ((output["coverage"] < 0) | (output["coverage"] > 1)).any():
         raise ValueError("coverage must be in [0, 1]")
     if not torch.equal(output["fafa_binding"], output[f"binding_{config['pooling']}"]):
@@ -210,6 +215,8 @@ def replay_rankings(
         },
     }
     _validate_settings(config)
+    if not output.get("context_trained", True) and config["context_weight"]:
+        raise ValueError("cannot enable context for a checkpoint without supervision")
     binding = output[f"binding_{config['pooling']}"]
     order, top = output["coarse_rankings"], output["coarse_topm"]
     scored = [

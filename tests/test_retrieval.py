@@ -1266,6 +1266,45 @@ def test_supplied_offline_grid_matches_training_validation():
     assert offline_grid == grid
 
 
+@pytest.mark.parametrize(
+    "checkpoint_state", ["warmup", "context_off", "no_supervision"]
+)
+def test_untrained_context_cannot_score_or_reenter_calibration(
+    saved_pipeline, monkeypatch, checkpoint_state
+):
+    cfg, data, _ = saved_pipeline
+    path = cfg["checkpoint"]
+    checkpoint = torch.load(path, weights_only=True)
+    if checkpoint_state == "no_supervision":
+        checkpoint["context_trained"] = False
+    else:
+        del checkpoint["context_trained"]
+        if checkpoint_state == "warmup":
+            checkpoint["config"]["train"]["context_warmup_epochs"] = checkpoint["epoch"]
+        else:
+            checkpoint["config"]["loss"]["context_weight"] = 0
+    torch.save(checkpoint, path)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("retrieval called an untrained context scorer")
+
+    monkeypatch.setattr(RCRModel, "score_aligned_context", forbidden)
+    output = retrieve.retrieve(cfg)
+    assert not output["context_trained"]
+    assert output["score_config"]["context_weight"] == 0
+    assert not output["context"].any()
+    selection = calibration.calibrate_rankings(
+        output,
+        data,
+        [data.samples_by_id["val"]],
+        cfg,
+        context_weights=[0.1],
+    )
+    assert {row["context_weight"] for row in selection.rows} == {0.0}
+    with pytest.raises(ValueError, match="cannot enable context"):
+        replay_rankings(output, context_weight=0.1)
+
+
 def test_offline_calibration_selects_and_freezes_without_checkpoint_or_caches(
     saved_pipeline, tmp_path, monkeypatch
 ):

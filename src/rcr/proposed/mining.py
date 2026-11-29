@@ -131,7 +131,7 @@ def replay_mining(cfg):
     eligible_rows = [r for r in rows if r["sample_id"] in eligible]
     pools = {}
     if eligible_rows:
-        supervision.prepare(eligible_rows, all_train=True, supplemental=True)
+        supervision.prepare(eligible_rows, all_train=True)
         pools = mine_hard_negatives(
             eligible_rows,
             cache,

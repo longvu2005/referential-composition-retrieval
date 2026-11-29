@@ -15,38 +15,51 @@ from rcr.common.detection import DetectionCache
 from rcr.common.io import atomic_write_text
 
 
+def _head_membership(heads, persons):
+    centers = (heads[:, :2] + heads[:, 2:]) / 2
+    inside = (
+        (centers[:, None] >= persons[None, :, :2])
+        & (centers[:, None] <= persons[None, :, 2:])
+    ).all(-1)
+    return centers, inside
+
+
+def _head_boxes(persons, heads):
+    return persons.new_tensor(
+        [[r["x"], r["y"], r["x"] + r["width"], r["y"] + r["height"]] for r in heads]
+    )
+
+
 def match_heads_to_persons(heads: Tensor, persons: Tensor) -> Tensor:
-    """Greedily match heads to containing persons, one-to-one, by geometry."""
+    """Match clean single-head crops before assigning any ambiguous crop."""
     num_heads = heads.shape[0]
     num_persons = persons.shape[0]
     match = torch.full((num_persons,), -1, device=persons.device, dtype=torch.long)
     if num_heads == 0 or num_persons == 0:
         return match
 
-    hx = (heads[:, 0] + heads[:, 2]) / 2
-    hy = (heads[:, 1] + heads[:, 3]) / 2
+    centers, inside = _head_membership(heads, persons)
+    hx, hy = centers.unbind(-1)
     x1, y1, x2, y2 = persons.unbind(-1)
     w = (x2 - x1).clamp_min(1e-6)
     h = (y2 - y1).clamp_min(1e-6)
     cx = (x1 + x2) / 2
-    inside = (
-        (hx[:, None] >= x1)
-        & (hx[:, None] <= x2)
-        & (hy[:, None] >= y1)
-        & (hy[:, None] <= y2)
-    )
     dx = (hx[:, None] - cx) / w
     dy = (hy[:, None] - y1) / h
     cost = (dx.square() + dy.square()).masked_fill(~inside, torch.inf)
     used_heads = torch.zeros(num_heads, device=heads.device, dtype=torch.bool)
-    for flat in cost.flatten().argsort().tolist():
-        head = flat // num_persons
-        person = flat % num_persons
-        if not torch.isfinite(cost[head, person]):
-            break
-        if match[person] < 0 and not used_heads[head]:
-            match[person] = head
-            used_heads[head] = True
+    # A single-head crop has only one feasible identity. Reserve those matches
+    # before ambiguous crops can claim their heads, then use geometry for ties.
+    ambiguous = inside.sum(0) != 1
+    for eligible in (~ambiguous, ambiguous):
+        group_cost = cost.masked_fill(~eligible[None], torch.inf)
+        for flat in group_cost.flatten().argsort(stable=True).tolist():
+            head, person = divmod(flat, num_persons)
+            if not torch.isfinite(group_cost[head, person]):
+                break
+            if match[person] < 0 and not used_heads[head]:
+                match[person] = head
+                used_heads[head] = True
     return match
 
 
@@ -56,11 +69,9 @@ def align_identities(item, heads):
     labels = [None] * len(persons)
     if not len(persons) or not heads:
         return labels
-    boxes = persons.new_tensor(
-        [[r["x"], r["y"], r["x"] + r["width"], r["y"] + r["height"]] for r in heads]
-    )
-    for person, head in enumerate(match_heads_to_persons(boxes, persons).tolist()):
-        if head >= 0:
+    assignments = match_heads_to_persons(_head_boxes(persons, heads), persons)
+    for person, head in enumerate(assignments.tolist()):
+        if head >= 0 and heads[head]["identity_id"] not in (None, ""):
             labels[person] = str(heads[head]["identity_id"])
     return labels
 
@@ -70,14 +81,8 @@ def supplemental_identities(item, heads, labels):
     persons = item["boxes_pixel"]
     if not len(persons) or not heads:
         return [None] * len(persons)
-    centers = persons.new_tensor(
-        [[r["x"] + r["width"] / 2, r["y"] + r["height"] / 2] for r in heads]
-    )
-    inside = (
-        (centers[:, None] >= persons[None, :, :2])
-        & (centers[:, None] <= persons[None, :, 2:])
-    ).all(-1)
-    # A greedy one-to-one match alone can assign an ID to a multi-person crop.
+    _, inside = _head_membership(_head_boxes(persons, heads), persons)
+    # Canonical alignment also records ambiguous crops for diagnostics.
     single = inside.sum(0) == 1
     return [
         identity if valid else None
@@ -156,7 +161,7 @@ class TrainSupervision:
         if not detection_id:
             raise ValueError("persistent supervision requires a detection cache ID")
         signature = {
-            "version": "train-head-alignment-v2",
+            "version": "train-head-alignment-v3",
             "detection_cache_id": detection_id,
             "images": [
                 [i, data.images_by_id[i]["path"], self.heads[i]] for i in allowed
@@ -201,17 +206,15 @@ class TrainSupervision:
             raise ValueError(
                 f"train supervision cannot read non-train image {image_id}"
             )
-        missing = image_id not in self._ids
-        if missing or (supplemental and image_id not in self._supplemental_ids):
+        if image_id not in self._ids or image_id not in self._supplemental_ids:
             if self._prepared:
                 raise RuntimeError(f"train labels were not prepared for {image_id}")
             item = self.cache.load_geometry(self.cache.by_id[image_id])
-            if missing:
-                self._ids[image_id] = align_identities(item, self.heads[image_id])
-            if supplemental:
-                self._supplemental_ids[image_id] = supplemental_identities(
-                    item, self.heads[image_id], self._ids[image_id]
-                )
+            heads = self.heads[image_id]
+            labels = align_identities(item, heads)
+            clean = supplemental_identities(item, heads, labels)
+            self._ids[image_id] = labels
+            self._supplemental_ids[image_id] = clean
         return (self._supplemental_ids if supplemental else self._ids)[image_id]
 
     def prepare(
@@ -219,11 +222,10 @@ class TrainSupervision:
         samples,
         *,
         all_train=False,
-        supplemental=False,
         include_direction_swaps=False,
     ):
         """Prepare canonical IDs and conservative labels for requested images."""
-        required, supplemental_images = set(), set()
+        required = set()
         for sample in samples:
             image_id = sample["query_image_id"]
             required.add(image_id)
@@ -235,23 +237,12 @@ class TrainSupervision:
             if include_direction_swaps
             else {}
         )
-        for sample in samples:
-            swap = self.direction_swaps.get(sample["sample_id"])
-            if swap is not None:
-                supplemental_images.add(sample["query_image_id"])
-                supplemental_images.update(swap[1])
         if all_train:
             required = set(self.heads)
-        if supplemental:
-            supplemental_images = required
         missing = [
             i
             for i in self.heads
-            if i in required
-            and (
-                i not in self._ids
-                or (i in supplemental_images and i not in self._supplemental_ids)
-            )
+            if i in required and (i not in self._ids or i not in self._supplemental_ids)
         ]
         self._prepared = False
         print(
@@ -261,21 +252,19 @@ class TrainSupervision:
         )
         try:
             for image_id in tqdm(missing, desc="prepare train supervision"):
-                self._load_image_ids(
-                    image_id, supplemental=image_id in supplemental_images
-                )
+                self._load_image_ids(image_id)
         finally:
             self.save()
         self._prepared = True
 
     def identity_crops(self):
-        if not self._prepared or not self.heads.keys() <= self._ids.keys():
+        if not self._prepared or not self.heads.keys() <= self._supplemental_ids.keys():
             raise RuntimeError(
                 "prepare the full train gallery before identity sampling"
             )
         crops = defaultdict(list)
         for image_id in self.heads:
-            for person, identity in enumerate(self._ids[image_id]):
+            for person, identity in enumerate(self._supplemental_ids[image_id]):
                 if identity is not None:
                     crops[str(identity)].append((image_id, person))
         return dict(crops)
@@ -322,9 +311,6 @@ def prepare_train_supervision(cfg):
     supervision.prepare(
         split_samples(data, "train"),
         all_train=use_extra or context or partial,
-        supplemental=context
-        or partial
-        or (use_extra and settings["hard_negative_fraction"] > 0),
         include_direction_swaps=context
         and bool(cfg["loss"].get("context_swap_weight")),
     )

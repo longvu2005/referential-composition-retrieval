@@ -55,14 +55,18 @@ Use a fresh `output.dir` for each experiment. For example:
 ```
 
 When enabled, validation runs at the `evaluation.every_epochs` interval during
-warmup and joint training, and at the final epoch. Each validation calibrates
-the configured scoring coefficients and can select `best.pt` under the
-[benchmark protocol](benchmark_protocol.md).
+warmup and joint training, and at the final epoch. Warmup validation records
+the baseline with `b=0`. Joint validation can select `best.pt` under the
+[benchmark protocol](benchmark_protocol.md). While context has received no
+supervised update, retrieval skips its scorer and calibration fixes `b=0`.
+The first validated checkpoint with context supervision takes priority over
+a joint checkpoint that only scored the baseline. A context-off run selects
+its best baseline checkpoint.
 
 The aligned person/pair CLS architecture is `fafa-aligned-pair-cls-v6`.
 Start a fresh run to use this schedule. Grounding and context
-reasoning share one binding for `train.context_warmup_epochs` epochs, including
-any validation reasoning. Before mining or training in the following epoch,
+reasoning share one binding for `train.context_warmup_epochs` epochs.
+Before mining or training in the following epoch,
 reasoning receives a copy of the warmed parameters and buffers. Grounding keeps
 its AdamW state, while reasoning starts with fresh state. Zero warmup epochs
 split the bindings before epoch 1. V5 pooled-person checkpoints and v4
@@ -80,7 +84,7 @@ prefix and visual caches can be reused.
 The semantic loss ranks verified same-ID pairs by their fine-score margin,
 with binding and coverage detached. Training uses `a_train=0.04`,
 `b_train=0.10` and `context_temperature=0.10`. The sampler uses two reserved
-base negatives, a pool of 128 and up to two raw-context replacements.
+base negatives, a pool of 128 and up to two pair-mined replacements with raw-context fallback.
 
 The supplied configuration enables `model.context_person_tokens` and
 `loss.context_recover_members`. The first adds a zero-initialized residual
@@ -90,14 +94,17 @@ native FDA unchanged. The second restores semantic comparisons only when
 complete, unambiguous train detections support every required member in the
 reference and both target images. It requires `context_verify_members=true`.
 Each restored comparison recomputes all three fine components with its verified
-correspondence. Rejection, retrieval and mining use predicted correspondence.
-No new cache extraction is needed, but a fresh training run is required.
+correspondence. Pair mining uses the same assignment route for its base
+margin. Rejection and retrieval use predicted correspondence.
+Training rebuilds the annotation alignment in `cache.supervision_file`
+when its format changes. Start a fresh run using the existing frozen
+feature caches.
 
-At each validation the first grid entry, `(a,b,eta)=(0.045,0.02375,0.10625)`,
-is the reference measured on the previous pool-128 checkpoint at epoch 10.
-Calibration compares all 560 triples by checkpoint score. The winner for each
-epoch is recorded in its selection file, and `selected.yaml` freezes the
-winner for the best checkpoint.
+The first joint grid entry, `(a,b,eta)=(0.045,0.02375,0.10625)`, is the
+reference measured on the previous pool-128 checkpoint at epoch 10.
+Calibration compares 560 triples with supervised context and 56 with
+`b=0` fixed. Each validation writes its selection file and
+`selected.yaml` freezes the settings for `best.pt`.
 The supplied RCR experiment retains the name `proposed`, uses
 `loss.context_rejection_mode=hinge` and writes to `runs/proposed`.
 Configurations missing this key resolve to `softplus`,
@@ -165,8 +172,9 @@ Case suffixes include `_dual` and `_relational`. W&B tracks the same counters
 under `epoch/fine_*`.
 
 Compare `fine_unfiltered_pairs` (same-ID with positive coverage) to
-`fine_owner_pairs` (correctly owned query crops in each Subject) and
-`fine_matched_pairs` (each image verifies at least one member per Subject).
+`fine_owner_pairs` (every selected crop is clean, unique and assigned to
+its annotated Subject) and `fine_matched_pairs` (every non-null match is
+clean and identity-correct, with at least one per Subject in each image).
 The gap from those matched pairs to `fine_full_pairs + fine_partial_pairs`
 comes from unequal verified sets. A full pair verifies every annotated member
 on both images. The separate `fine_multi_head_query_crops` and
@@ -258,12 +266,13 @@ eligible negatives already include them all.
 
 With `train.sampling.relational_pair_mining=true`, each refresh records
 `semantic_pairs[positive_id][negative_id]` for queries of all four types with room
-for replacements. The value is the H=0 fused margin (negative minus positive).
-Both scores use the original screened negative union for normalization.
-Only nonnegative margins with a verified role match on both targets or a
-complete recoverable correspondence on both enter the pool. Recovery can
-qualify a zero-coverage prediction. Self images, other positives and disputed
-negatives remain excluded. Crop labels verify the assignments after scoring.
+for replacements. The value is the difference between the negative and
+positive in `binding_scale * B + a_train * C`, the detached base of the
+semantic objective. The miner uses predicted matches for verified pairs and
+recomputes both scores with fixed annotations for recoverable pairs. Pairs enter
+the pool when their margin on that route is nonnegative. Recovery can qualify
+a zero-coverage prediction. Self images, other positives and disputed
+negatives remain excluded.
 
 The sampler considers the positives actually drawn for the row, orders new
 images by their largest eligible margin (ties by image ID), and replaces up to
