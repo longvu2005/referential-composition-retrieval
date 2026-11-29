@@ -54,7 +54,7 @@ model:
     duplicate_iou: 0.9
 train:
   epochs: 25
-  context_warmup_epochs: 4  # Train the base and text LoRA before enabling context.
+  context_warmup_epochs: 30  # Train the base and text LoRA before enabling context.
   batch_size: 24
   candidates: 32
   context_batch_size: 64
@@ -75,7 +75,7 @@ train:
     semantic_hard_fraction: 0.50
     semantic_top_quota: 2
     semantic_context_quota: 2
-    warmup_epochs: 6
+    warmup_epochs: 30
     refresh_every_epochs: 4
     pool_size: 128
     partial_id_quota: 6

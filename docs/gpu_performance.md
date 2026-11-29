@@ -11,7 +11,7 @@ The supplied configuration enables these settings:
 | `train.prefetch_batches` | 1 | Prepares one future batch on a CPU worker. Zero disables background work. |
 | `train.context_batch_size` | 64 | Bounds context forward/backward work per chunk. |
 | `retrieval.query_batch_size` | 8 | Batches query/text encoding and coarse scoring by Subject count. |
-| `retrieval.prefetch_batches` | 1 | Reads one future fine-scoring chunk on a CPU worker; zero selects serial evaluation. |
+| `retrieval.prefetch_batches` | 1 | Reads one future gallery-encoding or fine-scoring chunk on a CPU worker; zero selects serial evaluation. |
 | `retrieval.gpu_cache_mib` | 512 | Budget for resident gallery identity/mask/global projections. |
 | `cache.text_lru_mib` | 768 | CPU budget for frozen CLIP states. With LoRA, it caches the frozen prefix and recomputes the adapted blocks. |
 | `cache.native_lru_mib` | 256 | Independent CPU LRU for native shards; batch prefetch retains at most 128 MiB of target tokens. |
@@ -94,18 +94,30 @@ pass. Set both `train.sampling.semantic_context_quota` and
 Fine-scoring prefetch is bounded to one geometry/packed-person chunk. It runs
 no model forward or CUDA kernel on the worker. CUDA sources are pinned there;
 cache errors propagate and the worker joins on every exit. `prefetch_batches=0`
-uses the same scoring path without a background worker. Lightweight third-party
+uses the same scoring path without a background worker. Gallery encoding uses
+the same bounded worker for packed persons and global features; projection
+chunks, their order and every forward stay on the main thread. Lightweight third-party
 readers without the separate geometry/scene API retain the public dense scorer.
 Normalized detection boxes share the existing visual LRU between matching and
 scene loads, avoiding duplicate geometry-shard reads without another cache
 format or an additional memory budget.
 
 CPU calibration batches normalization by valid support size and computes AP
-from compact positive ranks. The sequential float64 accumulation includes the
-fixed coarse tail in official rank order, retaining exact AP values and the
-first-candidate tie rule. The complete coefficient grid, Top-M population and
-checkpoint criterion are unchanged. CPU replay/calibration still work without
+from compact positive ranks. A positive's shortlist position is counted directly
+from the fused scores (larger scores, then equal scores earlier in coarse order),
+which is the stable descending sort without sorting each candidate grid point;
+rows containing NaN still use the sort. The sequential float64 accumulation
+includes the fixed coarse tail in official rank order, retaining exact AP values
+and the first-candidate tie rule. The complete coefficient grid, Top-M population
+and checkpoint criterion are unchanged. CPU replay/calibration still work without
 model imports, weights or feature caches.
+
+The official evaluator scores integer gallery indices for all queries at once.
+One scatter per ranking provides both the completeness checks and each image's
+rank; only positive ranks are read afterwards. Every AP still adds `hits / rank`
+to one float64 running sum in rank order, so per-query values equal the scalar
+definitions in `rcr.evaluation.metrics` exactly, and validation errors keep
+their per-query order and messages.
 
 Retrieval logs wall times for gallery encoding, query/coarse scoring, fine
 scoring and ranking, and saves them as `timings_seconds` in `rankings.pt` and

@@ -1224,6 +1224,49 @@ def test_gallery_device_cache_honors_budget():
     torch.testing.assert_close(resident_state.cpu(), state)
 
 
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA is unavailable"
+            ),
+        ),
+    ],
+)
+def test_gallery_prefetch_keeps_chunks_and_projections(device):
+    cache = TinyCache()
+    generator = torch.Generator().manual_seed(3)
+    cache.persons = torch.randn(23, 4, 8, generator=generator)
+    cache.mask = torch.rand(23, 4, generator=generator) > 0.4
+    cache.mask[:, 0] = True
+    cache.scenes = torch.randn(23, 4, 8, generator=generator)
+    device = torch.device(device)
+    model = RCRModel(dim=8, identity_dim=16, state_dim=8, num_heads=2).to(device)
+    model.eval()
+    indices = torch.arange(22, -1, -1)
+    outputs = [
+        ranking._encode_gallery(
+            cache,
+            model,
+            device,
+            5,
+            indices,
+            state=True,
+            budget_mib=8,
+            prefetch_batches=prefetch,
+        )
+        for prefetch in (0, 1)
+    ]
+    (serial, serial_state), (prefetched, prefetched_state) = outputs
+    assert len(serial) == len(prefetched) == 5
+    for (identity, mask), (other, other_mask) in zip(serial, prefetched, strict=True):
+        assert torch.equal(identity, other) and torch.equal(mask, other_mask)
+    assert torch.equal(serial_state, prefetched_state)
+
+
 def test_gallery_residency_is_decided_before_projection(monkeypatch):
     cache = TinyCache()
     cache.mask = torch.ones(512, 8, dtype=torch.bool)

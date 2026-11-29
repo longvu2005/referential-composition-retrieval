@@ -1,6 +1,8 @@
-"""Retrieval metrics for unique rankings, checked once by evaluate_rankings.
+"""Scalar reference definitions of the official retrieval metrics.
 
-Standalone callers must also pass rankings without duplicate image IDs.
+The benchmark evaluator computes the same values for all queries at once and is
+tested against these functions for exact equality. Standalone callers must pass
+rankings without duplicate image IDs.
 """
 
 from __future__ import annotations

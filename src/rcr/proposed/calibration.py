@@ -105,6 +105,7 @@ def calibrate_rankings(
     )
     evaluator = TopMSelectionEvaluator(samples, output)
     support = torch.isfinite(output["coarse_topm_scores"])
+    unsupported = ~support
     coarse_z = normalize_fusion_rows(output["coarse_topm_scores"], support)
     fingerprint = split_fingerprint(data, "val")
     rows = []
@@ -121,10 +122,10 @@ def calibrate_rankings(
         fine_z = normalize_fusion_rows(fine, support)
         for weight in grid["fine_coarse_weight"]:
             fused = fine if weight == 0 else fine_z + weight * coarse_z
-            if not torch.isfinite(fused[support]).all():
+            if not torch.isfinite(fused).logical_or_(unsupported).all():
                 raise ValueError("fine/coarse fusion overflowed float32")
-            order = torch.argsort(fused, dim=1, descending=True, stable=True)
-            result = evaluator.evaluate(order)
+            # Same positions as the stable descending sort, without sorting.
+            result = evaluator.evaluate_scores(fused)
             row = {
                 "index": len(rows),
                 "split": "val",

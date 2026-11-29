@@ -15,7 +15,7 @@ from rcr.proposed.ranking import (
     SCORE_SCHEMA_VERSION,
     fine_score_components,
     fuse_fine_coarse_scores,
-    rerank_topm,
+    rerank_topm_rows,
 )
 from rcr.proposed.scores import FINE_SCORE_MODE, POOLING_MODES
 
@@ -39,6 +39,16 @@ def _validate_settings(config: dict) -> None:
             raise ValueError(f"{key} must be finite and nonnegative")
     if config.get("fine_score_mode") != FINE_SCORE_MODE:
         raise ValueError("unknown fine_score_mode")
+
+
+def _repeats_or_self(rows: torch.Tensor, queries: torch.Tensor, size: int) -> bool:
+    """Whether an in-range ranking row repeats an image or contains its query."""
+    seen = torch.zeros(len(rows), size, dtype=torch.bool)
+    seen.scatter_(1, rows.long(), True)
+    return bool(
+        (seen.sum(1) != rows.shape[1]).any()
+        or seen.gather(1, queries.long()[:, None]).any()
+    )
 
 
 def validate_artifact(output: dict) -> None:
@@ -152,16 +162,11 @@ def validate_artifact(output: dict) -> None:
             or value.shape != (n, width)
         ):
             raise ValueError(f"{key} must contain the complete ranking/Top-M")
-        for i, row in enumerate(value):
-            if (
-                row.min() < 0
-                or row.max() >= g
-                or row.unique().numel() != width
-                or (row == indices[i]).any()
-            ):
-                raise ValueError(
-                    f"{key} contains self, invalid or repeated gallery indices"
-                )
+        # Every failure has one message, so all rows can be checked together.
+        if value.min() < 0 or value.max() >= g or _repeats_or_self(value, indices, g):
+            raise ValueError(
+                f"{key} contains self, invalid or repeated gallery indices"
+            )
     if not torch.equal(output["coarse_topm"], output["coarse_rankings"][:, :m]):
         raise ValueError("coarse_topm must be the prefix of coarse_rankings")
     if not torch.equal(output["rankings"][:, m:], output["coarse_rankings"][:, m:]):
@@ -219,11 +224,8 @@ def replay_rankings(
         )
         for i in range(len(top))
     ]
-    fine_rankings = torch.stack(
-        [
-            rerank_topm(o, t, row["fine_scores"])
-            for o, t, row in zip(order, top, scored, strict=True)
-        ]
+    fine_rankings = rerank_topm_rows(
+        order, top, torch.stack([row["fine_scores"] for row in scored])
     ).to(torch.int32)
     metadata = deepcopy(output["provenance"])
     if any(config[key] != recorded[key] for key in FIXED_FINE_KEYS):
@@ -249,29 +251,24 @@ def replay_rankings(
             "selected_background_logit",
         ):
             metadata["config"].pop(key, None)
-    fused = [
-        fuse_fine_coarse_scores(
-            row["fine_scores"], coarse, config["fine_coarse_weight"]
-        )
-        for row, coarse in zip(scored, output["coarse_topm_scores"], strict=True)
-    ]
+    fused = torch.stack(
+        [
+            fuse_fine_coarse_scores(
+                row["fine_scores"], coarse, config["fine_coarse_weight"]
+            )
+            for row, coarse in zip(scored, output["coarse_topm_scores"], strict=True)
+        ]
+    )
     return {
         **output,
         **{key: torch.stack([row[key] for row in scored]) for key in scored[0]},
         "score_config": config,
         "fafa_binding": binding,
         "provenance": metadata,
-        "fafa_rankings": torch.stack(
-            [rerank_topm(o, t, b) for o, t, b in zip(order, top, binding, strict=True)]
-        ).to(torch.int32),
+        "fafa_rankings": rerank_topm_rows(order, top, binding).to(torch.int32),
         "fine_rankings": fine_rankings,
-        "fused_topm_scores": torch.stack(fused),
-        "rankings": torch.stack(
-            [
-                rerank_topm(o, t, score)
-                for o, t, score in zip(order, top, fused, strict=True)
-            ]
-        ).to(torch.int32),
+        "fused_topm_scores": fused,
+        "rankings": rerank_topm_rows(order, top, fused).to(torch.int32),
     }
 
 

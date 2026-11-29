@@ -100,14 +100,24 @@ def _gallery_output_device(
 
 @torch.inference_mode()
 def _encode_gallery(
-    cache, model, device, batch_size, image_indices, *, state, budget_mib
+    cache,
+    model,
+    device,
+    batch_size,
+    image_indices,
+    *,
+    state,
+    budget_mib,
+    prefetch_batches=0,
 ):
     """Project real detections once and place outputs directly in their final cache.
 
     GPU-resident galleries never take a GPU->CPU->GPU round trip. The CPU
     fallback copies identity/global outputs together, once per bounded chunk.
+    With prefetch, one future chunk is read (and pinned on CUDA) on a CPU
+    worker; chunks, their order and every model call stay on this thread.
     """
-    from rcr.proposed.prefetch import PackedPersons
+    from rcr.proposed.prefetch import OrderedPrefetch, PackedPersons
 
     destination = _gallery_output_device(
         cache, model, device, batch_size, image_indices, state, budget_mib
@@ -123,7 +133,8 @@ def _encode_gallery(
         if state
         else None
     )
-    for start in range(0, len(image_indices), batch_size):
+
+    def prepare(start):
         indices = image_indices[start : start + batch_size]
         if hasattr(cache, "load_packed_persons"):
             packed, _, mask = PackedPersons.from_cache(cache, indices)
@@ -132,26 +143,39 @@ def _encode_gallery(
             columns = mask.any(0)
             persons, mask = persons[:, columns], mask[:, columns]
             packed = PackedPersons.from_padded(persons, mask)
-        projected = model.encode_identity(
-            packed.values.to(device, non_blocking=True).float()
-        )
-        identity = projected.new_zeros((mask.numel(), projected.shape[-1]))
-        identity.index_copy_(
-            0, packed.positions.to(device, non_blocking=True), projected
-        )
-        values = {"identity": identity.unflatten(0, mask.shape)}
-        if state:
-            globals_ = (
-                cache.load_global_features(indices)
-                .to(device, non_blocking=True)
-                .float()
+        globals_ = cache.load_global_features(indices) if state else None
+        if device.type == "cuda":
+            packed.values = packed.values.pin_memory()
+            packed.positions = packed.positions.pin_memory()
+            mask = mask.pin_memory()
+            globals_ = None if globals_ is None else globals_.pin_memory()
+        return start, len(indices), packed, mask, globals_
+
+    with OrderedPrefetch(
+        range(0, len(image_indices), batch_size),
+        prepare,
+        enabled=bool(prefetch_batches),
+    ) as chunks:
+        for start, count, packed, mask, globals_ in chunks:
+            projected = model.encode_identity(
+                packed.values.to(device, non_blocking=True).float()
             )
-            values["state"] = model.encode_image_state(globals_)
-        if destination.type == "cpu":
-            values = cpu_tensors(values)
-        batches.append((values["identity"], mask.to(destination, non_blocking=True)))
-        if state:
-            states[start : start + len(indices)] = values["state"]
+            identity = projected.new_zeros((mask.numel(), projected.shape[-1]))
+            identity.index_copy_(
+                0, packed.positions.to(device, non_blocking=True), projected
+            )
+            values = {"identity": identity.unflatten(0, mask.shape)}
+            if state:
+                values["state"] = model.encode_image_state(
+                    globals_.to(device, non_blocking=True).float()
+                )
+            if destination.type == "cpu":
+                values = cpu_tensors(values)
+            batches.append(
+                (values["identity"], mask.to(destination, non_blocking=True))
+            )
+            if state:
+                states[start : start + count] = values["state"]
     return batches, states
 
 
@@ -207,8 +231,13 @@ def normalize_fusion_rows(scores: Tensor, support: Tensor) -> Tensor:
         if not count:
             continue
         rows = (counts == count).nonzero().flatten()
-        mask = support.index_select(0, rows)
-        values = scores.index_select(0, rows)[mask].float().reshape(-1, count)
+        # Fully supported rows already form the packed contiguous matrix.
+        full = count == scores.shape[1]
+        if full:
+            values = scores.index_select(0, rows).float()
+        else:
+            mask = support.index_select(0, rows)
+            values = scores.index_select(0, rows)[mask].float().reshape(-1, count)
         if not torch.isfinite(values).all():
             raise ValueError("fusion support contains NaN/Inf")
         normalized = (values - values.mean(1, keepdim=True)) / values.std(
@@ -217,6 +246,9 @@ def normalize_fusion_rows(scores: Tensor, support: Tensor) -> Tensor:
         normalized = normalized.masked_fill(
             (values == values[:, :1]).all(1)[:, None], 0
         )
+        if full:
+            result.index_copy_(0, rows, normalized)
+            continue
         group = result.index_select(0, rows)
         group[mask] = normalized.flatten()
         result.index_copy_(0, rows, group)
@@ -254,6 +286,14 @@ def rerank_topm(order: Tensor, top_indices: Tensor, scores: Tensor) -> Tensor:
     """Stable shortlist sort; ties retain Coarse order, tail is unchanged."""
     ranked = top_indices[torch.argsort(scores, descending=True, stable=True)]
     return torch.cat((ranked, order[len(top_indices) :]))
+
+
+def rerank_topm_rows(order: Tensor, top_indices: Tensor, scores: Tensor) -> Tensor:
+    """Apply ``rerank_topm`` to every row; a stable sort gives the same orders."""
+    ranked = top_indices.gather(
+        1, torch.argsort(scores, dim=1, descending=True, stable=True)
+    )
+    return torch.cat((ranked, order[:, top_indices.shape[1] :]), dim=1)
 
 
 def score_configuration(settings: dict, binding_scale: float) -> dict:
@@ -713,6 +753,7 @@ def retrieve_rankings(
             image_indices,
             state=need_state,
             budget_mib=gpu_cache_mib,
+            prefetch_batches=prefetch_batches,
         )
         timings["gallery_encoding"] += perf_counter() - stage
         subject_groups = {}

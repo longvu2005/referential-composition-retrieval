@@ -203,6 +203,13 @@ def required_identity_ids(sample: dict) -> list[str]:
     return subject_identity_ids(sample["subjects"])
 
 
+def _first_path_part(path: str) -> str:
+    """``PurePosixPath(path).parts[0]`` without parsing ordinary relative paths."""
+    head = path.partition("/")[0]
+    # Empty heads (absolute or empty paths) and "." need pathlib normalization.
+    return head if head and head != "." else PurePosixPath(path).parts[0]
+
+
 def split_image_ids(data: RCRData, split: str) -> list[str]:
     """All registered images in a split, retaining the canonical gallery order."""
     if split not in SPLIT_NAMES:
@@ -210,7 +217,7 @@ def split_image_ids(data: RCRData, split: str) -> list[str]:
     return [
         image_id
         for image_id in data.gallery_ids
-        if PurePosixPath(data.images_by_id[image_id]["path"]).parts[0] == split
+        if _first_path_part(data.images_by_id[image_id]["path"]) == split
     ]
 
 

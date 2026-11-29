@@ -109,6 +109,7 @@ def test_batched_calibration_normalization_matches_each_replay_row_exactly():
     support = torch.rand(37, 23, generator=generator) > 0.4
     support[0] = False
     support[1] = True
+    support[4:6] = True
     scores[1] = 0.1
     support[2] = False
     support[2, 7] = True
@@ -126,6 +127,22 @@ def test_batched_calibration_normalization_matches_each_replay_row_exactly():
     scores[1, 0] = torch.nan
     with pytest.raises(ValueError, match="NaN/Inf"):
         ranking.normalize_fusion_rows(scores, support)
+
+
+def test_row_reranking_matches_each_stable_shortlist_sort():
+    generator = torch.Generator().manual_seed(44)
+    order = torch.stack([torch.randperm(40, generator=generator) for _ in range(9)])
+    top = order[:, :17].to(torch.int32)
+    scores = torch.randint(-2, 3, (9, 17), generator=generator).float()
+    scores[2, 5:] = -torch.inf
+    expected = torch.stack(
+        [
+            ranking.rerank_topm(o, t, s)
+            for o, t, s in zip(order.to(torch.int32), top, scores, strict=True)
+        ]
+    )
+    actual = ranking.rerank_topm_rows(order.to(torch.int32), top, scores)
+    assert actual.dtype == expected.dtype and torch.equal(actual, expected)
 
 
 def test_complete_topm_is_independent_of_inference_chunks(tiny_ranker):
