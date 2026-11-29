@@ -601,14 +601,16 @@ def _score_packed_targets(
         raise ValueError("fine retrieval requires native FAFA query features")
     packed, boxes, mask = prepared
     positions = packed.positions.to(device, non_blocking=True)
-    values = model.encode_semantic(packed.values.to(device, non_blocking=True).float())
+    values, identities = model.encode_person_features(
+        packed.values.to(device, non_blocking=True)
+    )
 
     def unpack(values):
         output = values.new_zeros((mask.numel(), values.shape[-1]))
         return output.index_copy_(0, positions, values).unflatten(0, mask.shape)
 
     semantic = unpack(values)
-    identity = unpack(model.identity_head(values))
+    identity = unpack(identities)
     boxes = boxes.to(device, non_blocking=True)
     mask_device = mask.to(device, non_blocking=True)
     query = query.repeat_candidates(len(targets))
@@ -1063,6 +1065,7 @@ def mine_hard_negatives(
     semantic_hard=False,
     semantic_context_queries=(),
     pair_supervision=None,
+    context_trained=True,
     recover_members=False,
     identity_rejection=False,
     rejection_mining_context_weight=0.0,
@@ -1092,7 +1095,9 @@ def mine_hard_negatives(
         raise ValueError(
             "rejection_mining_context_weight must be finite and nonnegative"
         )
-    context_mining = identity_rejection and rejection_mining_context_weight > 0
+    context_mining = (
+        context_trained and identity_rejection and rejection_mining_context_weight > 0
+    )
     fine_mining = semantic_hard or identity_rejection
     if fine_mining and (
         identity_image_ids is None
@@ -1254,7 +1259,9 @@ def mine_hard_negatives(
                     if context_mining:
                         pools[sample_id]["rejection_context"] = []
                     semantic_context = (
-                        semantic_hard and sample_id in semantic_context_queries
+                        context_trained
+                        and semantic_hard
+                        and sample_id in semantic_context_queries
                     )
                     if semantic_context:
                         pools[sample_id]["semantic_context"] = []

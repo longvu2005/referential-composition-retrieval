@@ -761,7 +761,7 @@ def test_target_builder_uses_center_size_projection_and_target_normalization():
     )
 
 
-def test_pair_condition_is_cached_per_query_and_recondition_uses_marker_fallback():
+def test_pair_condition_is_cached_per_query_and_reassignment_uses_marker_fallback():
     torch.manual_seed(7)
     model = RCRModel(dim=4, identity_dim=2, num_heads=2).eval()
     calls = []
@@ -796,17 +796,18 @@ def test_pair_condition_is_cached_per_query_and_recondition_uses_marker_fallback
         (2, 2),
     )
     assert len(calls) == 1
-    edited = model.recondition_query(
+    edited = model.reassign_query(
         query,
         torch.randn(1, 2, 4),
         torch.ones(1, 2, dtype=torch.bool),
+        query.membership,
         change=change.flip(1),
         subject_pos=positions,
         change_mask=torch.ones(1, 3, dtype=torch.bool),
         subject_token_mask=None,
         subject_ids=torch.tensor([[1, 2]]),
     )
-    assert len(calls) == 2 and edited.fafa is None
+    assert len(calls) == 2
     torch.testing.assert_close(edited.membership, query.membership)
     torch.testing.assert_close(
         calls[-1],
@@ -1267,7 +1268,7 @@ def test_supplied_offline_grid_matches_training_validation():
 
 
 @pytest.mark.parametrize(
-    "checkpoint_state", ["warmup", "context_off", "no_supervision"]
+    "checkpoint_state", ["warmup", "context_off", "zero_score_weight", "no_supervision"]
 )
 def test_untrained_context_cannot_score_or_reenter_calibration(
     saved_pipeline, monkeypatch, checkpoint_state
@@ -1279,8 +1280,12 @@ def test_untrained_context_cannot_score_or_reenter_calibration(
         checkpoint["context_trained"] = False
     else:
         del checkpoint["context_trained"]
+        checkpoint["config"]["train"]["context_warmup_epochs"] = 0
         if checkpoint_state == "warmup":
             checkpoint["config"]["train"]["context_warmup_epochs"] = checkpoint["epoch"]
+        elif checkpoint_state == "zero_score_weight":
+            checkpoint["config"]["retrieval"]["context_weight"] = 0
+            checkpoint["config"]["loss"]["context_swap_weight"] = 0
         else:
             checkpoint["config"]["loss"]["context_weight"] = 0
     torch.save(checkpoint, path)
@@ -1303,6 +1308,47 @@ def test_untrained_context_cannot_score_or_reenter_calibration(
     assert {row["context_weight"] for row in selection.rows} == {0.0}
     with pytest.raises(ValueError, match="cannot enable context"):
         replay_rankings(output, context_weight=0.1)
+
+
+def test_offline_legacy_warmup_selection_drops_h_and_rebuilds_rankings(saved_pipeline):
+    cfg, data, _ = saved_pipeline
+    output = retrieve.retrieve(cfg)
+    del output["context_trained"]
+    meta = output["provenance"]
+    del meta["context_trained"]
+    epoch = meta["checkpoint_epoch"]
+    meta["config"]["train"]["context_warmup_epochs"] = epoch
+    baseline = replay_rankings(output, context_weight=0.0)
+    leading = baseline["rankings"][:, :1]
+    output["context"] = torch.where(output["coarse_topm"] == leading, -1000.0, 1000.0)
+    output = replay_rankings(output, context_weight=1.0)
+    assert not torch.equal(output["rankings"], baseline["rankings"])
+    meta = output["provenance"]
+    # Standalone exports need the training checkpoint to establish the schedule.
+    assert (
+        replay_rankings(output, context_weight=1.0)["score_config"]["context_weight"]
+        == 1.0
+    )
+    meta["selection"] = {"epoch": epoch}
+    repaired = replay_rankings(output)
+    assert (
+        repaired["context_trained"]
+        is repaired["provenance"]["context_trained"]
+        is False
+    )
+    assert repaired["score_config"]["context_weight"] == 0
+    assert torch.count_nonzero(repaired["context"]) == 0
+    assert output["context"].abs().min() == 1000
+    for key in ("fine_scores", "fused_topm_scores", "rankings"):
+        torch.testing.assert_close(repaired[key], baseline[key])
+    with pytest.raises(ValueError, match="cannot enable context"):
+        replay_rankings(output, context_weight=0.1)
+    result = calibration.calibrate_rankings(
+        output, data, [data.samples_by_id["val"]], cfg, context_weights=[1.0]
+    )
+    assert all(row["context_weight"] == 0 for row in result.rows)
+    with pytest.raises(ValueError, match="consistent"):
+        replay_rankings({**repaired, "context_trained": True})
 
 
 def test_offline_calibration_selects_and_freezes_without_checkpoint_or_caches(

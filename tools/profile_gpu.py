@@ -227,7 +227,7 @@ def main(argv=None):
         else torch.cuda.amp.GradScaler(enabled=amp)
     )
     batch, source, text = _inputs(cfg, queries, candidates, args.people, device)
-    settings = loss_settings({**cfg["loss"], "context_swap_weight": 0.0})
+    settings = loss_settings(cfg["loss"])
 
     def synchronize():
         if device.type == "cuda":
@@ -290,12 +290,11 @@ def main(argv=None):
         ),
         "excludes": (
             "image/disk I/O, frozen CLIP forward, extra identity sampling, "
-            "verified swaps, gallery mining and validation"
+            "gallery mining and validation"
         ),
         "device": str(device),
         "torch": torch.__version__,
         "amp": amp,
-        "context_swap_weight": 0.0,
         "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
         "queries": queries,
         "candidates": candidates,

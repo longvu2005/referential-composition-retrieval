@@ -77,8 +77,11 @@ def test_direct_packed_index_preserves_crop_order_without_dense_cpu_persons(
     geometry = [torch.arange(len(row) * 4).float().reshape(-1, 4) for row in crops]
     monkeypatch.setattr(cache, "_scene_boxes", lambda i: geometry[i])
     indices = torch.tensor(indices, dtype=torch.long)
-    mask = cache.mask[indices]
-    mask = mask[:, mask.any(0)]
+    # Native tokens and train labels index compact detections in image order,
+    # just like the full visual batch. Storage holes must never shift a crop.
+    batch_counts = counts[indices]
+    width = int(batch_counts.max()) if len(indices) else 0
+    mask = torch.arange(width) < batch_counts[:, None]
     expected = torch.zeros(len(indices), mask.shape[1], 4, dtype=dtype)
     boxes = torch.zeros(len(indices), mask.shape[1], 4)
     for n, i in enumerate(indices.tolist()):
@@ -700,6 +703,73 @@ def test_matching_preserves_private_nulls_duplicates_and_masked_nan(device):
     )
     assert nulls.indices.cpu().tolist() == [[-1, -1, -1]]
     assert nulls.coverage.cpu().tolist() == [0.0]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_identical_correspondence_rebuilds_identical_query_under_amp(device):
+    torch.manual_seed(91)
+    model = RCRModel(dim=8, identity_dim=6, num_heads=2, dropout=0.0).eval().to(device)
+    model.fine_matching.update(background_logit=-20, identity_threshold=-1)
+    people = torch.randn(1, 3, 8, device=device)
+    boxes = torch.rand(1, 3, 4, device=device)
+    scene = torch.randn(1, 4, 8, device=device)
+    selections = torch.randn(1, 2, 3, 8, device=device)
+    change = torch.randn(1, 4, 8, device=device)
+    positions = torch.tensor([[1, 2]], device=device)
+    valid = torch.ones(1, 3, dtype=torch.bool, device=device)
+    dtype = torch.float16 if device == "cuda" else torch.bfloat16
+    with torch.no_grad(), torch.autocast(device, dtype=dtype):
+        query = model.encode_query(
+            scene,
+            people,
+            boxes,
+            selections,
+            change,
+            positions,
+            (2, 2),
+            query_person_mask=valid,
+        )
+        rebuilt = model.reassign_query(
+            query,
+            people,
+            valid,
+            query.membership,
+            change=change,
+            subject_pos=positions,
+            change_mask=None,
+            subject_token_mask=None,
+            subject_ids=None,
+        )
+        assert query.membership.any()
+        for name in ("reference", "prior", "condition"):
+            torch.testing.assert_close(
+                getattr(query, name), getattr(rebuilt, name), atol=0, rtol=0
+            )
+        torch.testing.assert_close(
+            model.encode_semantic(people),
+            model.encode_person_features(people)[0],
+            atol=0,
+            rtol=0,
+        )
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_projected_identity_preserves_a_real_threshold_match_under_amp(device):
+    torch.manual_seed(33)
+    model = RCRModel(dim=8, num_heads=2, identity_dim=6).eval().to(device)
+    persons = torch.randn(1000, 8)[[2, 199]].to(device)
+    weights = torch.ones(1, 1, 1, device=device)
+    subjects = weights[:, :, 0].bool()
+    with torch.no_grad():
+        expected = model.encode_identity(persons)
+        assert 0.2 < torch.dot(*expected) < 0.201
+        with torch.autocast(device, dtype=torch.float16):
+            actual = model.encode_identity(persons)
+            matching = partial_identity_matching(
+                actual[:1, None], actual[1:, None], weights, subjects
+            )
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        assert matching.indices.item() == 0
 
 
 @pytest.mark.parametrize("device", DEVICES)

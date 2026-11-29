@@ -265,9 +265,15 @@ def _evaluate(
         if saved.get("checkpoint_sha256") != checkpoint_sha256:
             raise ValueError("pending validation cache differs from last.pt")
         rankings = saved["rankings"]
-        if rankings.get("context_trained") is not context_trained:
-            raise ValueError("pending validation cache differs in context availability")
+        if (
+            rankings.get("context_trained") is not context_trained
+            or rankings.get("state_trained") is not state_trained
+        ):
+            raise ValueError("pending validation cache differs in branch availability")
     else:
+        retrieval = dict(cfg["retrieval"])
+        if not state_trained:
+            retrieval["coarse_beta"] = 0.0
         rankings = retrieve_rankings(
             samples,
             cache,
@@ -280,7 +286,7 @@ def _evaluate(
             description=f"val epoch {epoch}",
             state_trained=state_trained,
             context_trained=context_trained,
-            **cfg["retrieval"],
+            **retrieval,
         )
         save_torch(
             {"checkpoint_sha256": checkpoint_sha256, "rankings": rankings}, pending
@@ -486,14 +492,7 @@ def _train(cfg, output, resumed):
     supervision.prepare(
         train_samples,
         all_train=use_extra_identities or context_enabled or partial_matching,
-        include_direction_swaps=context_enabled
-        and bool(cfg["loss"]["context_swap_weight"]),
     )
-    if context_enabled and cfg["loss"]["context_swap_weight"]:
-        print(
-            f"Verified swaps: {len(supervision.direction_swaps)} train queries",
-            flush=True,
-        )
     identity_sampler = (
         IdentityCropSampler(supervision, identity_settings)
         if use_extra_identities
@@ -554,6 +553,15 @@ def _train(cfg, output, resumed):
     ).to(device)
 
     optimizer = build_optimizer(model, text_encoder, cfg["optimizer"])
+    # GradScaler can skip this (non-fused) AdamW step on overflow. Its return
+    # value is None in both cases. The public optimizer hook observes real steps.
+    step_applied = False
+
+    def record_step(_optimizer, _args, _kwargs):
+        nonlocal step_applied
+        step_applied = True
+
+    optimizer.register_step_post_hook(record_step)
     base_lrs = [group["lr"] for group in optimizer.param_groups]
     min_lr_ratio = cfg["optimizer"].get("min_lr_ratio", 0.1)
     if hasattr(getattr(torch, "amp", None), "GradScaler"):
@@ -682,11 +690,6 @@ def _train(cfg, output, resumed):
             epoch_loss = {
                 **cfg["loss"],
                 "context_weight": 0.0 if in_warmup else cfg["loss"]["context_weight"],
-                "context_swap_weight": (
-                    cfg["loss"]["context_swap_weight"]
-                    if context_enabled and not in_warmup
-                    else 0.0
-                ),
                 "context_rejection_weight": (
                     cfg["loss"]["context_rejection_weight"]
                     if identity_rejection and epoch - 1 >= sampling["warmup_epochs"]
@@ -713,7 +716,8 @@ def _train(cfg, output, resumed):
             )
             rejection_mining_weight = (
                 sampling["rejection_mining_context_weight"]
-                if epoch_loss["context_weight"]
+                if progress.context_trained
+                and epoch_loss["context_weight"]
                 and epoch_loss["context_rejection_weight"]
                 else 0.0
             )
@@ -725,6 +729,9 @@ def _train(cfg, output, resumed):
                 % sampling["refresh_every_epochs"]
                 == 0
             ):
+                mining_retrieval = dict(cfg["retrieval"])
+                if not progress.state_pairs_seen:
+                    mining_retrieval["coarse_beta"] = 0.0
                 progress.hard_pools = mine_hard_negatives(
                     train_samples,
                     cache,
@@ -733,7 +740,7 @@ def _train(cfg, output, resumed):
                     model,
                     device,
                     gallery_ids=train_gallery,
-                    retrieval=cfg["retrieval"],
+                    retrieval=mining_retrieval,
                     pool_size=sampling["pool_size"],
                     excluded=excluded,
                     query_batch_size=cfg["train"].get("mining_batch_size", 1),
@@ -743,6 +750,7 @@ def _train(cfg, output, resumed):
                     semantic_context_queries=semantic_context_queries
                     if epoch_loss["context_weight"]
                     else (),
+                    context_trained=progress.context_trained,
                     pair_supervision=supervision
                     if sampling["relational_pair_mining"]
                     and cfg["loss"]["context_verify_members"]
@@ -762,9 +770,10 @@ def _train(cfg, output, resumed):
                             else "split_gallery_population"
                         ),
                         "retrieval": {
-                            **cfg["retrieval"],
+                            **mining_retrieval,
                             "context_weight": MINING_CONTEXT_WEIGHT,
                         },
+                        "context_trained": progress.context_trained,
                         "screen_pool_size": sampling["pool_size"],
                         "semantic_top_quota": sampling["semantic_top_quota"],
                         "semantic_context_quota": sampling["semantic_context_quota"],
@@ -809,12 +818,10 @@ def _train(cfg, output, resumed):
                     "context",
                     "context_semantic",
                     "context_rejection",
-                    "context_swap",
                     "context_fda_error",
                     "state",
                     "context_active_fraction",
                     "context_rejection_active_fraction",
-                    "context_swap_active_fraction",
                 ),
                 0.0,
             )
@@ -829,13 +836,6 @@ def _train(cfg, output, resumed):
             if partial_matching:
                 totals["partial_matching"] = 0.0
                 crop_totals.update(dict.fromkeys(PARTIAL_MATCHING_COUNTS, 0))
-            state_pairs_epoch = (
-                torch.tensor(
-                    progress.state_pairs_epoch, dtype=torch.long, device=device
-                )
-                if cfg["loss"]["state_weight"]
-                else None
-            )
             candidate_totals = {
                 "candidate_semantic_hard": 0,
                 "candidate_semantic_context": 0,
@@ -992,10 +992,6 @@ def _train(cfg, output, resumed):
                     hard_identity_image_ids=sampled.hard_identity_ids,
                     text_cache=text_cache,
                     prepared_visual=prepared_visual,
-                    include_direction_swaps=bool(
-                        epoch_loss["context_weight"]
-                        and epoch_loss["context_swap_weight"]
-                    ),
                     **visual_options,
                 )
                 if sampled.relational_pairs:
@@ -1019,15 +1015,6 @@ def _train(cfg, output, resumed):
                         dtype=torch.bool,
                         device=device,
                     )
-                if state_pairs_epoch is not None:
-                    positives = (
-                        batch["positive_mask"] & batch["identity_positive_mask"]
-                    ).sum(1)
-                    negatives = (
-                        ~batch["positive_mask"] & batch["identity_positive_mask"]
-                    ).sum(1)
-                    state_pairs_epoch += (positives * negatives).sum()
-
                 with TensorChecks() as checks:
                     with torch.autocast("cuda", dtype=torch.float16, enabled=amp):
                         loss, parts = compute_loss(
@@ -1046,12 +1033,19 @@ def _train(cfg, output, resumed):
                         FloatingPointError,
                     )
                     metrics = {"loss": loss.detach()}
+                    if epoch_loss["state_weight"]:
+                        positive = batch["positive_mask"]
+                        eligible = batch["identity_positive_mask"]
+                        metrics["state_pair_count"] = (
+                            (positive & eligible).sum(1) * (~positive & eligible).sum(1)
+                        ).sum()
                     metrics.update(
                         (key, value)
                         for key, value in parts.items()
                         if key not in crop_totals
                     )
                     host_metrics = checks.cpu_values(metrics)
+                    state_batch_pairs = int(host_metrics.pop("state_pair_count", 0))
                     used = host_metrics.pop("semantic_context_used", None)
                     if used is not None:
                         candidate_totals["candidate_semantic_context_used"] += int(used)
@@ -1069,13 +1063,18 @@ def _train(cfg, output, resumed):
                     )
                 # Values and all numerical checks share one device-to-host copy.
                 # Reject invalid loss before backward or an optimizer side effect.
-                scaler.scale(loss).backward()
+                empty_grounding = (
+                    not loss.requires_grad and batch["query_persons"].shape[1] == 0
+                )
+                if not empty_grounding:
+                    scaler.scale(loss).backward()
                 progress.global_step += 1
                 should_log = run is not None and (
                     progress.global_step == 1 or progress.global_step % log_every == 0
                 )
                 if should_log:
-                    scaler.unscale_(optimizer)
+                    if not empty_grounding:
+                        scaler.unscale_(optimizer)
                     norms = {
                         "model": _gradient_norm(model),
                         "text": _gradient_norm(text_encoder.proj),
@@ -1089,30 +1088,19 @@ def _train(cfg, output, resumed):
                 has_context_signal = (
                     not progress.context_trained
                     and epoch_loss["context_weight"]
+                    and cfg["retrieval"]["context_weight"]
                     and (
-                        (
-                            cfg["retrieval"]["context_weight"]
-                            and (
-                                values["context_active_fraction"]
-                                or values["context_rejection"]
-                            )
-                        )
-                        or (
-                            epoch_loss["context_swap_weight"]
-                            and values["context_swap_active_fraction"]
-                        )
+                        values["context_active_fraction"] or values["context_rejection"]
                     )
                 )
-                # Only the first supervised update needs to check for an AMP skip.
-                previous_scale = (
-                    scaler.get_scale() if has_context_signal and amp else None
-                )
-                scaler.step(optimizer)
-                scaler.update()
-                if has_context_signal and (
-                    previous_scale is None or scaler.get_scale() >= previous_scale
-                ):
-                    progress.context_trained = True
+                step_applied = False
+                if not empty_grounding:
+                    scaler.step(optimizer)
+                    scaler.update()
+                if step_applied and optimizer.param_groups[0]["lr"] > 0:
+                    progress.state_pairs_epoch += state_batch_pairs
+                    if has_context_signal:
+                        progress.context_trained = True
                 if fine_counts is not None:
                     _record_fine_counts(progress.fine_case_totals, rows, fine_counts)
                 for key in crop_totals:
@@ -1143,9 +1131,6 @@ def _train(cfg, output, resumed):
                             "train/context_rejection_weight": epoch_loss[
                                 "context_rejection_weight"
                             ],
-                            "train/context_swap_weight": epoch_loss[
-                                "context_swap_weight"
-                            ],
                             "train/warmup": in_warmup,
                         }
                     )
@@ -1159,9 +1144,6 @@ def _train(cfg, output, resumed):
                 ):
                     progress.sampling_rng = generator.get_state()
                     progress.identity_rng = identity_generator.get_state()
-                    progress.state_pairs_epoch = (
-                        int(state_pairs_epoch) if state_pairs_epoch is not None else 0
-                    )
                     progress.phase = "validation" if last_batch else "train"
                     save_last(reason="interrupted" if control.stopping else "running")
                 if control.stopping:
@@ -1169,17 +1151,15 @@ def _train(cfg, output, resumed):
                         "best.pt" if progress.best["epoch"] is not None else "last.pt"
                     )
 
-            progress.state_pairs_epoch = (
-                int(state_pairs_epoch) if state_pairs_epoch is not None else 0
-            )
             fine_metrics = _fine_epoch_metrics(progress.fine_case_totals)
+            state_trained = bool(progress.state_pairs_seen + progress.state_pairs_epoch)
             epoch_log = {
+                "state_trained": state_trained,
                 "epoch": epoch,
                 "phase": phase,
                 "context_trained": progress.context_trained,
                 "context_weight": epoch_loss["context_weight"],
                 "context_rejection_weight": epoch_loss["context_rejection_weight"],
-                "context_swap_weight": epoch_loss["context_swap_weight"],
                 "model_lr": optimizer.param_groups[0]["lr"],
                 "text_lr": optimizer.param_groups[1]["lr"],
                 **(
@@ -1214,10 +1194,7 @@ def _train(cfg, output, resumed):
                     cfg,
                     epoch,
                     output,
-                    state_trained=bool(
-                        cfg["loss"]["state_weight"]
-                        and (progress.state_pairs_seen + progress.state_pairs_epoch)
-                    ),
+                    state_trained=state_trained,
                     context_trained=progress.context_trained,
                 )
                 result = validation.metrics
@@ -1243,15 +1220,19 @@ def _train(cfg, output, resumed):
                     {f"val_{key}": value for key, value in metrics.items()}
                 )
                 best_epoch = progress.best["epoch"]
-                best_has_context = (
-                    best_epoch is not None
-                    and progress.history[best_epoch - 1]["context_trained"]
+                previous = (
+                    progress.history[best_epoch - 1] if best_epoch is not None else {}
                 )
-                # Log warmup as a baseline. A joint run with no usable H
-                # can select a baseline until supervised context is available.
+                newly_trained = (
+                    progress.context_trained and not previous.get("context_trained")
+                ) or (
+                    cfg["retrieval"]["coarse_beta"] > 0
+                    and state_trained
+                    and not previous.get("state_trained")
+                )
                 if not in_warmup and (
                     best_epoch is None
-                    or (progress.context_trained and not best_has_context)
+                    or newly_trained
                     or metrics["checkpoint_score"] > progress.best["score"]
                 ):
                     progress.best = {
@@ -1286,6 +1267,7 @@ def _train(cfg, output, resumed):
                     "split": "val",
                     "retrieval": {
                         **cfg["retrieval"],
+                        "coarse_beta": validation.output["score_config"]["coarse_beta"],
                         **{
                             key: progress.best[key] for key in CALIBRATED_RETRIEVAL_KEYS
                         },
@@ -1323,7 +1305,6 @@ def _train(cfg, output, resumed):
                     "epoch/context_rejection_weight": epoch_loss[
                         "context_rejection_weight"
                     ],
-                    "epoch/context_swap_weight": epoch_loss["context_swap_weight"],
                     "epoch/warmup": in_warmup,
                     "epoch/model_lr": epoch_log["model_lr"],
                     "epoch/text_lr": epoch_log["text_lr"],

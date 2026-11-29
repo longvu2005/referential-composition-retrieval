@@ -61,7 +61,16 @@ the baseline with `b=0`. Joint validation can select `best.pt` under the
 supervised update, retrieval skips its scorer and calibration fixes `b=0`.
 The first validated checkpoint with context supervision takes priority over
 a joint checkpoint that only scored the baseline. A context-off run selects
-its best baseline checkpoint.
+its best baseline checkpoint. The state scorer enters coarse ranking after its
+projections have received a supervised optimizer step. Until then, mining and
+validation use `coarse_beta=0`, and the selected config records the coefficient
+used for that shortlist. Skipped AMP steps and zero model learning rates do
+not count toward `state_supervised_pairs`. A grounding-only batch with zero
+reference detections records zero loss and skips the optimizer step.
+Offline replay recognizes older training selections that record the warmup epoch or a disabled context loss and rebuilds their
+rankings from saved binding, coverage and coarse scores at `b=0`. For older
+standalone exports without a training-selection epoch or an explicit context
+flag, retrieve again from the checkpoint to establish its context availability.
 
 The aligned person/pair CLS architecture is `fafa-aligned-pair-cls-v6`.
 Start a fresh run to use this schedule. Grounding and context
@@ -206,15 +215,6 @@ used only to mine candidates; `0.10` is `b_train` in the loss. Validation still
 calibrates `b` for inference. Changing the mode requires a new run; the existing
 resume checks enforce the effective configuration and source contract.
 
-The supplied experiment disables verified left/right swap supervision
-(`loss.context_swap_weight=0.0`). To enable this optional objective, use a
-separate run directory, for example:
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.context_swap_weight=0.2 output.dir=runs/proposed-with-swap
-```
-
 `train.sampling.partial_id_quota=6` starts at epoch 1 for queries requiring at
 least two distinct IDs, including one-Subject GROUP queries. Rows keep 32 unique
 candidates: Full Positives, the existing same-ID semantic quota, mined wrong-ID
@@ -238,15 +238,16 @@ verified target crop. Epoch counts include repeat draws during training.
 
 With `checkpointing.keep_warmup_boundary=true`, the run also saves
 `epoch_004.pt` and `epoch_005.pt` alongside the tokenizer when warm-up lasts
-four epochs. For a matched validation audit, use the same query set and fixed
-shortlist, the same coverage and fine/coarse coefficients, identity threshold
-0.20 and evaluation context weight 0.02. Use each snapshot's own weights and
-recompute the matching and scores. The training context coefficient stays at
-its configured value.
+four epochs. For a matched baseline audit, use the same query set,
+fixed shortlist, coverage and fine/coarse coefficients, identity threshold
+0.20 and `b=0` for both snapshots. Recompute matching with each snapshot's
+weights. On a supervised joint checkpoint, replay that same shortlist with
+`b=0.02` to measure the added context contribution.
 
 Mining refreshes at epochs 7, 11, 15, 19 and 23 in the supplied schedule. Base
 semantic and wrong-ID pools use H=0 with population normalization over their
-screened union. With context and rejection active,
+screened union. Raw-H mining starts at the first refresh after a supervised context update.
+Verified base-margin pairs can be mined at the first joint refresh. With rejection active,
 `train.sampling.rejection_mining_context_weight=0.005` also scores H on at most
 `pool_size=128` screened wrong-ID images per query.
 Population fusion on that same wrong-ID list is computed before filtering
@@ -274,13 +275,16 @@ the pool when their margin on that route is nonnegative. Recovery can qualify
 a zero-coverage prediction. Self images, other positives and disputed
 negatives remain excluded.
 
-The sampler considers the positives actually drawn for the row, orders new
-images by their largest eligible margin (ties by image ID), and replaces up to
+The sampler considers the positives actually drawn for the row and orders new
+images by their largest eligible margin (ties by image ID). It keeps every
+already-drawn negative that forms a verified inversion with a drawn positive.
+Among the remaining slots it replaces up to
 `semantic_context_quota` unprotected mined slots. Vacant slots use the usual
 raw-H draws from a window twice the replacement budget. Sampling consumes the
 same random draws under either policy. Set `relational_pair_mining=false` for
 the raw-H control; set `semantic_context_quota=0` to disable replacements.
-Missing pair metadata also falls back to raw H.
+Missing pair metadata also falls back to raw H when it is available. Before the
+first supervised context update, unused slots keep their original base draws.
 
 To compare both policies before training, run this command with a checkpoint,
 its sibling tokenizer directory and the matching train feature caches:
@@ -290,6 +294,8 @@ python -m tools.run replay-mining --config configs/proposed.yaml --set \
   checkpoint=runs/proposed/best.pt output.dir=runs/pair-replay
 ```
 
+Replay restores the training checkpoint’s scoring coefficients, including its
+coverage weight. Batch sizes and the sampling policy come from the replay config.
 `mining_replay.json` reports one paired draw per replaceable train query. Its summary includes
 totals and `by_case` counts for all four query types, including zero counts.
 `relational_queries` retains its original meaning (the RELATIONAL subset).

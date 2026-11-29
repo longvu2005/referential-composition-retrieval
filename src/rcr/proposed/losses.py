@@ -59,13 +59,18 @@ def loss_settings(config: dict) -> dict:
         "context_recover_members": False,
         "context_rejection_weight": 0.0,
         "context_rejection_mode": "softplus",
-        "context_swap_weight": 0.0,
         "context_temperature": 0.1,
         "state_weight": 1.0,
         "identity_temperature": 0.1,
         "coarse_temperature": 0.1,
         "state_temperature": 0.1,
     }
+    # Normalize archived run configs that had this disabled by default.
+    if "context_swap_weight" in config:
+        config = dict(config)
+        legacy_weight = config.pop("context_swap_weight")
+        if type(legacy_weight) not in (int, float) or legacy_weight != 0:
+            raise ValueError("loss.context_swap_weight was removed; delete it to train")
     if unknown := config.keys() - defaults.keys():
         raise ValueError(f"unknown loss settings: {', '.join(sorted(unknown))}")
     settings = {**defaults, **config}
@@ -96,8 +101,7 @@ def loss_settings(config: dict) -> dict:
     if not any(
         value
         for key, value in settings.items()
-        if key.endswith("weight")
-        and key not in ("context_rejection_weight", "context_swap_weight")
+        if key.endswith("weight") and key != "context_rejection_weight"
     ):
         raise ValueError("at least one loss weight must be positive")
     return settings
@@ -282,7 +286,6 @@ def _context_scores(
     eligible=None,
     target_identity=None,
     positions_cpu=None,
-    host_matching=None,
     assignments=None,
 ):
     """Score candidate rows on predicted or train-verified correspondences.
@@ -380,7 +383,6 @@ def _context_scores(
                     projected,
                     boxes,
                     mask,
-                    **({"capture_context": True} if host_matching is not None else {}),
                 )
             else:
                 matching = fixed_identity_matching(
@@ -388,24 +390,6 @@ def _context_scores(
                     selected.membership,
                     selected.subjects,
                     indices_cpu=fixed_cpu.index_select(0, cpu_rows),
-                )
-        if host_matching is not None:
-            if not host_matching:
-                host_matching["assignments"] = torch.full(
-                    (pairs, query.identity.shape[1]), -1, dtype=torch.long
-                )
-                host_matching["selected"] = torch.zeros(
-                    query.membership.shape, dtype=torch.bool
-                )
-            host_matching["assignments"].index_copy_(0, cpu_rows, matching.indices_cpu)
-            if matching.context_flags_cpu is not None:
-                end = query.reference.shape[1]
-                offset = end - query.membership.shape[1] * query.membership.shape[2]
-                selected_cpu = matching.context_flags_cpu[:, offset:end].unflatten(
-                    1, query.membership.shape[1:]
-                )
-                host_matching["selected"].index_copy_(
-                    0, cpu_rows // candidates, selected_cpu
                 )
         tokens = (
             model.load_context_tokens(
@@ -458,92 +442,6 @@ def _context_scores(
         scatter(binding),
         scatter(assignment_chunks, -1),
     )
-
-
-def _swap_loss(model, query, batch, patch_hw, context, assignments, host_matching=None):
-    """Rank a verified edited condition below the original on the same assignment."""
-    pair = batch.get("direction_swap")
-    zero = context.sum() * 0
-    if pair is None:
-        return zero, zero.detach()
-
-    rows, cols = pair["positions"].unbind(1)
-    host = (
-        host_matching
-        if host_matching and pair["positions"].device.type == "cpu"
-        else None
-    )
-    if host is not None:
-        indices = host["assignments"].unflatten(0, batch["positive_mask"].shape)[
-            rows, cols
-        ]
-        selected = host["selected"][rows]
-    else:
-        rows, cols = (value.to(query.reference.device) for value in (rows, cols))
-        indices = assignments[rows, cols]
-        selected = query.membership[rows] > 0
-    query_roles, target_roles = (
-        pair[key].to(indices.device) for key in ("query_roles", "target_roles")
-    )
-    assigned_role = target_roles.gather(
-        2, indices.clamp_min(0)[:, None].expand_as(query_roles)
-    )
-    correct = selected & (indices >= 0)[:, None] & query_roles & assigned_role
-    valid = correct.any(2).all(1)
-    if not valid.any():
-        return zero, zero.detach()
-
-    rows, cols, indices = rows[valid], cols[valid], indices[valid]
-    positions_cpu = (
-        rows * batch["positive_mask"].shape[1] + cols if host is not None else None
-    )
-    device = query.reference.device
-    rows, cols, indices = (
-        value.to(device, non_blocking=True) for value in (rows, cols, indices)
-    )
-    positions = valid.nonzero().flatten().to(device, non_blocking=True)
-    alternative = model.recondition_query(
-        query.index_select(rows),
-        batch["query_persons"][rows],
-        batch["query_person_mask"][rows],
-        **{
-            key: value.index_select(0, positions) for key, value in pair["text"].items()
-        },
-    )
-    persons = batch["target_persons"][rows, cols]
-    boxes = batch["target_boxes"][rows, cols]
-    padding = ~batch["target_mask"][rows, cols, :, None]
-    scene = batch["target_scene"]
-    if isinstance(scene, SceneTargetBatch):
-        positions = (
-            positions_cpu
-            if positions_cpu is not None
-            else (rows * batch["positive_mask"].shape[1] + cols).detach().cpu()
-        )
-        scene = scene.load(positions).to(persons.device, non_blocking=True).float()
-    else:
-        scene = scene[rows, cols]
-    native = batch["fafa_targets"]
-    if model.context_person_tokens:
-        flat_rows = rows * batch["positive_mask"].shape[1] + cols
-        native = (
-            native.select(flat_rows.detach().cpu(), persons.shape[1])
-            if isinstance(native, NativeTargetBatch)
-            else native[rows.to(native.device), cols.to(native.device)]
-        )
-        tokens = model.load_context_tokens(native, indices, device)
-    else:
-        tokens = None
-    wrong = model.score_aligned_context(
-        alternative,
-        scene,
-        model.encode_semantic(persons.masked_fill(padding, 0)),
-        boxes.masked_fill(padding, 0),
-        indices,
-        patch_hw,
-        **({"aligned_tokens": tokens} if tokens is not None else {}),
-    )
-    return F.softplus(wrong - context[rows, cols]).mean(), valid.sum() / len(context)
 
 
 @torch.no_grad()
@@ -719,7 +617,6 @@ def compute_loss(
     context_rejection_mode: str = "softplus",
     context_verify_members: bool = False,
     context_recover_members: bool = False,
-    context_swap_weight: float = 0.0,
     context_temperature: float = 0.1,
     context_score_weight: float = DEFAULT_CONTEXT_WEIGHT,
     coverage_score_weight: float = DEFAULT_COVERAGE_WEIGHT,
@@ -783,8 +680,8 @@ def compute_loss(
     zero = query_identity.new_zeros(())
     ground, identity, coarse, context, state = [zero] * 5
     sampling_counts = {}
-    semantic = rejection = swap = zero
-    context_active = rejection_active = swap_active = fda_error = zero.detach()
+    semantic = rejection = zero
+    context_active = rejection_active = fda_error = zero.detach()
     fine_counts = None
     hard_count = random_count = 0
     target_identity = None
@@ -929,9 +826,6 @@ def compute_loss(
         eligible = identity_positive
         if context_rejection_weight:
             eligible = eligible | batch["hard_identity_negative_mask"]
-        host_matching = (
-            {} if context_swap_weight and "direction_swap" in batch else None
-        )
         raw_context, coverage, binding, assignments = _context_scores(
             model,
             query,
@@ -940,7 +834,6 @@ def compute_loss(
             context_batch_size,
             eligible=eligible,
             target_identity=target_identity,
-            host_matching=host_matching,
             positions_cpu=(
                 batch["context_layout"][
                     "rejection_rows" if context_rejection_weight else "identity_rows"
@@ -1104,12 +997,6 @@ def compute_loss(
             )
             context = semantic + context_rejection_weight * rejection
 
-        if context_swap_weight:
-            swap, swap_active = _swap_loss(
-                model, query, batch, patch_hw, raw_context, assignments, host_matching
-            )
-            context = context + context_swap_weight * swap
-
     if state_weight:
         text_state = model.encode_text_state(batch["change_global"])
         image_state = model.encode_image_state(batch["target_global"])
@@ -1134,12 +1021,10 @@ def compute_loss(
         "context": context.detach(),
         "context_semantic": semantic.detach(),
         "context_rejection": rejection.detach(),
-        "context_swap": swap.detach(),
         "context_fda_error": fda_error,
         "state": state.detach(),
         "context_active_fraction": context_active.detach(),
         "context_rejection_active_fraction": rejection_active.detach(),
-        "context_swap_active_fraction": swap_active.detach(),
         "identity_hard_crops": hard_count,
         "identity_random_crops": random_count,
         "identity_supplemental_crops": hard_count + random_count,

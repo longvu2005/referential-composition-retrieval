@@ -51,6 +51,37 @@ def _repeats_or_self(rows: torch.Tensor, queries: torch.Tensor, size: int) -> bo
     )
 
 
+def artifact_context_trained(output: dict) -> bool | None:
+    """Read explicit support, or identify pre-flag baselines selected by training."""
+    provenance = output["provenance"]
+    flags = [
+        data["context_trained"]
+        for data in (output, provenance)
+        if "context_trained" in data
+    ]
+    if flags:
+        if any(type(flag) is not bool or flag is not flags[0] for flag in flags):
+            raise ValueError(
+                "artifact context availability must be consistent and boolean"
+            )
+        return flags[0]
+    # A standalone retrieval config can override training values. Only a
+    # training selection binds the embedded schedule to this checkpoint epoch.
+    epoch = provenance.get("checkpoint_epoch")
+    selection = provenance.get("selection")
+    if (
+        type(epoch) is int
+        and isinstance(selection, dict)
+        and selection.get("epoch") == epoch
+    ):
+        cfg = provenance.get("config", {})
+        if cfg.get("loss", {}).get("context_weight") == 0 or epoch <= cfg.get(
+            "train", {}
+        ).get("context_warmup_epochs", 0):
+            return False
+    return None
+
+
 def validate_artifact(output: dict) -> None:
     if not isinstance(output, dict) or any(
         type(output.get(key)) is not int or output[key] != SCORE_SCHEMA_VERSION
@@ -100,13 +131,11 @@ def validate_artifact(output: dict) -> None:
         raise ValueError("offline replay has an incompatible score_config")
     if type(output["state_trained"]) is not bool:
         raise ValueError("artifact must record whether the state branch is trained")
-    context_trained = output.get("context_trained", True)
-    if type(context_trained) is not bool:
-        raise ValueError("artifact context availability must be a boolean")
     if not isinstance(output["fine_matching"], dict) or not isinstance(
         output["provenance"], dict
     ):
         raise ValueError("fine matching and provenance must be metadata dictionaries")
+    context_trained = artifact_context_trained(output)
     for key in ("sample_ids", "gallery_ids"):
         fingerprint = output["provenance"].get(f"{key}_sha256")
         if fingerprint is not None and fingerprint != digest_json(output[key]):
@@ -152,7 +181,11 @@ def validate_artifact(output: dict) -> None:
             or (key != "coarse_topm_scores" and torch.isneginf(value).any())
         ):
             raise ValueError(f"{key} contains invalid nonfinite scores")
-    if not context_trained and (config["context_weight"] or output["context"].any()):
+    if (
+        "context_trained" in output
+        and context_trained is False
+        and (config["context_weight"] or output["context"].any())
+    ):
         raise ValueError("an untrained context branch must have zero weight and scores")
     if ((output["coverage"] < 0) | (output["coverage"] > 1)).any():
         raise ValueError("coverage must be in [0, 1]")
@@ -215,14 +248,22 @@ def replay_rankings(
         },
     }
     _validate_settings(config)
-    if not output.get("context_trained", True) and config["context_weight"]:
-        raise ValueError("cannot enable context for a checkpoint without supervision")
+    trained = artifact_context_trained(output)
+    context = output["context"]
+    if trained is False:
+        if context_weight:
+            raise ValueError(
+                "cannot enable context for a checkpoint without supervision"
+            )
+        config["context_weight"] = 0.0
+        if "context_trained" not in output:
+            context = torch.zeros_like(context)
     binding = output[f"binding_{config['pooling']}"]
     order, top = output["coarse_rankings"], output["coarse_topm"]
     scored = [
         fine_score_components(
             binding[i],
-            output["context"][i],
+            context[i],
             output["coverage"][i],
             output["binding_scale"],
             config["fine_score_mode"],
@@ -242,6 +283,7 @@ def replay_rankings(
         **{key: config[key] for key in SELECTED_RETRIEVAL_KEYS},
     }
     metadata.update(
+        **({"context_trained": trained} if trained is not None else {}),
         score_config=config,
         retrieval=retrieval,
         fine_score_mode=config["fine_score_mode"],
@@ -268,6 +310,8 @@ def replay_rankings(
     )
     return {
         **output,
+        **({"context_trained": trained} if trained is not None else {}),
+        "context": context,
         **{key: torch.stack([row[key] for row in scored]) for key in scored[0]},
         "score_config": config,
         "fafa_binding": binding,

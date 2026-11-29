@@ -215,12 +215,19 @@ class RCRModel(nn.Module):
         self.reasoning_binding.zero_grad(set_to_none=True)
         return True
 
+    def encode_person_features(self, persons: Tensor) -> tuple[Tensor, Tensor]:
+        """Project shared person and ID features used by the thresholded matcher."""
+        semantic = self.encode_semantic(persons)
+        with torch.autocast(persons.device.type, enabled=False):
+            return semantic, self.identity_head(semantic)
+
     def encode_identity(self, persons: Tensor) -> Tensor:
-        return self.identity_head(self.person_proj(persons))
+        return self.encode_person_features(persons)[1]
 
     def encode_semantic(self, persons: Tensor) -> Tensor:
-        # Shared person tokens for grounding/composition/context, not FDA scoring.
-        return self.person_proj(persons)
+        # Predicted and recovered correspondences must use identical person projections.
+        with torch.autocast(persons.device.type, enabled=False):
+            return self.person_proj(persons.to(self.person_proj[0].weight.dtype))
 
     def encode_text_state(self, global_features: Tensor) -> Tensor:
         return F.normalize(self.state_text_proj(global_features).float(), dim=-1)
@@ -310,8 +317,7 @@ class RCRModel(nn.Module):
         if query_person_mask is not None:
             query_persons = query_persons.masked_fill(~query_person_mask[..., None], 0)
             query_boxes = query_boxes.masked_fill(~query_person_mask[..., None], 0)
-        semantic = self.encode_semantic(query_persons)
-        identity = self.identity_head(semantic)
+        semantic, identity = self.encode_person_features(query_persons)
         logits = self.grounding(
             self.visual_proj(query_scene),
             semantic,
@@ -402,34 +408,6 @@ class RCRModel(nn.Module):
             subject_condition = weights.to(text.dtype) @ text
         return reference, mask, prior, condition, subject_condition
 
-    def recondition_query(
-        self,
-        query,
-        query_persons,
-        person_mask,
-        *,
-        change,
-        subject_pos,
-        change_mask,
-        subject_token_mask,
-        subject_ids,
-    ):
-        """Read new conditions using the original grounding and identity features."""
-        return replace(
-            self.reassign_query(
-                query,
-                query_persons,
-                person_mask,
-                query.membership,
-                change=change,
-                subject_pos=subject_pos,
-                change_mask=change_mask,
-                subject_token_mask=subject_token_mask,
-                subject_ids=subject_ids,
-            ),
-            fafa=None,
-        )
-
     def reassign_query(
         self,
         query,
@@ -486,7 +464,7 @@ class RCRModel(nn.Module):
         selection_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Encode the coarse identity branch without fine composition."""
-        semantic = self.encode_semantic(persons)
+        semantic, identity = self.encode_person_features(persons)
         logits = self.grounding(
             self.visual_proj(scene),
             semantic,
@@ -495,7 +473,7 @@ class RCRModel(nn.Module):
             patch_hw,
             selection_mask,
         )
-        return logits, self.identity_head(semantic)
+        return logits, identity
 
     def score_context(
         self,
@@ -538,10 +516,7 @@ class RCRModel(nn.Module):
         if person_mask is not None:
             persons = persons.masked_fill(~person_mask[..., None], 0)
             boxes = boxes.masked_fill(~person_mask[..., None], 0)
-        semantic = self.encode_semantic(persons)
-        # Matching uses detached identity; context learns from aligned evidence.
-        with torch.no_grad():
-            target_identity = self.identity_head(semantic)
+        semantic, target_identity = self.encode_person_features(persons)
         matching = self.match_target(query, target_identity, boxes, person_mask)
         return semantic, boxes, matching
 

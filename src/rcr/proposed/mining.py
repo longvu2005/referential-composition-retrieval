@@ -22,6 +22,7 @@ from rcr.proposed.cache.build import (
     check_query_text_config,
 )
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
+from rcr.proposed.contracts import checkpoint_context_trained, checkpoint_state_trained
 from rcr.proposed.losses import loss_settings
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.model import DEFAULT_COARSE_BETA
@@ -34,7 +35,7 @@ from rcr.proposed.sampling import (
     sample_candidates,
     sampling_settings,
 )
-from rcr.proposed.scores import FINE_SCORE_MODE
+from rcr.proposed.scores import FINE_SCORE_MODE, MINING_CONTEXT_WEIGHT
 from rcr.proposed.supervision import TrainSupervision
 
 
@@ -79,7 +80,10 @@ def replay_mining(cfg):
     """Compare both policies at one train-only mining refresh."""
     train = cfg["train"]
     sampling = sampling_settings(train.get("sampling", {}))
-    loss = loss_settings(cfg["loss"])
+    # Fixed-checkpoint replay reads archived training configs without running losses.
+    replay_loss = dict(cfg["loss"])
+    replay_loss.pop("context_swap_weight", None)
+    loss = loss_settings(replay_loss)
     if not (loss["context_weight"] and loss["context_verify_members"]):
         raise ValueError("mining replay requires verified context training")
     seed = train["seed"]
@@ -109,14 +113,21 @@ def replay_mining(cfg):
         **trained["model"],
         "fine_matching": matching_settings(trained["model"].get("fine_matching")),
     }
-    retrieval = retrieval_settings(
-        cfg["retrieval"], model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
-    )
+    default_beta = model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
+    retrieval = retrieval_settings(cfg["retrieval"], default_beta)
     if (
         trained["retrieval"].get("fine_score_mode") != FINE_SCORE_MODE
         or trained["retrieval"]["pooling"] != retrieval["pooling"]
     ):
         raise ValueError("replay requires the checkpoint's fine scorer and pooling")
+    # A validation-selected config may carry calibrated coefficients. Replay
+    # the training miner on its original score scale and coarse shortlist.
+    training_retrieval = retrieval_settings(trained["retrieval"], default_beta)
+    for key in ("coarse_beta", "coverage_weight", "fine_coarse_weight"):
+        retrieval[key] = training_retrieval[key]
+    if not checkpoint_state_trained(checkpoint):
+        retrieval["coarse_beta"] = 0.0
+    retrieval["context_weight"] = MINING_CONTEXT_WEIGHT
     tokenizer, text, model, _ = load_checkpoint_scorer(
         cfg, checkpoint, cache, model_cfg, retrieval, device
     )
@@ -127,7 +138,12 @@ def replay_mining(cfg):
     rejection = bool(
         loss["context_rejection_weight"] and int((size - 1) * sampling["hard_fraction"])
     )
-    rejection_weight = sampling["rejection_mining_context_weight"] if rejection else 0.0
+    context_trained = checkpoint_context_trained(checkpoint)
+    rejection_weight = (
+        sampling["rejection_mining_context_weight"]
+        if rejection and context_trained
+        else 0.0
+    )
     eligible_rows = [r for r in rows if r["sample_id"] in eligible]
     pools = {}
     if eligible_rows:
@@ -147,6 +163,7 @@ def replay_mining(cfg):
             identity_image_ids={k: set(v) for k, v in identity.items()},
             semantic_hard=True,
             semantic_context_queries=eligible,
+            context_trained=context_trained,
             pair_supervision=supervision,
             recover_members=loss["context_recover_members"],
             identity_rejection=rejection,
@@ -179,6 +196,8 @@ def replay_mining(cfg):
         {
             "checkpoint_sha256": digest,
             "checkpoint_epoch": checkpoint["epoch"],
+            "context_trained": context_trained,
+            "rejection_mining_context_weight": rejection_weight,
             "recover_members": loss["context_recover_members"],
             "train_sha256": split_fingerprint(data, "train"),
             "seed": seed,

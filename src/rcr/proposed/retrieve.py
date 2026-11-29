@@ -32,6 +32,8 @@ from rcr.proposed.contracts import (
     POOLED_PERSON_ARCHITECTURE,
     SELECTED_RETRIEVAL_KEYS,
     SHARED_BINDING_ARCHITECTURE,
+    checkpoint_context_trained,
+    checkpoint_state_trained,
 )
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
@@ -91,14 +93,9 @@ def retrieve(
     settings = retrieval_settings(
         cfg["retrieval"], model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
     )
-    # Older checkpoints did not record supervision support. Their training
-    # config and epoch can still identify declared warmup and context-off runs.
-    context_trained = checkpoint.get(
-        "context_trained",
-        train_cfg.get("loss", {}).get("context_weight", 1.0) > 0
-        and checkpoint.get("epoch", 1)
-        > train_cfg.get("train", {}).get("context_warmup_epochs", 0),
-    )
+    context_trained = checkpoint_context_trained(checkpoint)
+    if not checkpoint_state_trained(checkpoint):
+        settings["coarse_beta"] = 0.0
     if not context_trained:
         settings["context_weight"] = 0.0
     trained_settings = retrieval_settings(
@@ -215,11 +212,8 @@ def load_checkpoint_scorer(cfg, checkpoint, cache, model_cfg, settings, device):
     if model_cfg.get("representation", "shared_person") != "shared_person":
         raise ValueError("checkpoint representation differs from its architecture")
     dim = checkpoint["dim"]
-    state_untrained = (
-        checkpoint["config"].get("loss", {}).get("state_weight", 1.0) == 0
-        or checkpoint.get("state_supervised_pairs", 1) == 0
-    )
-    if state_untrained and settings["coarse_beta"] != 0:
+    state_trained = checkpoint_state_trained(checkpoint)
+    if not state_trained and settings["coarse_beta"] != 0:
         raise ValueError(
             "checkpoint state branch is untrained; use retrieval.coarse_beta=0"
         )
@@ -294,4 +288,4 @@ def load_checkpoint_scorer(cfg, checkpoint, cache, model_cfg, settings, device):
         )
     model.load_state_dict(state)
 
-    return tokenizer, text_encoder, model, not state_untrained
+    return tokenizer, text_encoder, model, state_trained

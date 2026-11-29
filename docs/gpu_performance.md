@@ -66,7 +66,8 @@ Retrieval preserves query output order and FP32 inference. Mining skips the reas
 scene loading in separated caches for candidates that only need base scores.
 Fine scoring uses the same packed assigned-token path as training. Validation
 collects context evidence for coefficient calibration after context receives
-supervision. Matching computes cosine in FP32 under AMP. Gallery residency is
+supervision. Under AMP the shared person projection that feeds identity, the ID
+head, and the matching cosine run in FP32 with the standard FP32 model weights. Gallery residency is
 used only when the projections fit both the configured budget and half the
 available CUDA memory, including reusable blocks held by the PyTorch allocator;
 otherwise coarse scoring uses CPU-backed chunks.
@@ -145,7 +146,7 @@ CPU/GPU boundaries are intentional and bounded as follows:
 | --- | --- |
 | Query box suppression | One packed predicted confidence/geometry read for the CPU suppression workspace; zero/one-person tensors skip suppression/readback. |
 | Identity crop mining | Known annotation positions stay on CPU; only the model-dependent hardness vector is read when hard mining is active. |
-| Fine matching | One packed similarity/mask/geometry read per chunk for exact SciPy assignment; context/swap flags share that read. CPU assignments also drive native-token gathers. |
+| Fine matching | One packed similarity/mask/geometry read per chunk for exact SciPy assignment; context flags share that read. CPU assignments also drive native-token gathers. |
 | Train checks and metrics | One FP32 packet per step, validated before backward or optimizer updates. Nested losses add device predicates without Python truth-value checks. |
 | Gradient logging | Model/text norms share one read at the configured log interval. AMP optimizer overflow checks retain their framework behavior. |
 | Coarse retrieval/mining | Identity and state scores share one read per query batch; both use the same CPU shortlist/fusion convention. |
@@ -158,9 +159,7 @@ CPU annotation layouts replace CUDA boolean-index operations whose output size
 would require a host wait. A batch layout checks tensor identity/mutation
 versions and falls back when callers edit its supervision. The identity loss
 masks unknown observations at fixed size, including the empty/sole-known cases,
-without a CUDA nonzero operation. Swap annotations remain on CPU and reuse
-selection flags and assignments already returned by matching. Both original
-and edited sentences still use the exact same assignment and neural scorer.
+without a CUDA nonzero operation.
 
 Standalone score/loss APIs continue to reject invalid inputs before returning.
 Training collects their numerical predicates and rejects failures before any
@@ -277,6 +276,6 @@ Regression coverage includes grouped checks/error propagation, fixed-shape
 identity loss and CPU layout invalidation, matching metadata piggybacking,
 direct gallery residency and coalesced score outputs, packed-vs-dense FDA and all pooling modes, null and
 duplicate assignments, lazy scene reads outside backward, packed identity loss
-and gradients under AMP/FP32, verified direction swaps, bounded prefetch/error
+and gradients under AMP/FP32, bounded prefetch/error
 cleanup, serial-vs-prefetched training state and interrupted resume. CUDA stream
 and numerical cases run when CUDA is available and skip on CPU-only hosts.

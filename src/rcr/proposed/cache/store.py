@@ -287,12 +287,6 @@ class GalleryCache:
 
     def load_persons(self, indices: Tensor) -> tuple[Tensor, Tensor]:
         """Load the coarse index only, padding useful columns for this batch."""
-        if self.person_offsets is None:
-            mask = self.mask[indices]
-            columns = mask.any(dim=0)
-            return self.persons[indices[:, None], columns.nonzero().flatten()], mask[
-                :, columns
-            ]
         values, positions, mask = self.load_packed_persons(indices)
         persons = values.new_zeros(len(indices) * mask.shape[1], self.person_dim)
         persons.index_copy_(0, positions, values)
@@ -300,16 +294,19 @@ class GalleryCache:
 
     def load_packed_persons(self, indices: Tensor) -> tuple[Tensor, Tensor, Tensor]:
         """Gather actual crops directly from the index, without a padded CPU copy."""
-        mask = self.mask[indices]
-        columns = mask.any(dim=0)
-        mask = mask[:, columns]
-        rows, slots = mask.nonzero(as_tuple=True)
-        positions = rows * mask.shape[1] + slots
+        storage_mask = self.mask[indices]
+        counts = storage_mask.sum(1)
+        width = int(counts.max()) if len(indices) else 0
+        # Labels and native FAFA tokens use a crop's ordinal within its image.
+        # A sparse storage column is not a valid index into either of them.
+        mask = torch.arange(width) < counts[:, None]
+        rows, crops = mask.nonzero(as_tuple=True)
+        positions = rows * width + crops
         if self.person_offsets is None:
-            values = self.persons[indices[rows], columns.nonzero().flatten()[slots]]
+            columns = storage_mask.nonzero(as_tuple=True)[1]
+            values = self.persons[indices[rows], columns]
         else:
-            ordinal = mask.long().cumsum(1) - 1
-            source = self.person_offsets[indices[rows]] + ordinal[rows, slots]
+            source = self.person_offsets[indices[rows]] + crops
             values = self.persons.index_select(0, source)
         return values, positions, mask
 

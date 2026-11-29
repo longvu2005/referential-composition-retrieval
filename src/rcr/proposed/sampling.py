@@ -442,9 +442,15 @@ def sample_candidates(
                 for image, margin in (
                     pools.get("semantic_pairs", {}).get(positive, {}).items()
                 ):
-                    if image in identity_set and image not in row:
+                    if image in identity_set:
                         margins[image] = max(margins.get(image, -math.inf), margin)
-            preferred = sorted(margins, key=lambda image: (-margins[image], image))
+            # A sampled negative may already supply the desired comparison.
+            # Protect it for these positives before filling other slots.
+            replaceable = [image for image in replaceable if image not in margins]
+            count = min(count, len(replaceable))
+            preferred = sorted(
+                margins.keys() - set(row), key=lambda image: (-margins[image], image)
+            )
             replacements = list(dict.fromkeys(preferred[:count] + replacements))[:count]
         for old, new in zip(reversed(replaceable), replacements, strict=False):
             row[row.index(old)] = new

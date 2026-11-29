@@ -38,7 +38,11 @@ from rcr.proposed.contracts import (
 )
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.ranking import normalize_fusion_rows
-from rcr.proposed.replay import replay_rankings, validate_artifact
+from rcr.proposed.replay import (
+    artifact_context_trained,
+    replay_rankings,
+    validate_artifact,
+)
 from rcr.proposed.scores import linear_score_components
 
 SETTINGS = {"rankings", "output_dir", "selection_metric", *CALIBRATION_PARAMETERS}
@@ -105,8 +109,10 @@ def calibrate_rankings(
         for key, parameter in CALIBRATION_PARAMETERS.items()
     }
     validate_artifact(output)
-    if not output.get("context_trained", True):
+    if artifact_context_trained(output) is False:
         grid["context_weight"] = [0.0]
+        if "context_trained" not in output:
+            output = replay_rankings(output, context_weight=0.0)
     reference = evaluate_retrieval_output(
         data, samples, output, candidate_cutoffs(cfg), split="val"
     )

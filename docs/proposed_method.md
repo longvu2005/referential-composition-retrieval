@@ -135,8 +135,7 @@ The shared `W_pair` always receives endpoint `i` before endpoint `j`. The member
 set includes selected people without a match. An empty member set reads
 `n_miss` directly, avoiding an empty softmax. A pair is a valid attention key
 when both Subjects are active, even if an endpoint has no members or evidence.
-A one-Subject query has zero pair tokens. Reconditioning rebuilds the same
-representation from new text while retaining the original membership.
+A one-Subject query has zero pair tokens.
 
 ### Joint attention and CLS score
 
@@ -217,12 +216,15 @@ train detections. Unknown labels, multi-head crops, ambiguous duplicate
 correspondences, overlapping Subject ownership and incomplete GROUP membership
 are excluded. It never creates boxes or reads validation/test annotations.
 
+Under AMP, predicted and recovered routes project the shared person token in FP32.
 Recovery rebuilds the reference membership, composed query, masks, priors and
 Subject conditions, then recomputes `B`, `C` and `H` using that same verified
 assignment. Each pair belongs to exactly one route. The loss sums both routes'
 pair losses, divides by their combined pair count within each query, and then
 averages active queries. It does not add two separately normalized losses.
-Rejection and optional direction swaps retain predicted assignments. Ordinary
+Visual batches use the same per-image crop ordinals as these labels and the
+native FAFA tokens, including when an older index has gaps between stored crops.
+Rejection uses predicted assignments. Ordinary
 retrieval and the base negative pools use predicted ownership and matching.
 Pair mining verifies candidates on the correspondence route used by the
 semantic loss.
@@ -261,19 +263,13 @@ target-side binding and shared feature projections. Grounding and coarse
 supervision continue to train the query-side binding.
 
 The supplied configuration uses `context_weight=1.0`, `tau_c=0.1`, rejection
-weight `0.5`, swap weight `0.0`, `a_train=0.04`, and `b_train=0.10`. With binding
+weight `0.5`, `a_train=0.04`, and `b_train=0.10`. With binding
 scale `1`, `B=0.7`, `C=0.5`, and `H=0.8`, the detached base is `0.72`,
 the fine score is `0.80` and the semantic logit is `8.0`.
 Epochs 1–4 warm up the base and text LoRA with context disabled.
 Epochs 5–6 enable semantic context. From epoch 7, mining and rejection start
 with `rho_effective=0.5`; it is zero earlier. These settings are controlled by
 [configs/proposed.yaml](../configs/proposed.yaml).
-
-The loss API and supplied experiment default to no swap supervision
-(`loss.context_swap_weight=0.0`). When enabled, swap supervision reconditions
-text and calls the same aligned scorer using the original assignment for both
-sentences. Both deferred
-scene batches and materialized scene tensors are supported.
 
 The hinge loss reuses the forward's `B`, `C` and weighted `H` in FP32 and uses
 fixed-shape tensor operations with deferred numerical checks. It introduces no
@@ -291,9 +287,9 @@ Base mining uses `b=0` on the screened semantic/wrong-ID union. The supplied
 sampler reserves the two highest-ranked eligible same-ID negatives when its
 mined quota permits, then samples the other mined slots from the same window.
 For all four query types, the miner also scores each eligible train Full-positive
-on the detached semantic base `D`. Among the unprotected mined slots, it
-prioritizes same-ID negatives whose `D` equals or exceeds a sampled positive's
-`D`. Both scores use predicted matches for verified pairs or recompute FDA and
+on the detached semantic base `D`. The sampler keeps already drawn same-ID
+negatives whose `D` equals or exceeds a sampled positive's `D`, then fills
+remaining replaceable slots with other negatives meeting that criterion. Both scores use predicted matches for verified pairs or recompute FDA and
 coverage with the recovered assignments for both images. Pair margins use the
 raw scale of the loss. Raw H supplies fallbacks for any unfilled slots.
 For one rejection slot, the miner computes H on the screened wrong-ID group
