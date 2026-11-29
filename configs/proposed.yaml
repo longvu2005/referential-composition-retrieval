@@ -104,7 +104,7 @@ loss:
   grounding_weight: 1.0
   identity_weight: 0.1
   identity_temperature: 0.1
-  partial_matching_weight: 0.1  # RELATIONAL crop-or-null supervision from epoch 1.
+  partial_matching_weight: 0.0  # RELATIONAL crop-or-null supervision from epoch 1.
   partial_matching_temperature: 0.1
   coarse_weight: 1.0
   coarse_temperature: 0.1
