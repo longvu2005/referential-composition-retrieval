@@ -220,7 +220,8 @@ to `2^(r-1)`. Images
 containing every requested ID plus extra people remain identity positives.
 
 The supplied `loss.partial_matching_weight=0.1` uses the already sampled
-RELATIONAL partial-ID images from epoch 1, at temperature 0.1. Setting the
+partial-ID images for any query requiring at least two distinct identities
+from epoch 1, at temperature 0.1. Setting the
 weight to zero restores the original training objective. Epoch history records
 `train_partial_matching` and counts `train_partial_matching_present_rows`,
 `train_partial_matching_absent_rows`, and `train_partial_matching_unverified_present`.
@@ -256,7 +257,7 @@ same-ID slots draw from the eligible identity pool. Queries with at most 13
 eligible negatives already include them all.
 
 With `train.sampling.relational_pair_mining=true`, each refresh records
-`semantic_pairs[positive_id][negative_id]` for RELATIONAL queries with room
+`semantic_pairs[positive_id][negative_id]` for queries of all four types with room
 for replacements. The value is the H=0 fused margin (negative minus positive).
 Both scores use the original screened negative union for normalization.
 Only nonnegative margins with a verified role match on both targets or a
@@ -280,14 +281,17 @@ python -m tools.run replay-mining --config configs/proposed.yaml --set \
   checkpoint=runs/proposed/best.pt output.dir=runs/pair-replay
 ```
 
-`mining_replay.json` reports one paired draw per replaceable train query.
+`mining_replay.json` reports one paired draw per replaceable train query. Its summary includes
+totals and `by_case` counts for all four query types, including zero counts.
+`relational_queries` retains its original meaning (the RELATIONAL subset).
 `raw_h_pairs` and `paired_pairs` count all verified inversions in the screened
 pool present in each complete row, including negatives already selected by the
 base sampler. Compare `raw_h_queries_with_pairs` and `paired_queries_with_pairs`
 for query coverage. A flat comparison gives little evidence for spending a
 training run on these slots. Validation retrieval metrics require a trained run.
 
-During training, `train_candidate_relational_pairs` counts these refresh-time
+During training, the existing metric names cover all four query types.
+`train_candidate_relational_pairs` counts these refresh-time
 inversions sampled across complete rows. `train_candidate_relational_pairs_used`
 counts the specific pairs still admitted by the current semantic loss gate.
 `train_candidate_semantic_context` counts all actual context replacements, and

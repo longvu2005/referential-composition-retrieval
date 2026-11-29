@@ -27,6 +27,7 @@ from rcr.common.config import (
 )
 from rcr.common.io import sha256_file
 from rcr.common.runtime import configure_determinism, resolve_device
+from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.runner import evaluate_run
 from rcr.proposed import losses, ranking, retrieve, sampling
 from rcr.proposed import train as training
@@ -127,13 +128,26 @@ def relational_partial_run(tiny_training_run):
     return cfg, cache, data, sample
 
 
+def _set_query_case(sample, case):
+    sample["case_type"] = case
+    if case in ("INDIVIDUAL", "GROUP"):
+        ids = ["p1"] if case == "INDIVIDUAL" else ["p1", "p2"]
+        sample.update(
+            subjects=[{"subject_id": 1, "identity_ids": ids}],
+            final_desc="Identify Subject 1 as the selected subject",
+            final_change="then retrieve images where Subject 1 is standing",
+        )
+
+
+@pytest.mark.parametrize("case", CASE_TYPES)
 @pytest.mark.parametrize(
     "target_state", ["verified", "undetected", "multi_head", "unknown_head"]
 )
 def test_partial_matching_uses_image_presence_before_crop_alignment(
-    relational_partial_run, target_state
+    relational_partial_run, target_state, case
 ):
     _, cache, data, sample = relational_partial_run
+    _set_query_case(sample, case)
     head = data.gt_head_boxes_by_image["q"][1]
     if target_state == "undetected":
         data.gt_head_boxes_by_image["n"][0]["x"] = 1.2
@@ -153,6 +167,11 @@ def test_partial_matching_uses_image_presence_before_crop_alignment(
         load_target_context=False,
     )
     batch = training.prepare_visual_batch([sample], [["n", "a"]], cache, **options)
+    if case == "INDIVIDUAL":
+        assert "train" not in partials
+        assert batch["partial_matching_rows"].shape == (0, 4)
+        assert batch["partial_matching_absent_rows"] == 0
+        return
     # The absent person competes even with the unknown second detection.
     rows, masks = (
         batch["partial_matching_rows"].tolist(),
@@ -172,10 +191,6 @@ def test_partial_matching_uses_image_presence_before_crop_alignment(
         assert len(rows) == 1 and batch["partial_matching_unverified_present"] == 1
     assert batch["partial_matching_present_rows"] == len(rows) - 1
     assert batch["target_identity_labels"][0, 0].tolist() == [-1, -1]
-    other = training.prepare_visual_batch(
-        [{**sample, "case_type": "DUAL"}], [["n", "a"]], cache, **options
-    )
-    assert other["partial_matching_rows"].shape == (0, 4)
 
 
 def test_partial_matching_loss_balances_rows_and_masks_padded_gradients():
@@ -3538,11 +3553,12 @@ def test_relational_mining_filters_actual_pairs_before_using_the_margin():
     assert pairs(True) == {"p": {"matched": 0.0, "recovered": 2.0}}
 
 
-def test_pair_sampling_uses_drawn_positive_and_preserves_other_draws():
+@pytest.mark.parametrize("case", CASE_TYPES)
+def test_pair_sampling_uses_drawn_positive_and_preserves_other_draws(case):
     sample = {
         **_sample("s", "q", "p"),
         "positive_image_ids": ["p", "p2"],
-        "case_type": "RELATIONAL",
+        "case_type": case,
     }
     negatives = [f"n{i}" for i in range(60)]
     gallery = ["q", "p", "p2", *negatives, *(f"w{i}" for i in range(100))]
@@ -3609,13 +3625,17 @@ def test_positive_scores_use_the_negative_fusion_population():
     )
 
 
+@pytest.mark.parametrize("case", CASE_TYPES)
 @pytest.mark.parametrize("rejection", [False, True])
 def test_relational_mining_training_and_standalone_replay(
-    relational_partial_run, monkeypatch, rejection
+    relational_partial_run, monkeypatch, rejection, case
 ):
     from rcr.proposed import mining
 
     cfg, cache, data, sample = relational_partial_run
+    _set_query_case(sample, case)
+    if case == "INDIVIDUAL":
+        data.gt_head_boxes_by_image["n"][0]["identity_id"] = "other"
     for i in range(20):
         name = f"same{i}"
         _add_gallery_image(cache, data, name, "train")
@@ -3662,6 +3682,17 @@ def test_relational_mining_training_and_standalone_replay(
     report = main(["replay-mining", "--config", str(config)])
     saved = json.loads((Path(cfg["output"]["dir"]) / "mining_replay.json").read_text())
     assert report == saved["summary"]
+    assert report["total_queries"] == report["by_case"][case]["total_queries"] == 1
+    assert report["relational_queries"] == int(case == "RELATIONAL")
+    assert set(report["by_case"]) == set(CASE_TYPES)
+    assert saved["queries"][0]["case_type"] == case
+    for key, value in report["by_case"][case].items():
+        assert (
+            value
+            == report[key]
+            == sum(group[key] for group in report["by_case"].values())
+        )
+
     assert report["replaceable_queries"] == report["paired_queries_with_pairs"] == 1
     assert report["paired_pairs"] == report["raw_h_pairs"] > 0
     assert list(Path(cfg["output"]["dir"]).iterdir()) == [

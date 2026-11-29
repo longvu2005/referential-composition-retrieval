@@ -1,6 +1,7 @@
-"""Replay RELATIONAL candidate sampling on a fixed model and train gallery."""
+"""Replay candidate sampling on a fixed model and train gallery."""
 
 import hashlib
+from collections import Counter
 from pathlib import Path
 
 import torch
@@ -14,6 +15,7 @@ from rcr.common.data import (
 from rcr.common.io import write_json
 from rcr.common.runtime import derived_generator, resolve_device, seed_everything
 from rcr.dataset.audit import negative_exclusions
+from rcr.dataset.cases import CASE_TYPES
 from rcr.proposed.cache.build import (
     cache_paths,
     check_cache_config,
@@ -56,8 +58,21 @@ def compare_candidate_draws(rows, index, pools, size, generator, options):
                 **{**options, "relational_pair_mining": enabled},
             )
             counts[name] = len(drawn.relational_pairs)
-        report.append({"sample_id": sid, **counts})
+        report.append({"sample_id": sid, "case_type": row["case_type"], **counts})
     return report
+
+
+def _draw_summary(detail, total_queries):
+    summary = {
+        "total_queries": total_queries,
+        "replaceable_queries": len(detail),
+    }
+    for name in ("raw_h", "paired"):
+        summary[name + "_pairs"] = sum(r[name] for r in detail)
+        summary[name + "_queries_with_pairs"] = sum(r[name] > 0 for r in detail)
+    summary["queries_with_more_pairs"] = sum(r["paired"] > r["raw_h"] for r in detail)
+    summary["queries_with_fewer_pairs"] = sum(r["paired"] < r["raw_h"] for r in detail)
+    return summary
 
 
 def replay_mining(cfg):
@@ -72,7 +87,7 @@ def replay_mining(cfg):
     device = resolve_device(cfg)
     cache_paths(cfg)
     data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
-    rows = [r for r in split_samples(data, "train") if r["case_type"] == "RELATIONAL"]
+    rows = split_samples(data, "train")
     gallery = split_image_ids(data, "train")
     excluded = negative_exclusions(rows)
     identity, partial = annotation_candidate_pools(
@@ -149,15 +164,15 @@ def replay_mining(cfg):
         derived_generator(seed, "sampling", 1),
         options,
     )
-    summary = {
-        "relational_queries": len(rows),
-        "replaceable_queries": len(eligible_rows),
+    case_counts = Counter(row["case_type"] for row in rows)
+    summary = _draw_summary(detail, len(rows))
+    summary["relational_queries"] = case_counts["RELATIONAL"]
+    summary["by_case"] = {
+        case: _draw_summary(
+            [r for r in detail if r["case_type"] == case], case_counts[case]
+        )
+        for case in CASE_TYPES
     }
-    for name in ("raw_h", "paired"):
-        summary[name + "_pairs"] = sum(r[name] for r in detail)
-        summary[name + "_queries_with_pairs"] = sum(r[name] > 0 for r in detail)
-    summary["queries_with_more_pairs"] = sum(r["paired"] > r["raw_h"] for r in detail)
-    summary["queries_with_fewer_pairs"] = sum(r["paired"] < r["raw_h"] for r in detail)
     output = Path(cfg["output"]["dir"]) / "mining_replay.json"
     write_json(
         output,

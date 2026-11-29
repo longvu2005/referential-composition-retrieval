@@ -436,7 +436,7 @@ def sample_candidates(
         replacements = _draw(new_ids, count, generator)
         # Always consume the legacy H draw. With the same seed both policies now
         # see identical positives, base draws, fallbacks and later RNG states.
-        if count and relational_pair_mining and sample.get("case_type") == "RELATIONAL":
+        if count and relational_pair_mining:
             margins = {}
             for positive in row[:positive_count]:
                 for image, margin in (

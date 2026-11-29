@@ -339,13 +339,12 @@ def prepare_visual_batch(
         for n, (sample, images) in enumerate(
             zip(samples, candidate_image_ids, strict=True)
         ):
-            if sample["case_type"] == "RELATIONAL":
-                pool = partial_identity_pools.get(sample["sample_id"], {})
-                partial_slots.extend(
-                    (n, j, image, pool[image])
-                    for j, image in enumerate(images)
-                    if image in pool
-                )
+            pool = partial_identity_pools.get(sample["sample_id"], {})
+            partial_slots.extend(
+                (n, j, image, pool[image])
+                for j, image in enumerate(images)
+                if image in pool
+            )
     safe_ids = {}
     if mining or audit_context_members or partial_slots:
         other_ids = (

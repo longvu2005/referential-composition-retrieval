@@ -167,8 +167,8 @@ scale the CLS score: `C=0.5, h_cls=0.8` gives `H=0.8`.
 ## Objective and ranking
 
 From epoch 1 the supplied configuration also supervises the identity embeddings
-on sampled RELATIONAL partial-ID targets. Each verified query person chooses
-among real crops and a private null. Real logits are the normalized identity
+on sampled partial-ID targets for queries with multiple required identities.
+Each verified query person chooses among real crops and a private null. Real logits are the normalized identity
 dot product minus the inference identity threshold, divided by
 `loss.partial_matching_temperature`. The null logit is zero. An ID absent
 from a train target whose annotated heads are all identified competes against
@@ -285,13 +285,13 @@ one batch; `train.prefetch_batches=0` runs the serial control. See
 Base mining uses `b=0` on the screened semantic/wrong-ID union. The supplied
 sampler reserves the two highest-ranked eligible same-ID negatives when its
 mined quota permits, then samples the other mined slots from the same window.
-The supplied RELATIONAL miner also scores each eligible train Full-positive
+For all four query types, the miner also scores each eligible train Full-positive
 at H=0 using the negative union's normalization statistics. Among the
 unprotected mined slots, it prioritizes same-ID negatives whose base score
 equals or exceeds a sampled positive's score and whose role correspondences
 pass the semantic loss's verification or enabled recovery at refresh time.
 The positive and negative share the same correspondence route. Raw H supplies
-fallbacks and the other cases' context replacements.
+fallbacks for any unfilled slots.
 For one rejection slot, the miner computes H on the screened wrong-ID group
 (including zero overlap and partial identity). On that list it compares
 `z(B' + a*C) + eta*z(G)` with `z(B' + a*C + b_mine*H) + eta*z(G)`, where

@@ -1031,7 +1031,7 @@ def mine_hard_negatives(
     binding, coverage and coarse fusion over their union at H=0.
     The optional rejection slot compares ranks with/without H on the same
     wrong-ID shortlist. Requested same-ID shortlists also rank by raw H.
-    Optional RELATIONAL pairs compare verified train positives with the screened
+    Optional training pairs compare verified positives with the screened
     same-ID negatives on the base scale. Labels stay outside the scorer.
     """
     from rcr.proposed.nn.encoders import QueryTextCache, encode_query_text
@@ -1071,9 +1071,7 @@ def mine_hard_negatives(
     pair_rows = {
         row["sample_id"]: row
         for row in samples
-        if pair_supervision is not None
-        and row.get("case_type") == "RELATIONAL"
-        and row["sample_id"] in semantic_context_queries
+        if pair_supervision is not None and row["sample_id"] in semantic_context_queries
     }
     samples = inference_samples(samples)
     if fine_mining:
