@@ -21,6 +21,12 @@ from rcr.proposed.scores import (
     linear_score_components,
 )
 
+PARTIAL_MATCHING_COUNTS = (
+    "partial_matching_present_rows",
+    "partial_matching_absent_rows",
+    "partial_matching_unverified_present",
+)
+
 FINE_COUNT_FIELDS = (
     "fine_unfiltered_queries",
     "fine_unfiltered_pairs",
@@ -45,6 +51,8 @@ def loss_settings(config: dict) -> dict:
     defaults = {
         "grounding_weight": 1.0,
         "identity_weight": 0.1,
+        "partial_matching_weight": 0.0,
+        "partial_matching_temperature": 0.1,
         "coarse_weight": 1.0,
         "context_weight": 1.0,
         "context_verify_members": False,
@@ -141,6 +149,37 @@ def identity_loss(identity: Tensor, labels: Tensor, temperature=0.1) -> Tensor:
         log_probability.masked_fill(~positive, 0).sum(1) / counts.clamp_min(1)
     )
     return per_anchor.masked_fill(~valid, 0).sum() / valid.sum().clamp_min(1)
+
+
+def partial_matching_loss(
+    query_identity: Tensor,
+    target_identity: Tensor,
+    rows: Tensor,
+    mask: Tensor,
+    threshold: float,
+    temperature: float,
+) -> Tensor:
+    """Balance the mean present and absent row losses among the classes observed."""
+    if len(rows) == 0:
+        return query_identity[:0].sum().float() + target_identity[:0].sum().float()
+    query, candidate, anchor, label = rows.unbind(1)
+    with torch.autocast(query_identity.device.type, enabled=False):
+        source = query_identity[query, anchor].float()
+        targets = (
+            target_identity[query, candidate].float().masked_fill(~mask[..., None], 0)
+        )
+        similarity = (
+            F.normalize(source, dim=-1)[:, None] * F.normalize(targets, dim=-1)
+        ).sum(-1)
+        logits = ((similarity - threshold) / temperature).masked_fill(~mask, -torch.inf)
+        # The final column is the private null for this row, with fixed utility zero.
+        logits = torch.cat((logits, logits.new_zeros((len(rows), 1))), dim=1)
+        loss = F.cross_entropy(logits, label, reduction="none")
+    absent = label == mask.shape[1]
+    groups = torch.stack((~absent, absent))
+    counts = groups.sum(1)
+    means = loss.expand_as(groups).masked_fill(~groups, 0).sum(1) / counts.clamp_min(1)
+    return means.sum() / (counts > 0).sum().clamp_min(1)
 
 
 def _ranking_pairs(positive: Tensor, valid: Tensor) -> Tensor:
@@ -678,6 +717,8 @@ def compute_loss(
     identity_temperature: float,
     coarse_temperature: float,
     state_temperature: float,
+    partial_matching_weight: float = 0.0,
+    partial_matching_temperature: float = 0.1,
     context_rejection_weight: float = 0.0,
     context_rejection_mode: str = "softplus",
     context_verify_members: bool = False,
@@ -690,8 +731,8 @@ def compute_loss(
 ):
     """Train on predicted correspondences and optional verified recovery pairs.
 
-    Grounding, identity objectives, rejection and inference keep their predicted
-    route. Train-only labels may recover otherwise unavailable semantic pairs.
+    Train-only labels supervise crop-or-null choices on partial-ID targets and
+    can recover otherwise unavailable semantic pairs for context.
     """
     if context_recover_members and not context_verify_members:
         raise ValueError(
@@ -751,7 +792,7 @@ def compute_loss(
     fine_counts = None
     hard_count = random_count = 0
     target_identity = None
-    if identity_weight or coarse_weight:
+    if identity_weight or coarse_weight or partial_matching_weight:
         persons = batch["target_persons"]
         if "target_layout" in batch:
             positions = batch["target_layout"]["positions"].to(
@@ -771,6 +812,22 @@ def compute_loss(
             target_identity = model.encode_identity(
                 persons.masked_fill(~batch["target_mask"][..., None], 0)
             )
+
+    partial = zero
+    partial_metrics = {}
+    if partial_matching_weight:
+        partial = partial_matching_loss(
+            query_identity,
+            target_identity,
+            batch["partial_matching_rows"],
+            batch["partial_matching_mask"],
+            model.fine_matching["identity_threshold"],
+            partial_matching_temperature,
+        )
+        partial_metrics = {
+            "partial_matching": partial.detach(),
+            **{key: batch[key] for key in PARTIAL_MATCHING_COUNTS},
+        }
 
     if grounding_weight:
         subjects = batch.get("subject_mask")
@@ -1065,11 +1122,13 @@ def compute_loss(
     total = (
         grounding_weight * ground
         + identity_weight * identity
+        + partial_matching_weight * partial
         + coarse_weight * coarse
         + context_weight * context
         + state_weight * state
     )
     return total, {
+        **partial_metrics,
         "grounding": ground.detach(),
         "identity": identity.detach(),
         "coarse": coarse.detach(),

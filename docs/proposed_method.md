@@ -166,6 +166,19 @@ scale the CLS score: `C=0.5, h_cls=0.8` gives `H=0.8`.
 
 ## Objective and ranking
 
+From epoch 1 the supplied configuration also supervises the identity embeddings
+on sampled RELATIONAL partial-ID targets. Each verified query person chooses
+among real crops and a private null. Real logits are the normalized identity
+dot product minus the inference identity threshold, divided by
+`loss.partial_matching_temperature`. The null logit is zero. An ID absent
+from a train target whose annotated heads are all identified competes against
+every valid detection. A
+present ID needs a unique verified crop and competes against verified crops
+and null. An unresolved present person is skipped independently. Cross-entropy
+is averaged within present and absent rows, then across the nonempty classes
+in the batch. `loss.partial_matching_weight` scales this auxiliary term.
+The one-to-one assignment still runs at inference.
+
 The shared linear scorer combines native FAFA binding `B` (with the configured
 pooling), matching coverage `C`, and raw context `H`:
 

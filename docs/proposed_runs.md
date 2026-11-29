@@ -219,6 +219,22 @@ Remaining diversity slots draw overlap groups with probability proportional
 to `2^(r-1)`. Images
 containing every requested ID plus extra people remain identity positives.
 
+The supplied `loss.partial_matching_weight=0.1` uses the already sampled
+RELATIONAL partial-ID images from epoch 1, at temperature 0.1. Setting the
+weight to zero restores the original training objective. Epoch history records
+`train_partial_matching` and counts `train_partial_matching_present_rows`,
+`train_partial_matching_absent_rows`, and `train_partial_matching_unverified_present`.
+The last count covers present IDs with a verified reference crop but no unique
+verified target crop. Epoch counts include repeat draws during training.
+
+With `checkpointing.keep_warmup_boundary=true`, the run also saves
+`epoch_004.pt` and `epoch_005.pt` alongside the tokenizer when warm-up lasts
+four epochs. For a matched validation audit, use the same query set and fixed
+shortlist, the same coverage and fine/coarse coefficients, identity threshold
+0.20 and evaluation context weight 0.02. Use each snapshot's own weights and
+recompute the matching and scores. The training context coefficient stays at
+its configured value.
+
 Mining refreshes at epochs 7, 11, 15, 19 and 23 in the supplied schedule. Base
 semantic and wrong-ID pools use H=0 with population normalization over their
 screened union. With context and rejection active,

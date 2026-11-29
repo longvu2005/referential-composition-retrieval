@@ -104,6 +104,8 @@ loss:
   grounding_weight: 1.0
   identity_weight: 0.1
   identity_temperature: 0.1
+  partial_matching_weight: 0.1  # RELATIONAL crop-or-null supervision from epoch 1.
+  partial_matching_temperature: 0.1
   coarse_weight: 1.0
   coarse_temperature: 0.1
   context_weight: 1.0
@@ -144,6 +146,11 @@ evaluation:
     coverage_weights: [0.045, 0.0, 0.02, 0.04, 0.06, 0.08, 0.09, 0.12]
     context_weights: [0.02375, 0.0, 0.0025, 0.005, 0.01, 0.0125, 0.015, 0.02, 0.04, 0.1]
     fine_coarse_weights: [0.10625, 0.0875, 0.1, 0.125, 0.1375, 0.15, 0.175]
+
+# Retain inference checkpoints on both sides of the context warm-up boundary.
+checkpointing:
+  every_steps: 50
+  keep_warmup_boundary: true
 
 # Experiment tracking, device and output locations.
 wandb:

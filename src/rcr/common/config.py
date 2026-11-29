@@ -109,12 +109,18 @@ def calibration_settings(settings: dict) -> dict:
 
 def checkpoint_settings(settings: dict) -> dict:
     """Validate checkpoint cadence independently of the numerical experiment."""
-    if not isinstance(settings, dict) or settings.keys() - {"every_steps"}:
-        raise ValueError("checkpointing accepts only every_steps")
+    if not isinstance(settings, dict) or settings.keys() - {
+        "every_steps",
+        "keep_warmup_boundary",
+    }:
+        raise ValueError("checkpointing accepts every_steps and keep_warmup_boundary")
+    keep = settings.get("keep_warmup_boundary", False)
+    if type(keep) is not bool:
+        raise ValueError("checkpointing.keep_warmup_boundary must be a boolean")
     value = settings.get("every_steps", 50)
     if type(value) is not int or value < 1:
         raise ValueError("checkpointing.every_steps must be a positive integer")
-    return {"every_steps": value}
+    return {"every_steps": value, "keep_warmup_boundary": keep}
 
 
 def validate_training_schedule(cfg: dict) -> None:

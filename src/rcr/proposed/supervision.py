@@ -318,10 +318,13 @@ def prepare_train_supervision(cfg):
         settings["max_crops"] > 0 and cfg["loss"].get("identity_weight", 0.1) != 0
     )
     context = bool(cfg["loss"].get("context_weight", 1.0))
+    partial = bool(cfg["loss"].get("partial_matching_weight", 0.0))
     supervision.prepare(
         split_samples(data, "train"),
-        all_train=use_extra or context,
-        supplemental=context or (use_extra and settings["hard_negative_fraction"] > 0),
+        all_train=use_extra or context or partial,
+        supplemental=context
+        or partial
+        or (use_extra and settings["hard_negative_fraction"] > 0),
         include_direction_swaps=context
         and bool(cfg["loss"].get("context_swap_weight")),
     )

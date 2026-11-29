@@ -42,7 +42,12 @@ from rcr.proposed.calibration import (
 )
 from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS
 from rcr.proposed.identity import IdentityCropSampler, identity_sampling_settings
-from rcr.proposed.losses import FINE_COUNT_FIELDS, compute_loss, loss_settings
+from rcr.proposed.losses import (
+    FINE_COUNT_FIELDS,
+    PARTIAL_MATCHING_COUNTS,
+    compute_loss,
+    loss_settings,
+)
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
     QueryTextCache,
@@ -379,6 +384,7 @@ def _training_config(cfg):
         for key in (
             "grounding_weight",
             "identity_weight",
+            "partial_matching_weight",
             "coarse_weight",
             "state_weight",
         )
@@ -469,10 +475,12 @@ def _train(cfg, output, resumed):
     use_extra_identities = (
         identity_settings["max_crops"] > 0 and cfg["loss"]["identity_weight"] != 0
     )
+    partial_matching = cfg["loss"]["partial_matching_weight"] > 0
     supervision.prepare(
         train_samples,
-        all_train=use_extra_identities or context_enabled,
+        all_train=use_extra_identities or context_enabled or partial_matching,
         supplemental=context_enabled
+        or partial_matching
         or (use_extra_identities and identity_settings["hard_negative_fraction"] > 0),
         include_direction_swaps=context_enabled
         and bool(cfg["loss"]["context_swap_weight"]),
@@ -491,7 +499,7 @@ def _train(cfg, output, resumed):
         data,
         train_samples,
         train_gallery,
-        include_partial=sampling["partial_id_quota"] > 0,
+        include_partial=sampling["partial_id_quota"] > 0 or partial_matching,
     )
     excluded = negative_exclusions(train_samples)
     candidate_index = CandidateIndex(
@@ -814,6 +822,9 @@ def _train(cfg, output, resumed):
                 ),
                 0,
             )
+            if partial_matching:
+                totals["partial_matching"] = 0.0
+                crop_totals.update(dict.fromkeys(PARTIAL_MATCHING_COUNTS, 0))
             state_pairs_epoch = (
                 torch.tensor(
                     progress.state_pairs_epoch, dtype=torch.long, device=device
@@ -858,6 +869,9 @@ def _train(cfg, output, resumed):
             )
             visual_options = {
                 "supervision": supervision,
+                "partial_identity_pools": candidate_index.partial
+                if partial_matching
+                else None,
                 "identity_sampling": identity_settings if crop_mining else None,
                 "fafa_pooling": fafa_pooling,
                 "defer_native_targets": True,
@@ -1248,6 +1262,14 @@ def _train(cfg, output, resumed):
                     selected_cfg,
                     epoch=epoch,
                 )
+            if (
+                cfg["checkpointing"]["keep_warmup_boundary"]
+                and context_enabled
+                and warmup_epochs
+                and epoch in (warmup_epochs, warmup_epochs + 1)
+            ):
+                # Retrieval loads the tokenizer beside the checkpoint.
+                save_torch(make_checkpoint(), output / f"epoch_{epoch:03d}.pt")
             restore_history(output, progress)
 
             if run is not None:

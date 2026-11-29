@@ -35,6 +35,7 @@ from rcr.proposed.contracts import SHARED_BINDING_ARCHITECTURE
 from rcr.proposed.losses import (
     _context_scores,
     compute_loss,
+    partial_matching_loss,
     rejection_hinge_loss,
     retrieval_loss,
 )
@@ -103,6 +104,124 @@ def test_bulk_supervision_preserves_member_labels_and_vocabulary_order(empty):
             [[1, 0, 0, 1], [0, 0, 1, 0]],
         ]
         assert vocabulary == {"B": 0, "A": 1, "C": 2, "D": 3}
+
+
+@pytest.fixture
+def relational_partial_run(tiny_training_run):
+    cfg, cache, _, _ = tiny_training_run
+    data = training.load_rcr_data()
+    sample = data.samples_by_id["train"]
+    sample.update(
+        case_type="RELATIONAL",
+        final_desc="Identify Subject 1 as the man and Subject 2 as the woman",
+        final_change="then retrieve images where Subject 1 is left of Subject 2",
+    )
+    sample["subjects"].append({"subject_id": 2, "identity_ids": ["p2"]})
+    cache.boxes = torch.tensor([[0.0, 0, 0.45, 1], [0.55, 0, 1, 1]]).expand(6, 2, 4)
+    cache.mask = torch.ones(6, 2, dtype=torch.bool)
+    cache.persons = cache.persons[:2, 0].expand(6, -1, -1)
+    for image in ("q", "a"):
+        data.gt_head_boxes_by_image[image].append(
+            {"identity_id": "p2", "x": 0.7, "y": 0.1, "width": 0.1, "height": 0.1}
+        )
+    return cfg, cache, data, sample
+
+
+@pytest.mark.parametrize(
+    "target_state", ["verified", "undetected", "multi_head", "unknown_head"]
+)
+def test_partial_matching_uses_image_presence_before_crop_alignment(
+    relational_partial_run, target_state
+):
+    _, cache, data, sample = relational_partial_run
+    head = data.gt_head_boxes_by_image["q"][1]
+    if target_state == "undetected":
+        data.gt_head_boxes_by_image["n"][0]["x"] = 1.2
+    if target_state == "unknown_head":
+        data.gt_head_boxes_by_image["n"].append({**head, "identity_id": None})
+    if target_state == "multi_head":
+        data.gt_head_boxes_by_image["n"].append(
+            {**head, "identity_id": "other", "x": 0.1}
+        )
+    supervision = TrainSupervision(data, cache)
+    supervision.prepare([sample], all_train=True, supplemental=True)
+    _, partials = annotation_candidate_pools(data, [sample], ["a", "n"])
+    options = dict(
+        supervision=supervision,
+        identity_image_ids=[{"a"}],
+        partial_identity_pools=partials,
+        load_target_context=False,
+    )
+    batch = training.prepare_visual_batch([sample], [["n", "a"]], cache, **options)
+    # The absent person competes even with the unknown second detection.
+    rows, masks = (
+        batch["partial_matching_rows"].tolist(),
+        batch["partial_matching_mask"].tolist(),
+    )
+    if target_state == "unknown_head":
+        # A remains verified. The unidentified head prevents a null label for B.
+        assert rows == [[0, 0, 0, 0]] and masks == [[True, False]]
+        assert batch["partial_matching_absent_rows"] == 0
+        return
+    assert rows[-1] == [0, 0, 1, 2] and masks[-1] == [True, True]
+    assert batch["partial_matching_absent_rows"] == 1
+    if target_state == "verified":
+        assert rows[:-1] == [[0, 0, 0, 0]] and masks[:-1] == [[True, False]]
+        assert batch["partial_matching_unverified_present"] == 0
+    else:
+        assert len(rows) == 1 and batch["partial_matching_unverified_present"] == 1
+    assert batch["partial_matching_present_rows"] == len(rows) - 1
+    assert batch["target_identity_labels"][0, 0].tolist() == [-1, -1]
+    other = training.prepare_visual_batch(
+        [{**sample, "case_type": "DUAL"}], [["n", "a"]], cache, **options
+    )
+    assert other["partial_matching_rows"].shape == (0, 4)
+
+
+def test_partial_matching_loss_balances_rows_and_masks_padded_gradients():
+    query = torch.tensor([[[1.0, 0.0], [0.0, 1.0]]], requires_grad=True)
+    target = torch.tensor([[[[0.6, 0.8], [float("nan"), 0.0]]]], requires_grad=True)
+    # Repeat one present row: its class must retain half the total weight.
+    rows = torch.tensor([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 1, 2]])
+    mask = torch.tensor([[True, False]]).expand(3, 2)
+    loss = partial_matching_loss(query, target, rows, mask, 0.2, 0.1)
+    per_class = torch.nn.functional.softplus(torch.tensor([-4.0, 6.0]))
+    torch.testing.assert_close(loss, per_class.mean())
+    loss.backward()
+    assert query.grad[0, 0, 1] < 0 and query.grad[0, 1, 0] > 0
+    assert torch.isfinite(target.grad).all() and not target.grad[0, 0, 1].any()
+    for ix, expected in [(0, per_class[0]), (2, per_class[1])]:
+        single = partial_matching_loss(
+            query, target, rows[ix : ix + 1], mask[ix : ix + 1], 0.2, 0.1
+        )
+        torch.testing.assert_close(single, expected)
+    empty = partial_matching_loss(query, target, rows[:0], mask[:0], 0.2, 0.1)
+    assert empty.item() == 0 and empty.requires_grad
+    empty.backward()
+
+
+def test_partial_matching_training_and_warmup_snapshots(relational_partial_run):
+    cfg, _, _, _ = relational_partial_run
+    cfg["train"].update(epochs=3, context_warmup_epochs=1)
+    cfg["train"]["identity_sampling"]["max_crops"] = 0
+    cfg["evaluation"]["enabled"] = False
+    cfg["loss"] = {**_only_loss("partial_matching"), "context_weight": 1.0}
+    cfg["retrieval"]["coarse_beta"] = 0
+    directory = training.train(cfg).parent
+    history = [
+        json.loads(line)
+        for line in (directory / "history.jsonl").read_text().splitlines()
+    ]
+    assert [r["phase"] for r in history] == ["warmup", "joint", "joint"]
+    for row in history:
+        assert row["train_partial_matching"] > 0
+        assert row["train_partial_matching_present_rows"] == 1
+        assert row["train_partial_matching_absent_rows"] == 1
+    for epoch in (1, 2):
+        saved = torch.load(directory / f"epoch_{epoch:03d}.pt", weights_only=True)
+        assert saved["epoch"] == epoch and saved["binding_shared"] == (epoch == 1)
+        assert "training_state" not in saved
+    assert not (directory / "epoch_003.pt").exists()
 
 
 @pytest.mark.parametrize(

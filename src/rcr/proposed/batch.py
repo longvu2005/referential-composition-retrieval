@@ -63,6 +63,60 @@ def _multi_head_crops(image_ids, canonical_rows, conservative_ids):
     )
 
 
+def _partial_matching_rows(samples, slots, safe_ids, query_mask, target_mask, heads):
+    """Build one crop-or-null label per verified query person on sampled partials."""
+    width = target_mask.shape[-1]
+    rows, masks = [], []
+    unverified_present = absent = 0
+    for query, column, image_id, partial in slots:
+        sample = samples[query]
+        reference = safe_ids[sample["query_image_id"]]
+        target = safe_ids[image_id]
+        head_ids = {h["identity_id"] for h in heads[image_id]}
+        identified = {str(i) for i in head_ids if i not in (None, "")}
+        absence_known = bool(head_ids) and None not in head_ids and "" not in head_ids
+        valid = target_mask[query, column]
+        known = torch.zeros_like(valid)
+        known[: len(target)] = torch.tensor(
+            [i in identified for i in target], dtype=torch.bool
+        )
+        known &= valid
+        for identity in dict.fromkeys(map(str, required_identity_ids(sample))):
+            anchors = [
+                i
+                for i, label in enumerate(reference)
+                if label == identity and query_mask[query, i]
+            ]
+            if len(anchors) != 1:
+                continue
+            if identity in partial.missing_ids:
+                if not absence_known or not valid.any():
+                    continue
+                label, eligible = width, valid
+                absent += 1
+            else:
+                matches = [
+                    i
+                    for i, label in enumerate(target)
+                    if label == identity and valid[i]
+                ]
+                if len(matches) != 1:
+                    unverified_present += 1
+                    continue
+                label, eligible = matches[0], known
+            rows.append((query, column, anchors[0], label))
+            masks.append(eligible)
+    return {
+        "partial_matching_rows": torch.tensor(rows, dtype=torch.long).reshape(-1, 4),
+        "partial_matching_mask": torch.stack(masks)
+        if masks
+        else target_mask.new_empty((0, width)),
+        "partial_matching_present_rows": len(rows) - absent,
+        "partial_matching_absent_rows": absent,
+        "partial_matching_unverified_present": unverified_present,
+    }
+
+
 def _deduplicated_masks(
     samples,
     candidates,
@@ -148,6 +202,7 @@ def prepare_visual_batch(
     identity_crops=(),
     identity_sampling=None,
     hard_identity_image_ids=None,
+    partial_identity_pools=None,
     fafa_pooling: str | None = None,
     defer_native_targets: bool = False,
     load_target_context: bool = True,
@@ -250,13 +305,26 @@ def prepare_visual_batch(
         and identity_sampling["max_crops"] > 0
         and identity_sampling["hard_negative_fraction"] > 0
     )
+    partial_slots = []
+    if partial_identity_pools is not None:
+        for n, (sample, images) in enumerate(
+            zip(samples, candidate_image_ids, strict=True)
+        ):
+            if sample["case_type"] == "RELATIONAL":
+                pool = partial_identity_pools.get(sample["sample_id"], {})
+                partial_slots.extend(
+                    (n, j, image, pool[image])
+                    for j, image in enumerate(images)
+                    if image in pool
+                )
     safe_ids = {}
-    if mining or audit_context_members:
+    if mining or audit_context_members or partial_slots:
         other_ids = (
             target_image_ids + [image_id for image_id, _, _ in identity_crops]
             if mining
             else [image_id for _, image_id in labeled_slots]
         )
+        other_ids.extend(image for _, _, image, _ in partial_slots)
         image_ids = list(dict.fromkeys(query_image_ids + other_ids))
         safe_ids = dict(
             zip(
@@ -395,6 +463,17 @@ def prepare_visual_batch(
         ),
         "positive_mask": positive_mask,
     }
+    if partial_identity_pools is not None:
+        batch.update(
+            _partial_matching_rows(
+                samples,
+                partial_slots,
+                safe_ids,
+                q_mask,
+                batch["target_mask"],
+                supervision.heads,
+            )
+        )
     if load_target_context:
         batch["target_scene"] = (
             t_scene
@@ -570,6 +649,7 @@ def build_batch(
     identity_crops=(),
     identity_sampling=None,
     hard_identity_image_ids=None,
+    partial_identity_pools=None,
     text_cache: QueryTextCache | None = None,
     fafa_pooling: str | None = None,
     include_direction_swaps: bool = False,
@@ -596,6 +676,7 @@ def build_batch(
             identity_crops=identity_crops,
             identity_sampling=identity_sampling,
             hard_identity_image_ids=hard_identity_image_ids,
+            partial_identity_pools=partial_identity_pools,
             fafa_pooling=fafa_pooling,
             defer_native_targets=defer_native_targets,
             load_target_context=load_target_context,
