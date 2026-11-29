@@ -255,15 +255,45 @@ in the base ranking. The other five are sampled without replacement from ranks
 same-ID slots draw from the eligible identity pool. Queries with at most 13
 eligible negatives already include them all.
 
-`train.sampling.semantic_context_quota=0` disables same-ID replacements by raw
-H. A positive quota allows replacements among the randomly mined slots only.
-For example, with two replaceable slots and a quota of two, the sampler can add
-up to two new images from the first four in the H ranking. Configurations that
-omit `semantic_top_quota` sample the entire hard window randomly.
-`train_candidate_semantic_context` counts actual replacements.
-`train_candidate_semantic_context_used` counts replacements appearing in at
-least one semantic loss pair after verification and any enabled recovery. The counters
-in `history.jsonl` are epoch totals.
+With `train.sampling.relational_pair_mining=true`, each refresh records
+`semantic_pairs[positive_id][negative_id]` for RELATIONAL queries with room
+for replacements. The value is the H=0 fused margin (negative minus positive).
+Both scores use the original screened negative union for normalization.
+Only nonnegative margins with a verified role match on both targets or a
+complete recoverable correspondence on both enter the pool. Recovery can
+qualify a zero-coverage prediction. Self images, other positives and disputed
+negatives remain excluded. Crop labels verify the assignments after scoring.
+
+The sampler considers the positives actually drawn for the row, orders new
+images by their largest eligible margin (ties by image ID), and replaces up to
+`semantic_context_quota` unprotected mined slots. Vacant slots use the usual
+raw-H draws from a window twice the replacement budget. Sampling consumes the
+same random draws under either policy. Set `relational_pair_mining=false` for
+the raw-H control; set `semantic_context_quota=0` to disable replacements.
+Missing pair metadata also falls back to raw H.
+
+To compare both policies before training, run this command with a checkpoint,
+its sibling tokenizer directory and the matching train feature caches:
+
+```bash
+python -m tools.run replay-mining --config configs/proposed.yaml --set \
+  checkpoint=runs/proposed/best.pt output.dir=runs/pair-replay
+```
+
+`mining_replay.json` reports one paired draw per replaceable train query.
+`raw_h_pairs` and `paired_pairs` count all verified inversions in the screened
+pool present in each complete row, including negatives already selected by the
+base sampler. Compare `raw_h_queries_with_pairs` and `paired_queries_with_pairs`
+for query coverage. A flat comparison gives little evidence for spending a
+training run on these slots. Validation retrieval metrics require a trained run.
+
+During training, `train_candidate_relational_pairs` counts these refresh-time
+inversions sampled across complete rows. `train_candidate_relational_pairs_used`
+counts the specific pairs still admitted by the current semantic loss gate.
+`train_candidate_semantic_context` counts all actual context replacements, and
+`train_candidate_semantic_context_used` counts replacements used with at least
+one positive. All four counters in `history.jsonl` are epoch totals.
+
 Use a fresh output directory for this training experiment. Mid-epoch resume
 restores hard pools, including the rejection context
 pool, and committed RNG states without refreshing them. `hard_negatives.json`

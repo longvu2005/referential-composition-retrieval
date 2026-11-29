@@ -285,8 +285,13 @@ one batch; `train.prefetch_batches=0` runs the serial control. See
 Base mining uses `b=0` on the screened semantic/wrong-ID union. The supplied
 sampler reserves the two highest-ranked eligible same-ID negatives when its
 mined quota permits, then samples the other mined slots from the same window.
-A positive `semantic_context_quota` optionally ranks covered same-ID negatives
-by raw H for replacement of randomly drawn mined slots.
+The supplied RELATIONAL miner also scores each eligible train Full-positive
+at H=0 using the negative union's normalization statistics. Among the
+unprotected mined slots, it prioritizes same-ID negatives whose base score
+equals or exceeds a sampled positive's score and whose role correspondences
+pass the semantic loss's verification or enabled recovery at refresh time.
+The positive and negative share the same correspondence route. Raw H supplies
+fallbacks and the other cases' context replacements.
 For one rejection slot, the miner computes H on the screened wrong-ID group
 (including zero overlap and partial identity). On that list it compares
 `z(B' + a*C) + eta*z(G)` with `z(B' + a*C + b_mine*H) + eta*z(G)`, where

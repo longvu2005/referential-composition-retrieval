@@ -87,8 +87,9 @@ with less matrix work; training keeps its full layout and dropout path.
 Validation still computes raw `H` when its coefficient is zero. The supplied
 mining configuration computes H on screened wrong-ID candidates for rejection.
 Enabling same-ID context replacements also scores H on the screened same-ID
-shortlist for eligible queries. Each candidate uses one assignment and one binding
-pass. Set both `train.sampling.semantic_context_quota` and
+shortlist for eligible queries. RELATIONAL pair mining adds an H=0 pass over
+eligible train positives. Its gate reuses the predicted assignment collected
+during scoring and reads crop labels from train supervision. Set both `train.sampling.semantic_context_quota` and
 `train.sampling.rejection_mining_context_weight` to zero for base-only mining.
 
 Fine-scoring prefetch is bounded to one geometry/packed-person chunk. It runs

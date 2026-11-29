@@ -82,6 +82,7 @@ from rcr.proposed.resume import (
 from rcr.proposed.sampling import (
     CandidateIndex,
     annotation_candidate_pools,
+    candidate_draw_settings,
     sample_candidates,
     sampling_settings,
     training_batches,
@@ -509,16 +510,9 @@ def _train(cfg, output, resumed):
         excluded,
         partial_pools=partial_pools,
     )
-    # Raw H can replace a slot only when the base draw leaves random mined slots.
-    semantic_context_queries = set()
-    if semantic_hard and sampling["semantic_context_quota"]:
-        size = cfg["train"]["candidates"]
-        for sid, (positives, _, negatives) in candidate_index.rows.items():
-            npos = min(sampling["positives_per_query"], len(positives), size - 1)
-            quota = int((size - npos) * sampling["identity_fraction"])
-            mined_quota = math.ceil(quota * sampling["semantic_hard_fraction"])
-            if quota < len(negatives) and mined_quota > sampling["semantic_top_quota"]:
-                semantic_context_queries.add(sid)
+    semantic_context_queries = candidate_index.context_queries(
+        cfg["train"]["candidates"], sampling
+    )
     del partial_pools
     identity_images = {
         sample_id: set(pool) for sample_id, pool in identity_pools.items()
@@ -745,6 +739,11 @@ def _train(cfg, output, resumed):
                     semantic_context_queries=semantic_context_queries
                     if epoch_loss["context_weight"]
                     else (),
+                    pair_supervision=supervision
+                    if sampling["relational_pair_mining"]
+                    and cfg["loss"]["context_verify_members"]
+                    else None,
+                    recover_members=cfg["loss"]["context_recover_members"],
                     identity_rejection=identity_rejection,
                     rejection_mining_context_weight=rejection_mining_weight,
                 )
@@ -765,6 +764,7 @@ def _train(cfg, output, resumed):
                         "screen_pool_size": sampling["pool_size"],
                         "semantic_top_quota": sampling["semantic_top_quota"],
                         "semantic_context_quota": sampling["semantic_context_quota"],
+                        "relational_pair_mining": sampling["relational_pair_mining"],
                         "rejection_mining_context_weight": rejection_mining_weight,
                         "rejection_normalization": (
                             "per_query_screened_wrong_id_population"
@@ -836,6 +836,8 @@ def _train(cfg, output, resumed):
                 "candidate_semantic_hard": 0,
                 "candidate_semantic_context": 0,
                 "candidate_semantic_context_used": 0,
+                "candidate_relational_pairs": 0,
+                "candidate_relational_pairs_used": 0,
                 "candidate_identity_hard": 0,
                 "candidate_partial_id": 0,
                 "candidate_rejection_context": 0,
@@ -897,16 +899,9 @@ def _train(cfg, output, resumed):
                     cfg["train"]["candidates"],
                     sampling_worker,
                     index=candidate_index,
-                    positives_per_query=sampling["positives_per_query"],
-                    identity_fraction=sampling["identity_fraction"],
                     hard_pools=hard_pools,
-                    hard_fraction=sampling["hard_fraction"],
-                    semantic_hard_fraction=sampling["semantic_hard_fraction"],
-                    semantic_top_quota=sampling["semantic_top_quota"],
-                    semantic_context_quota=sampling["semantic_context_quota"],
                     identity_rejection=identity_rejection,
-                    partial_id_quota=sampling["partial_id_quota"],
-                    rejection_mining_context_weight=rejection_mining_weight,
+                    **candidate_draw_settings(sampling, rejection_mining_weight),
                 )
                 identity_crops = (
                     identity_sampler.sample(rows, sampled.images, identity_worker)
@@ -999,6 +994,13 @@ def _train(cfg, output, resumed):
                     ),
                     **visual_options,
                 )
+                if sampled.relational_pairs:
+                    candidate_totals["candidate_relational_pairs"] += len(
+                        sampled.relational_pairs
+                    )
+                    batch["relational_pair_indices"] = torch.tensor(
+                        sampled.relational_pairs, device=device
+                    )
                 if any(sampled.semantic_context_ids):
                     candidate_totals["candidate_semantic_context"] += sum(
                         map(len, sampled.semantic_context_ids)
@@ -1049,6 +1051,10 @@ def _train(cfg, output, resumed):
                     used = host_metrics.pop("semantic_context_used", None)
                     if used is not None:
                         candidate_totals["candidate_semantic_context_used"] += int(used)
+                    if "relational_pairs_used" in host_metrics:
+                        candidate_totals["candidate_relational_pairs_used"] += int(
+                            host_metrics.pop("relational_pairs_used")
+                        )
                     fine_counts = host_metrics.pop("fine_pair_counts", None)
                     values = dict(
                         zip(

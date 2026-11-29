@@ -86,7 +86,6 @@ def retrieve(
         **train_cfg["model"],
         "fine_matching": matching_settings(train_cfg["model"].get("fine_matching")),
     }
-    lora = text_lora_settings(model_cfg.get("text_lora"))
     background = model_cfg["fine_matching"]["background_logit"]
     trained_owner_mode = model_cfg["fine_matching"]["owner_mode"]
     settings = retrieval_settings(
@@ -130,37 +129,6 @@ def retrieve(
         model_cfg["fine_matching"] = matching_settings(
             {**model_cfg["fine_matching"], "owner_mode": diagnostic_owner_mode}
         )
-    architecture = checkpoint.get("architecture_version")
-    if architecture not in (
-        ARCHITECTURE_VERSION,
-        POOLED_PERSON_ARCHITECTURE,
-        SHARED_BINDING_ARCHITECTURE,
-    ):
-        raise ValueError(
-            "checkpoint architecture is incompatible; train in a new output directory"
-        )
-    if architecture != ARCHITECTURE_VERSION and model_cfg.get(
-        "context_person_tokens", False
-    ):
-        raise ValueError(
-            "legacy checkpoint architecture cannot use context person tokens"
-        )
-    check_clip_config(train_cfg)
-    check_clip_config(cfg)
-    if checkpoint.get("representation", "shared_person") != "shared_person":
-        raise ValueError("checkpoint representation differs from its architecture")
-    if model_cfg.get("representation", "shared_person") != "shared_person":
-        raise ValueError("checkpoint representation differs from its architecture")
-    dim = checkpoint["dim"]
-    state_untrained = (
-        train_cfg.get("loss", {}).get("state_weight", 1.0) == 0
-        or checkpoint.get("state_supervised_pairs", 1) == 0
-    )
-    if state_untrained and settings["coarse_beta"] != 0:
-        raise ValueError(
-            "checkpoint state branch is untrained; use retrieval.coarse_beta=0"
-        )
-
     # Reject missing/incompatible caches before loading the text backbone.
     cache_paths(cfg)
     data_cfg = cfg["data"]
@@ -178,6 +146,73 @@ def retrieve(
     cache.validate_gallery(data.gallery_ids)
     cache.validate_samples(samples)
     check_query_text_config(cache, cfg)
+    tokenizer, text_encoder, model, state_trained = load_checkpoint_scorer(
+        cfg, checkpoint, cache, model_cfg, settings, device
+    )
+    output = retrieve_rankings(
+        samples,
+        cache,
+        tokenizer,
+        text_encoder,
+        model,
+        device,
+        gallery_ids=split_image_ids(data, cfg["split"]),
+        **settings,
+        description=cfg["split"],
+        state_trained=state_trained,
+    )
+    metadata = retrieval_metadata(
+        data,
+        {**cfg, "model": model_cfg, "retrieval": settings},
+        output,
+        checkpoint,
+        checkpoint_sha256=checkpoint_sha256,
+        device=device,
+        elapsed_seconds=perf_counter() - started,
+    )
+    if model_cfg["fine_matching"]["owner_mode"] != trained_owner_mode:
+        metadata["fine_score_ablation"] = True
+    # rankings.pt remains sufficient when copied without sibling logs/configs.
+    output["provenance"] = metadata
+    directory = output_directory(cfg)
+    save_results(directory, output, metadata)
+    print(f"Saved {directory}/rankings.pt", flush=True)
+    return output
+
+
+def load_checkpoint_scorer(cfg, checkpoint, cache, model_cfg, settings, device):
+    """Restore the trained scorer and check its cache contract before encoding."""
+    architecture = checkpoint.get("architecture_version")
+    if architecture not in (
+        ARCHITECTURE_VERSION,
+        POOLED_PERSON_ARCHITECTURE,
+        SHARED_BINDING_ARCHITECTURE,
+    ):
+        raise ValueError(
+            "checkpoint architecture is incompatible; train in a new output directory"
+        )
+    if architecture != ARCHITECTURE_VERSION and model_cfg.get(
+        "context_person_tokens", False
+    ):
+        raise ValueError(
+            "legacy checkpoint architecture cannot use context person tokens"
+        )
+    check_clip_config(checkpoint["config"])
+    check_clip_config(cfg)
+    if checkpoint.get("representation", "shared_person") != "shared_person":
+        raise ValueError("checkpoint representation differs from its architecture")
+    if model_cfg.get("representation", "shared_person") != "shared_person":
+        raise ValueError("checkpoint representation differs from its architecture")
+    dim = checkpoint["dim"]
+    state_untrained = (
+        checkpoint["config"].get("loss", {}).get("state_weight", 1.0) == 0
+        or checkpoint.get("state_supervised_pairs", 1) == 0
+    )
+    if state_untrained and settings["coarse_beta"] != 0:
+        raise ValueError(
+            "checkpoint state branch is untrained; use retrieval.coarse_beta=0"
+        )
+
     expected_native = checkpoint_native_metadata(checkpoint.get("native_cache"))
     if cache.native.metadata != expected_native:
         if expected_native is not None and cache.native.metadata.get(
@@ -207,7 +242,7 @@ def retrieve(
     if cache.encoder_metadata != checkpoint.get("encoder_metadata"):
         raise ValueError("retrieval encoder metadata differs from training")
 
-    tokenizer_path = checkpoint_path.parent / "tokenizer"
+    tokenizer_path = Path(cfg["checkpoint"]).parent / "tokenizer"
     tokenizer, text_encoder = load_text_modules(
         model_cfg["text_model"],
         dim,
@@ -215,7 +250,7 @@ def retrieve(
         tokenizer_source=tokenizer_path,
         revision=checkpoint.get("text_model_revision"),
         cache_mib=cfg.get("cache", {}).get("text_lru_mib", 0),
-        lora=lora,
+        lora=text_lora_settings(model_cfg.get("text_lora")),
     )
     load_text_encoder_state(text_encoder, tokenizer, checkpoint["text_encoder"])
 
@@ -248,32 +283,4 @@ def retrieve(
         )
     model.load_state_dict(state)
 
-    output = retrieve_rankings(
-        samples,
-        cache,
-        tokenizer,
-        text_encoder,
-        model,
-        device,
-        gallery_ids=split_image_ids(data, cfg["split"]),
-        **settings,
-        description=cfg["split"],
-        state_trained=not state_untrained,
-    )
-    metadata = retrieval_metadata(
-        data,
-        {**cfg, "model": model_cfg, "retrieval": settings},
-        output,
-        checkpoint,
-        checkpoint_sha256=checkpoint_sha256,
-        device=device,
-        elapsed_seconds=perf_counter() - started,
-    )
-    if model_cfg["fine_matching"]["owner_mode"] != trained_owner_mode:
-        metadata["fine_score_ablation"] = True
-    # rankings.pt remains sufficient when copied without sibling logs/configs.
-    output["provenance"] = metadata
-    directory = output_directory(cfg)
-    save_results(directory, output, metadata)
-    print(f"Saved {directory}/rankings.pt", flush=True)
-    return output
+    return tokenizer, text_encoder, model, not state_untrained

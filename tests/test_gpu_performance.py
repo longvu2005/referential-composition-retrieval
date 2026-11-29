@@ -1117,6 +1117,7 @@ def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
                 compute_context=context,
                 prefetch_batches=prefetch,
                 return_cpu=case == "mixed",
+                return_matches=case == "mining",
             )
     finally:
         for handle in handles:

@@ -63,6 +63,35 @@ def _multi_head_crops(image_ids, canonical_rows, conservative_ids):
     )
 
 
+def context_member_labels(
+    samples, q_ids, target_image_ids, context_ids, safe_ids, vocabulary
+):
+    """Use the same canonical IDs and conservative crop flags for loss and mining."""
+    query_image_ids = [row["query_image_id"] for row in samples]
+    shape = (len(samples), len(target_image_ids) // len(samples))
+    return dict(
+        context_target_identity_labels=_identity_labels(
+            context_ids, vocabulary
+        ).unflatten(0, shape),
+        context_required_member_counts=torch.tensor(
+            [
+                [
+                    len(set(map(str, subject["identity_ids"])))
+                    for subject in row["subjects"]
+                ]
+                for row in samples
+            ],
+            dtype=torch.long,
+        ),
+        context_query_multi_head_crops=_multi_head_crops(
+            query_image_ids, q_ids, safe_ids
+        ),
+        context_target_multi_head_crops=_multi_head_crops(
+            target_image_ids, context_ids, safe_ids
+        ).unflatten(0, shape),
+    )
+
+
 def _partial_matching_rows(samples, slots, safe_ids, query_mask, target_mask, heads):
     """Build one crop-or-null label per verified query person on sampled partials."""
     width = target_mask.shape[-1]
@@ -483,27 +512,10 @@ def prepare_visual_batch(
         batch["target_boxes"] = t_boxes.unflatten(0, (batch_size, candidates_per_query))
     if context_ids is not None:
         # Keep extra Context labels out of the existing identity supervision.
-        shape = (batch_size, candidates_per_query)
         batch.update(
-            context_target_identity_labels=_identity_labels(
-                context_ids, vocabulary
-            ).unflatten(0, shape),
-            context_required_member_counts=torch.tensor(
-                [
-                    [
-                        len(set(map(str, subject["identity_ids"])))
-                        for subject in row["subjects"]
-                    ]
-                    for row in samples
-                ],
-                dtype=torch.long,
-            ),
-            context_query_multi_head_crops=_multi_head_crops(
-                query_image_ids, q_ids, safe_ids
-            ),
-            context_target_multi_head_crops=_multi_head_crops(
-                target_image_ids, context_ids, safe_ids
-            ).unflatten(0, shape),
+            context_member_labels(
+                samples, q_ids, target_image_ids, context_ids, safe_ids, vocabulary
+            )
         )
     batch["identity_positive_mask"] = torch.tensor(
         [

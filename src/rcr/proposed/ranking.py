@@ -199,20 +199,30 @@ def fine_score_components(
 
 
 def normalize_fusion_scores(
-    scores: Tensor, support: Tensor, eps: float = SCORE_EPS
+    scores: Tensor, support: Tensor, eps: float = SCORE_EPS, *, reference=None
 ) -> Tensor:
     """Normalize one branch on the common finite coarse shortlist support."""
     if scores.ndim != 1 or scores.shape != support.shape or support.dtype != torch.bool:
         raise ValueError("normalization requires aligned 1D scores and boolean support")
+    if reference is not None and (
+        reference.shape != support.shape or reference.dtype != torch.bool
+    ):
+        raise ValueError("fusion reference must be an aligned boolean mask")
     result = torch.full_like(scores, -torch.inf, dtype=torch.float32)
     if support.any():
         values = scores[support].float()
+        population = (
+            values if reference is None else scores[support & reference].float()
+        )
+        if not len(population):
+            raise ValueError("fusion normalization requires a non-empty reference")
         if not torch.isfinite(values).all():
             raise ValueError("fusion support contains NaN/Inf")
         result[support] = (
             torch.zeros_like(values)
-            if (values == values[0]).all()
-            else (values - values.mean()) / values.std(unbiased=False).clamp_min(eps)
+            if (population == population[0]).all()
+            else (values - population.mean())
+            / population.std(unbiased=False).clamp_min(eps)
         )
     return result
 
@@ -256,13 +266,19 @@ def normalize_fusion_rows(scores: Tensor, support: Tensor) -> Tensor:
 
 
 def fuse_fine_coarse_scores(
-    fine: Tensor, coarse: Tensor, weight: float, eps: float = SCORE_EPS
+    fine: Tensor,
+    coarse: Tensor,
+    weight: float,
+    eps: float = SCORE_EPS,
+    *,
+    reference=None,
 ) -> Tensor:
     """Fuse population z-scores on the same finite shortlist support.
 
     Zero weight returns raw fine scores. For positive weights, candidates with
     no finite coarse evidence remain last. Statistics use the complete shortlist,
     independently of inference chunk sizes; constant branches contribute zero.
+    Mining may fit the population on negatives and project additional positives.
     """
     if fine.ndim != 1 or fine.shape != coarse.shape:
         raise ValueError("fine and coarse scores must be matching 1D tensors")
@@ -275,8 +291,8 @@ def fuse_fine_coarse_scores(
         return fine
     valid = torch.isfinite(coarse)
     fused = normalize_fusion_scores(
-        fine, valid, eps
-    ) + weight * normalize_fusion_scores(coarse, valid, eps)
+        fine, valid, eps, reference=reference
+    ) + weight * normalize_fusion_scores(coarse, valid, eps, reference=reference)
     if not torch.isfinite(fused[valid]).all():
         raise ValueError("fine/coarse fusion overflowed float32")
     return fused
@@ -431,6 +447,7 @@ def _score_target_components(
     compute_context=True,
     prefetch_batches=1,
     return_cpu=False,
+    return_matches=False,
 ):
     """Collect pairwise evidence without changing its scoring population."""
     from rcr.proposed.cache.native import NativeTargetBatch
@@ -444,12 +461,24 @@ def _score_target_components(
             *(f"binding_{mode}" for mode in POOLING_MODES),
         )
     }
+    matches = (
+        torch.empty(
+            (len(image_indices), query.membership.shape[-1]),
+            dtype=torch.long,
+            device=device,
+        )
+        if return_matches
+        else None
+    )
     if pooling not in POOLING_MODES:
         raise ValueError(f"unknown FAFA pooling: {pooling!r}")
     if not compute_context and context_weight != 0:
         raise ValueError("skipping context requires context_weight=0")
     if not len(image_indices):
-        return cpu_tensors(components) if return_cpu else components
+        output = cpu_tensors(components) if return_cpu else components
+        if matches is not None:
+            output["matched_indices"] = matches.cpu() if return_cpu else matches
+        return output
     sparse = hasattr(cache, "load_person_geometry") and hasattr(cache, "load_scenes")
     state = _FineQueryState()
     rows = torch.arange(len(image_indices))
@@ -512,6 +541,8 @@ def _score_target_components(
                     compute_context=compute_context,
                 )
             positions = rows.to(device, non_blocking=True)
+            if matches is not None:
+                matches.index_copy_(0, positions, details["matched_indices"])
             for key, output in components.items():
                 output.index_copy_(0, positions, details[key].float())
     # Validate once per shortlist, avoiding an extra host synchronization per chunk.
@@ -521,7 +552,10 @@ def _score_target_components(
         ).all(),
         "fine score components contain NaN/Inf",
     )
-    return cpu_tensors(components) if return_cpu else components
+    output = cpu_tensors(components) if return_cpu else components
+    if matches is not None:
+        output["matched_indices"] = matches.cpu() if return_cpu else matches
+    return output
 
 
 def _reasoning_layout(query, flags_cpu=None):
@@ -606,6 +640,7 @@ def _score_packed_targets(
             )
         )
     components = {
+        "matched_indices": matching.indices,
         "context": matching.coverage.new_zeros(len(targets)),
         "coverage": matching.coverage,
         **{
@@ -904,6 +939,69 @@ def retrieve_rankings(
     return output
 
 
+def _verified_inversions(
+    sample,
+    query,
+    query_mask,
+    supervision,
+    recover_members,
+    target_ids,
+    npos,
+    base,
+    coverage,
+    assignments,
+):
+    """Eligible S0 inversions between the supplied positives and same-ID negatives."""
+    from rcr.proposed.batch import build_supervision, context_member_labels
+    from rcr.proposed.losses import _recovered_context_members, _verified_context_pairs
+
+    device = query.membership.device
+    ref_ids = [sample["query_image_id"]]
+    q_ids = supervision.load_ids(ref_ids, query.membership.shape[-1])
+    rows = supervision.load_ids(target_ids)
+    width = max(map(len, rows))
+    t_ids = [row + [None] * (width - len(row)) for row in rows]
+    ids = ref_ids + target_ids
+    safe = dict(zip(ids, supervision.load_ids(ids, supplemental=True), strict=True))
+    vocab = {}
+    grounding, query_labels = build_supervision(q_ids, [sample["subjects"]], vocab)
+    batch = context_member_labels([sample], q_ids, target_ids, t_ids, safe, vocab)
+    # Recovery intersects its mask with labeled crops. Padding and unlabeled
+    # detections are thus equivalent here; neither can be a teacher match.
+    batch.update(
+        grounding_targets=grounding,
+        query_identity_labels=query_labels,
+        query_person_mask=query_mask,
+        target_mask=batch["context_target_identity_labels"] >= 0,
+    )
+    batch = {key: value.to(device) for key, value in batch.items()}
+    assigned = assignments.to(device)[None]
+    covered = coverage.to(device)[None] > 0
+    # Only compare a Full-positive to a different, non-positive target.
+    pos = torch.arange(len(target_ids), device=device) < npos
+    pairs = (pos[:, None] & ~pos[None, :])[None]
+    verified, _ = _verified_context_pairs(
+        query,
+        batch,
+        assigned,
+        covered,
+        pairs & covered[:, :, None] & covered[:, None, :],
+    )
+    if recover_members:
+        _, _, complete = _recovered_context_members(query, batch)
+        verified |= pairs & complete[:, :, None] & complete[:, None, :]
+    margins = base[None, npos:] - base[:npos, None]
+    eligible = verified[0, :npos, npos:].cpu() & (margins >= 0)
+    return {
+        target_ids[i]: {
+            target_ids[npos + j]: float(margins[i, j])
+            for j in row.nonzero().flatten().tolist()
+        }
+        for i, row in enumerate(eligible)
+        if row.any()
+    }
+
+
 @torch.inference_mode()
 def mine_hard_negatives(
     samples,
@@ -922,6 +1020,8 @@ def mine_hard_negatives(
     identity_image_ids=None,
     semantic_hard=False,
     semantic_context_queries=(),
+    pair_supervision=None,
+    recover_members=False,
     identity_rejection=False,
     rejection_mining_context_weight=0.0,
 ):
@@ -931,7 +1031,8 @@ def mine_hard_negatives(
     binding, coverage and coarse fusion over their union at H=0.
     The optional rejection slot compares ranks with/without H on the same
     wrong-ID shortlist. Requested same-ID shortlists also rank by raw H.
-    Both rankings reuse the base assignment. Labels stay outside the scorer.
+    Optional RELATIONAL pairs compare verified train positives with the screened
+    same-ID negatives on the base scale. Labels stay outside the scorer.
     """
     from rcr.proposed.nn.encoders import QueryTextCache, encode_query_text
 
@@ -967,6 +1068,13 @@ def mine_hard_negatives(
         for row in samples
     }
     limit = pool_size + max(map(len, forbidden.values()))
+    pair_rows = {
+        row["sample_id"]: row
+        for row in samples
+        if pair_supervision is not None
+        and row.get("case_type") == "RELATIONAL"
+        and row["sample_id"] in semantic_context_queries
+    }
     samples = inference_samples(samples)
     if fine_mining:
         cache.validate_samples(samples)
@@ -1112,19 +1220,40 @@ def mine_hard_negatives(
                         pools[sample_id]["semantic_context"] = []
                     if not shortlist.numel():
                         continue
-                    wrong = (
-                        negative_groups["identity"][shortlist]
-                        if identity_rejection
-                        else torch.zeros_like(shortlist, dtype=torch.bool)
-                    )
+                    wrong = ~same_id[shortlist]
                     needs_context = (wrong & context_mining) | (
                         ~wrong & semantic_context
                     )
-                    components = {}
-                    for compute_context in (True, False):
-                        positions = (
-                            (needs_context == compute_context).nonzero().flatten()
+                    # Keep positives in a separate pass so base negative scoring
+                    # and its normalization population are identical to raw-H mining.
+                    negative_count = len(shortlist)
+                    groups = [
+                        (flag, (needs_context == flag).nonzero().flatten())
+                        for flag in (True, False)
+                    ]
+                    pair_row = pair_rows.get(sample_id)
+                    if pair_row is not None and (~wrong).any():
+                        positive_ids = set(pair_row["positive_image_ids"]) - {
+                            row["query_image_id"]
+                        }
+                        positive = torch.tensor(
+                            sorted(
+                                gallery_by_id[i]
+                                for i in positive_ids
+                                if i in gallery_by_id
+                                and i in identity_image_ids[sample_id]
+                            ),
+                            dtype=torch.long,
                         )
+                        shortlist = torch.cat(
+                            (shortlist, positive[scores[positive].isfinite()])
+                        )
+                    positives = torch.arange(negative_count, len(shortlist))
+                    with_pairs = bool(len(positives))
+                    if with_pairs:
+                        groups.append((False, positives))
+                    components = {}
+                    for compute_context, positions in groups:
                         if not len(positions):
                             continue
                         evidence = _score_target_components(
@@ -1140,10 +1269,13 @@ def mine_hard_negatives(
                             compute_context=compute_context,
                             prefetch_batches=settings["prefetch_batches"],
                             return_cpu=True,
+                            **({"return_matches": True} if with_pairs else {}),
                         )
                         for key, values in evidence.items():
                             if key not in components:
-                                components[key] = values.new_empty(len(shortlist))
+                                components[key] = values.new_empty(
+                                    (len(shortlist), *values.shape[1:])
+                                )
                             components[key].index_copy_(0, positions, values)
                     fine = fine_score_components(
                         components[f"binding_{settings['pooling']}"],
@@ -1154,10 +1286,16 @@ def mine_hard_negatives(
                         settings["context_weight"],
                         settings["coverage_weight"],
                     )
+                    base_options = {}
+                    if with_pairs:
+                        base_options["reference"] = (
+                            torch.arange(len(shortlist)) < negative_count
+                        )
                     fused = fuse_fine_coarse_scores(
                         fine["fine_scores"],
                         scores[shortlist],
                         settings["fine_coarse_weight"],
+                        **base_options,
                     )
                     ranked = fused.argsort(descending=True, stable=True)
                     covered = components["coverage"] > 0
@@ -1168,14 +1306,36 @@ def mine_hard_negatives(
                             for i in shortlist[ranked[keep[ranked]]].tolist()
                         ]
                     if semantic_context:
-                        same = (covered & ~wrong).nonzero().flatten()
+                        same = (
+                            (covered & negative_groups["semantic"][shortlist])
+                            .nonzero()
+                            .flatten()
+                        )
                         by_h = components["context"][same].argsort(
                             descending=True, stable=True
                         )
                         pools[sample_id]["semantic_context"] = [
                             gallery_ids[i] for i in shortlist[same[by_h]].tolist()
                         ]
+                    if with_pairs:
+                        negatives = (
+                            negative_groups["semantic"][shortlist].nonzero().flatten()
+                        )
+                        positions = torch.cat((positives, negatives))
+                        pools[sample_id]["semantic_pairs"] = _verified_inversions(
+                            pair_row,
+                            queries.select(n),
+                            mask[n : n + 1],
+                            pair_supervision,
+                            recover_members,
+                            [gallery_ids[i] for i in shortlist[positions].tolist()],
+                            len(positives),
+                            fused[positions],
+                            components["coverage"][positions],
+                            components["matched_indices"][positions],
+                        )
                     if context_mining and wrong.any():
+                        wrong = ~same_id[shortlist]
                         # Fuse before C>0 filtering: both ranks use the complete
                         # finite wrong-ID population, independently of semantic IDs.
                         fine_0 = fine["fine_scores"][wrong]

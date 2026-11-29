@@ -87,6 +87,7 @@ train:
     semantic_hard_fraction: 0.50
     semantic_top_quota: 2
     semantic_context_quota: 2
+    relational_pair_mining: true
     warmup_epochs: 6
     refresh_every_epochs: 4
     pool_size: 128
@@ -104,7 +105,7 @@ loss:
   grounding_weight: 1.0
   identity_weight: 0.1
   identity_temperature: 0.1
-  partial_matching_weight: 0.0  # RELATIONAL crop-or-null supervision from epoch 1.
+  partial_matching_weight: 0.1  # RELATIONAL crop-or-null supervision from epoch 1.
   partial_matching_temperature: 0.1
   coarse_weight: 1.0
   coarse_temperature: 0.1

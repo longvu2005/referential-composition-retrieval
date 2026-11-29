@@ -3485,3 +3485,185 @@ def test_cli_dispatches_explicit_resume(monkeypatch, resume):
     assert calls == [
         {"resume": None if not resume else "auto" if len(resume) == 1 else resume[1]}
     ]
+
+
+def test_relational_mining_filters_actual_pairs_before_using_the_margin():
+    # Two single-member roles. An undetected ID, a duplicate and a multi-head
+    # crop cannot repair an all-null prediction. Recovery uses clean pairs only.
+    ids = {
+        "q": ["A", "B"],
+        "p": ["A", "B"],
+        "p2": ["A", "B"],
+        "matched": ["A", "B"],
+        "recovered": ["B", "A"],
+        "easy": ["A", "B"],
+        "unknown": ["A", None],
+        "duplicate": ["A", "B", "B"],
+        "multi": ["A", "B"],
+    }
+
+    def labels(images, width=None, *, supplemental=False):
+        rows = [
+            ["A", None] if supplemental and i == "multi" else ids[i] for i in images
+        ]
+        return [r + [None] * (width - len(r)) for r in rows] if width else rows
+
+    targets = list(ids)[1:]
+    query = SimpleNamespace(
+        membership=torch.eye(2)[None], subjects=torch.ones(1, 2, dtype=torch.bool)
+    )
+    sample = {
+        "query_image_id": "q",
+        "subjects": [{"identity_ids": ["A"]}, {"identity_ids": ["B"]}],
+    }
+    assigned = torch.tensor(
+        [[0, 1], [0, 1], [0, 1], [-1, -1], [0, 1], [-1, -1], [-1, -1], [-1, -1]]
+    )
+
+    def pairs(recover):
+        return ranking._verified_inversions(
+            sample,
+            query,
+            torch.ones(1, 2, dtype=torch.bool),
+            SimpleNamespace(load_ids=labels),
+            recover,
+            targets,
+            2,
+            torch.tensor([2.0, 5.0, 2.0, 4.0, 1.0, 8.0, 8.0, 8.0]),
+            (assigned >= 0).any(1).float(),
+            assigned,
+        )
+
+    assert pairs(False) == {"p": {"matched": 0.0}}
+    assert pairs(True) == {"p": {"matched": 0.0, "recovered": 2.0}}
+
+
+def test_pair_sampling_uses_drawn_positive_and_preserves_other_draws():
+    sample = {
+        **_sample("s", "q", "p"),
+        "positive_image_ids": ["p", "p2"],
+        "case_type": "RELATIONAL",
+    }
+    negatives = [f"n{i}" for i in range(60)]
+    gallery = ["q", "p", "p2", *negatives, *(f"w{i}" for i in range(100))]
+    index = CandidateIndex([sample], gallery, {"s": negatives})
+    options = dict(
+        semantic_top_quota=2,
+        semantic_context_quota=2,
+        semantic_hard_fraction=0.5,
+        identity_fraction=0.45,
+        positives_per_query=1,
+    )
+    pool = {"semantic": negatives[:16], "semantic_context": negatives[45:49]}
+
+    def draw(seed, enabled):
+        rng = torch.Generator().manual_seed(seed)
+        result = sample_candidates(
+            [sample],
+            32,
+            rng,
+            index=index,
+            hard_pools={"s": pool},
+            relational_pair_mining=enabled,
+            **options,
+        )
+        return result, rng.get_state()
+
+    for seed in range(8):
+        baseline, state = draw(seed, False)
+        old = set(baseline.images[0])
+        p = next(i for i in ("p", "p2") if i in old)
+        other = "p2" if p == "p" else "p"
+        available = [i for i in negatives[20:40] if i not in old]
+        n1, n2, ignored = available[:3]
+        pool["semantic_pairs"] = {p: {n1: 1.0, n2: 2.0}, other: {ignored: 100.0}}
+        variant, after = draw(seed, True)
+        new = set(variant.images[0])
+        assert {n1, n2} <= new and ignored not in new and p in new
+        assert new - old == {n1, n2} and len(new) == len(old) == 32
+        assert set(negatives[:2]) <= new & old and torch.equal(state, after)
+        assert len(variant.relational_pairs) == 2
+        pool["semantic_pairs"] = {other: {ignored: 100.0}}
+        assert draw(seed, True)[0].images == baseline.images
+        # One eligible challenger leaves the second slot to the original H draw.
+        pool["semantic_pairs"] = {p: {n1: 1.0}}
+        one = draw(seed, True)[0]
+        assert n1 in one.images[0] and set(one.images[0]) & set(negatives[45:49])
+
+
+def test_positive_scores_use_the_negative_fusion_population():
+    fine = torch.tensor([1.0, 3.0, 200.0])
+    coarse = torch.tensor([4.0, 2.0, -10.0])
+    reference = torch.tensor([True, True, False])
+    fused = ranking.fuse_fine_coarse_scores(fine, coarse, 0.5, reference=reference)
+    assert torch.equal(
+        fused[:2], ranking.fuse_fine_coarse_scores(fine[:2], coarse[:2], 0.5)
+    )
+    assert fused.tolist() == [-0.5, 0.5, 191.5]
+    # A branch constant on the mined union carries zero weight for the positive too.
+    assert (
+        ranking.fuse_fine_coarse_scores(
+            torch.tensor([1.0, 1.0, 3.0]), coarse, 0.5, reference=reference
+        )[2]
+        == -6.5
+    )
+
+
+@pytest.mark.parametrize("rejection", [False, True])
+def test_relational_mining_training_and_standalone_replay(
+    relational_partial_run, monkeypatch, rejection
+):
+    from rcr.proposed import mining
+
+    cfg, cache, data, sample = relational_partial_run
+    for i in range(20):
+        name = f"same{i}"
+        _add_gallery_image(cache, data, name, "train")
+        data.gt_head_boxes_by_image[name] = data.gt_head_boxes_by_image["a"]
+    cfg["train"].update(candidates=8)
+    cfg["train"]["sampling"].update(
+        warmup_epochs=0,
+        identity_fraction=0.75,
+        semantic_hard_fraction=1.0,
+        semantic_context_quota=2,
+    )
+    cfg["loss"]["context_rejection_weight"] = 0.5 if rejection else 0.0
+    cfg["train"]["sampling"]["hard_fraction"] = 0.2 if rejection else 0.0
+    cfg["retrieval"]["coarse_beta"] = 0.0
+    cfg["retrieval"]["fine_coarse_weight"] = 0.15 if rejection else 0.0
+    cfg["model"]["fine_matching"].update(
+        selection_threshold=0.0001, identity_threshold=-1.0
+    )
+    checkpoint = training.train(cfg)
+    artifact = json.loads((checkpoint.parent / "hard_negatives.json").read_text())
+    pool = artifact["pools"][sample["sample_id"]]
+    assert set(pool["semantic_pairs"]["a"]) == {f"same{i}" for i in range(20)}
+    assert "q" not in pool["semantic"] and "a" not in pool["semantic_context"]
+    history = json.loads(
+        (checkpoint.parent / "history.jsonl").read_text().splitlines()[0]
+    )
+    assert (
+        history["train_candidate_relational_pairs_used"]
+        == history["train_candidate_relational_pairs"]
+        > 0
+    )
+
+    for name in (
+        "load_rcr_data",
+        "GalleryCache",
+        "check_query_text_config",
+        "check_cache_config",
+    ):
+        monkeypatch.setattr(mining, name, getattr(training, name))
+    cfg["checkpoint"] = str(checkpoint)
+    cfg["output"]["dir"] = str(checkpoint.parent / "audit")
+    config = checkpoint.parent / "test-replay.yaml"
+    config.write_text(yaml.safe_dump(cfg))
+    report = main(["replay-mining", "--config", str(config)])
+    saved = json.loads((Path(cfg["output"]["dir"]) / "mining_replay.json").read_text())
+    assert report == saved["summary"]
+    assert report["replaceable_queries"] == report["paired_queries_with_pairs"] == 1
+    assert report["paired_pairs"] == report["raw_h_pairs"] > 0
+    assert list(Path(cfg["output"]["dir"]).iterdir()) == [
+        Path(cfg["output"]["dir"]) / "mining_replay.json"
+    ]

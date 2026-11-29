@@ -23,6 +23,7 @@ def main(argv=None):
         "prepare",
         "build-cache",
         "prepare-supervision",
+        "replay-mining",
         "train",
         "retrieve",
         "evaluate",
@@ -89,6 +90,10 @@ def main(argv=None):
             validate_training_schedule(cfg)
         except (KeyError, ValueError) as error:
             parser.error(str(error))
+    if command == "replay-mining":
+        from rcr.proposed.mining import replay_mining
+
+        return replay_mining(cfg)
     if command == "prepare":
         from rcr.proposed.cache.build import run_person_worker
 

@@ -102,6 +102,7 @@ def sampling_settings(config):
         "semantic_hard_fraction": 0.0,
         "semantic_top_quota": 0,
         "semantic_context_quota": 0,
+        "relational_pair_mining": False,
         "warmup_epochs": 1,
         "refresh_every_epochs": 2,
         "pool_size": 100,
@@ -129,6 +130,8 @@ def sampling_settings(config):
     for key in ("partial_id_quota", "semantic_top_quota", "semantic_context_quota"):
         if type(settings[key]) is not int or settings[key] < 0:
             raise ValueError(f"{key} must be a nonnegative integer")
+    if type(settings["relational_pair_mining"]) is not bool:
+        raise ValueError("relational_pair_mining must be boolean")
     weight = settings["rejection_mining_context_weight"]
     if type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0:
         raise ValueError(
@@ -172,6 +175,31 @@ class CandidateIndex:
                 for image_id, info in (partial_pools or {}).get(sample_id, {}).items()
                 if image_id in gallery and image_id not in forbidden
             }
+
+    def context_queries(self, size, settings):
+        """Queries with room to replace an unprotected mined same-ID negative."""
+        if not settings["semantic_context_quota"]:
+            return set()
+        eligible = set()
+        for sid, (positives, _, negatives) in self.rows.items():
+            npos = min(settings["positives_per_query"], len(positives), size - 1)
+            quota = int((size - npos) * settings["identity_fraction"])
+            mined = math.ceil(quota * settings["semantic_hard_fraction"])
+            if len(negatives) > quota and mined > settings["semantic_top_quota"]:
+                eligible.add(sid)
+        return eligible
+
+
+def candidate_draw_settings(settings, rejection_weight):
+    """Batch sampling options shared by the trainer and fixed-checkpoint replay."""
+    return {
+        **{
+            k: v
+            for k, v in settings.items()
+            if k not in ("warmup_epochs", "refresh_every_epochs", "pool_size")
+        },
+        "rejection_mining_context_weight": rejection_weight,
+    }
 
 
 def _draw(pool, count, generator):
@@ -281,6 +309,7 @@ class SampledCandidates:
     partial_id_count: int = 0
     rejection_context_count: int = 0
     semantic_context_ids: list[set[str]] = field(default_factory=list)
+    relational_pairs: list[tuple[int, int, int]] = field(default_factory=list)
 
 
 def sample_candidates(
@@ -296,6 +325,7 @@ def sample_candidates(
     semantic_hard_fraction=0.0,
     semantic_top_quota=0,
     semantic_context_quota=0,
+    relational_pair_mining=False,
     identity_rejection=False,
     partial_id_quota=0,
     rejection_mining_context_weight=0.0,
@@ -306,6 +336,7 @@ def sample_candidates(
     as mined hard identity negatives, even if they happen to have a wrong ID.
     """
     rows, hard_identity_ids, semantic_context_ids = [], [], []
+    relational_pairs = []
     semantic_hard_count = identity_hard_count = 0
     partial_id_count = rejection_context_count = 0
     for sample in samples:
@@ -403,11 +434,32 @@ def sample_candidates(
             if image in identity_set and image not in row
         ]
         replacements = _draw(new_ids, count, generator)
+        # Always consume the legacy H draw. With the same seed both policies now
+        # see identical positives, base draws, fallbacks and later RNG states.
+        if count and relational_pair_mining and sample.get("case_type") == "RELATIONAL":
+            margins = {}
+            for positive in row[:positive_count]:
+                for image, margin in (
+                    pools.get("semantic_pairs", {}).get(positive, {}).items()
+                ):
+                    if image in identity_set and image not in row:
+                        margins[image] = max(margins.get(image, -math.inf), margin)
+            preferred = sorted(margins, key=lambda image: (-margins[image], image))
+            replacements = list(dict.fromkeys(preferred[:count] + replacements))[:count]
         for old, new in zip(reversed(replaceable), replacements, strict=False):
             row[row.index(old)] = new
         semantic_context_ids.append(set(replacements))
         permutation = torch.randperm(num_candidates, generator=generator).tolist()
-        rows.append([row[position] for position in permutation])
+        shuffled = [row[position] for position in permutation]
+        if pairs := pools.get("semantic_pairs"):
+            positions = {image: i for i, image in enumerate(shuffled)}
+            relational_pairs.extend(
+                (len(rows), positions[p], positions[n])
+                for p in row[:positive_count]
+                for n in pairs.get(p, ())
+                if n in positions
+            )
+        rows.append(shuffled)
     return SampledCandidates(
         rows,
         hard_identity_ids,
@@ -416,4 +468,5 @@ def sample_candidates(
         partial_id_count,
         rejection_context_count,
         semantic_context_ids,
+        relational_pairs,
     )

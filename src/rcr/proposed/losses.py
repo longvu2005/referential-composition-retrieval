@@ -786,7 +786,7 @@ def compute_loss(
     )
     zero = query_identity.new_zeros(())
     ground, identity, coarse, context, state = [zero] * 5
-    semantic_context_used = None
+    sampling_counts = {}
     semantic = rejection = swap = zero
     context_active = rejection_active = swap_active = fda_error = zero.detach()
     fine_counts = None
@@ -1068,9 +1068,12 @@ def compute_loss(
                 effective_pairs.any((1, 2))
             )
         if "semantic_context_mask" in batch:
-            semantic_context_used = (
+            sampling_counts["semantic_context_used"] = (
                 effective_pairs.any(1) & batch["semantic_context_mask"]
             ).sum()
+        if "relational_pair_indices" in batch:
+            indices = batch["relational_pair_indices"].unbind(1)
+            sampling_counts["relational_pairs_used"] = effective_pairs[indices].sum()
         context = semantic
         context_active = effective_pairs.any((1, 2)).float().mean()
         if context_rejection_weight:
@@ -1144,10 +1147,6 @@ def compute_loss(
         "identity_hard_crops": hard_count,
         "identity_random_crops": random_count,
         "identity_supplemental_crops": hard_count + random_count,
-        **(
-            {"semantic_context_used": semantic_context_used}
-            if semantic_context_used is not None
-            else {}
-        ),
+        **sampling_counts,
         **({"fine_pair_counts": fine_counts} if fine_counts is not None else {}),
     }
