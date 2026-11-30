@@ -427,7 +427,7 @@ def _context_scores(
 
 @torch.no_grad()
 def _verified_context_pairs(query, batch, assignments, valid, pairs):
-    """Filter by equal verified ID sets for every active Subject."""
+    """Validate all input people and require equal matched IDs per Subject."""
     query_ids = batch["query_identity_labels"]
     annotations = torch.stack(
         (
@@ -440,24 +440,37 @@ def _verified_context_pairs(query, batch, assignments, valid, pairs):
         annotations.flatten(0, 1), assignments.flatten(0, 1)
     ).unflatten(0, valid.shape)
     labeled_target = valid[:, :, None] & (assignments >= 0) & (assigned[..., 0] >= 0)
-    correct_id = labeled_target & (query_ids[:, None] == assigned[..., 0])
+    target_multi = assigned[..., 1].bool()
+    correct_id = (
+        labeled_target & ~target_multi & (query_ids[:, None] == assigned[..., 0])
+    )
 
     active = query.subjects.bool()
     selected = (query.membership > 0) & active[..., None]
-    labeled_query = selected.any(1) & (query_ids >= 0)
-    owners = selected & batch["grounding_targets"].bool()
-    has_owners = (owners.any(-1) | ~active).all(-1) & active.any(-1)
+    selected_crops = selected.any(1)
+    query_multi = batch["context_query_multi_head_crops"]
+    labeled_query = selected_crops & ((query_ids >= 0) | query_multi)
+
+    same_id = query_ids[:, :, None] == query_ids[:, None, :]
+    unique = (same_id & selected_crops[:, None]).sum(-1) == 1
+    clean_crops = (query_ids >= 0) & ~query_multi & unique
+    annotated = batch["grounding_targets"].bool() & active[..., None]
+    clean_crops &= annotated.sum(1) == 1
+    owners = selected & annotated & clean_crops[:, None]
+    has_owners = (
+        (owners.any(-1) | ~active).all(-1)
+        & active.any(-1)
+        & (owners == selected).all((1, 2))
+        & (selected.sum(1) <= 1).all(-1)
+    )
     owner_pairs = pairs & has_owners[:, None, None]
 
-    # Use the first crop slot of each ID as its representative, even when a
-    # different detection of that person was the crop that matched.
-    same_id = query_ids[:, :, None] == query_ids[:, None, :]
-    first = ~same_id.tril(-1).any(-1) & (query_ids >= 0)
-    representative = same_id & first[:, None, :]
-    verified = owners[:, None] & correct_id[:, :, None]
-    members = (verified[..., None] & representative[:, None, None]).any(-2)
+    # Once each selected ID is unique, crop slots identify the member sets.
+    members = owners[:, None] & correct_id[:, :, None]
     counts = members.sum(-1)
-    supported = ((counts > 0) | ~active[:, None]).all(-1)
+    # Nulls are allowed, but every real target token must depict the assigned ID.
+    clean_matches = (~selected_crops[:, None] | (assignments < 0) | correct_id).all(-1)
+    supported = ((counts > 0) | ~active[:, None]).all(-1) & clean_matches
     matched_pairs = owner_pairs & supported[:, :, None] & supported[:, None, :]
 
     member_sets = members.flatten(2)
@@ -476,13 +489,9 @@ def _verified_context_pairs(query, batch, assignments, valid, pairs):
         "fine_partial_pairs": (verified_pairs & ~full_pairs).sum((1, 2)),
         "fine_active_queries": verified_pairs.any((1, 2)),
         "fine_labeled_query_crops": labeled_query.sum(1),
-        "fine_multi_head_query_crops": (
-            labeled_query & batch["context_query_multi_head_crops"]
-        ).sum(1),
+        "fine_multi_head_query_crops": (labeled_query & query_multi).sum(1),
         "fine_labeled_target_matches": labeled_target.sum((1, 2)),
-        "fine_multi_head_target_matches": (
-            labeled_target & assigned[..., 1].bool()
-        ).sum((1, 2)),
+        "fine_multi_head_target_matches": (labeled_target & target_multi).sum((1, 2)),
         "fine_recovered_pairs": torch.zeros_like(verified_pairs.sum((1, 2))),
         "fine_recovered_queries": torch.zeros_like(verified_pairs.any((1, 2))),
         "fine_effective_pairs": verified_pairs.sum((1, 2)),
