@@ -103,8 +103,8 @@ loss:
 retrieval:
   pooling: subject_mean
   fine_score_mode: linear
-  coverage_weight: 0.04
-  context_weight: 0.1
+  coverage_weight: 0.06
+  context_weight: 0.05
   fine_coarse_weight: 0.15
   coarse_beta: 1.16
   top_m: 500
