@@ -227,6 +227,7 @@ def structured_matching_loss(
             "matching_supervised_pairs",
             "matching_supervised_rows",
             "matching_trainable_rows",
+            "matching_rows_without_known_targets",
             "matching_present_rows",
             "matching_present_correct",
             "matching_present_false_null",
@@ -253,6 +254,10 @@ def structured_matching_loss(
                     "present matching rows need a surviving correct target; "
                     "absent rows must have no real target label"
                 )
+            if not len(columns):
+                # Only private nulls exist. This gives no choice or gradient.
+                metrics["matching_rows_without_known_targets"] += len(rows)
+                continue
             real = importance[:, None] * (
                 score_cpu[n, candidate][np.ix_(rows, columns)] - identity_threshold
             )
@@ -293,8 +298,7 @@ def structured_matching_loss(
             present = ~is_absent
             metrics["matching_supervised_pairs"] += 1
             metrics["matching_supervised_rows"] += count
-            if len(columns):
-                metrics["matching_trainable_rows"] += count
+            metrics["matching_trainable_rows"] += count
             metrics["matching_present_rows"] += int(present.sum())
             metrics["matching_present_correct"] += int((present & is_correct).sum())
             metrics["matching_present_false_null"] += int((present & ~is_real).sum())
@@ -399,9 +403,11 @@ def partial_identity_matching(
             query_identity.detach().float().masked_fill(~(confidence > 0)[..., None], 0)
         )
         target = target_identity.detach().float().masked_fill(~valid[..., None], 0)
-        similarity = torch.einsum(
-            "bqd,btd->bqt", F.normalize(query, dim=-1), F.normalize(target, dim=-1)
-        )
+        # Rounding an FP32 cosine back to AMP precision can flip match/null.
+        with torch.autocast(query.device.type, enabled=False):
+            similarity = torch.einsum(
+                "bqd,btd->bqt", F.normalize(query, dim=-1), F.normalize(target, dim=-1)
+            )
         # Assignment and box suppression share one device-to-host transfer.
         parts = [similarity.float().flatten(1), importance, confidence, valid.float()]
         deduplicate = target_boxes is not None and duplicate_iou != 1 and t > 1

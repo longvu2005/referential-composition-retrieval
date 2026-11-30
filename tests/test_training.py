@@ -1659,9 +1659,9 @@ def test_context_hinge_reuses_scores_and_detaches_binding_and_coverage(
     objective_batch, monkeypatch, weight, temperature, covered
 ):
     model, batch = objective_batch
-    # This numerical reference exercises predicted margins. Conservative
-    # recovery cannot supply a teacher for these ambiguous query crops.
-    batch["context_query_multi_head_crops"].fill_(True)
+    # Only one of two annotated members is visible in a clean reference crop.
+    # Predicted partial pairs are valid, while full correspondence recovery is not.
+    batch["context_required_member_counts"].fill_(2)
     batch["hard_identity_negative_mask"][0, 2] = covered != "unmined"
     with torch.no_grad():
         model.binding_log_scale.fill_(math.log(math.expm1(2)))
@@ -1783,13 +1783,14 @@ def test_context_loss_uses_scaled_context_and_full_score_for_rejection(
     assert parts["context_fda_error"].item() == 1
 
 
+@pytest.mark.parametrize("corruption", ["incorrect_id", "unknown_id", "multi_head"])
 def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
-    objective_batch, monkeypatch
+    objective_batch, monkeypatch, corruption
 ):
     model, batch = objective_batch
-    roles = torch.tensor([[[1, 1, 1, 0], [0, 0, 0, 1]]] * 2).bool()
+    roles = torch.tensor([[[1, 1, 0, 0], [0, 0, 1, 0]]] * 2).bool()
     memberships = roles.clone()
-    memberships[1] = torch.tensor([[1, 1, 0, 1], [0, 0, 1, 0]])
+    memberships[1, 0, 3] = True  # Selected bystander influences the query tokens.
     query = SimpleNamespace(
         logits=memberships.float(),
         identity=torch.ones(2, 4, 8),
@@ -1798,15 +1799,15 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
     )
     monkeypatch.setattr(model, "encode_query", lambda *args, **kwargs: query)
     raw = torch.tensor([[0.4, 0.6, 0.2, 0.3, 1.0, 1.2]] * 2, requires_grad=True)
-    # The two partial images match different crop slots of the same annotated ID.
+    # The third negative adds a real, unverified match to an otherwise clean subset.
     assignment = torch.tensor(
         [
-            [0, -1, -1, 2],
-            [0, -1, 1, 2],
-            [-1, 0, -1, 2],
-            [-1, 0, 1, 2],
-            [0, -1, 1, 3],
-            [0, -1, 1, 2],
+            [0, -1, 2, -1],
+            [0, 1, 2, -1],
+            [0, -1, 2, -1],
+            [0, 1, 2, -1],
+            [0, 1, 2, -1],
+            [0, 1, 2, -1],
         ]
     ).expand(2, -1, -1)
     monkeypatch.setattr(
@@ -1831,22 +1832,22 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
         ),
     )
     multi_head = torch.zeros(2, 6, 4, dtype=torch.bool)
-    multi_head[0, 2, 0] = True
+    multi_head[0, 4, 1] = corruption == "multi_head"
+    target_labels = torch.tensor([[[0, 1, 2, 3]] * 5 + [[-1] * 4]] * 2)
+    target_labels[0, 4, 1] = {"incorrect_id": 3, "unknown_id": -1, "multi_head": 1}[
+        corruption
+    ]
     batch.update(
         query_person_mask=torch.ones(2, 4, dtype=torch.bool),
         target_mask=torch.ones(2, 6, 4, dtype=torch.bool),
         target_boxes=torch.tensor(
             [[0.0, 0, 0.2, 1], [0.3, 0, 0.5, 1], [0.6, 0, 0.8, 1], [0.9, 0, 1, 1]]
         )[None, None].expand(2, 6, -1, -1),
-        query_identity_labels=torch.tensor([[0, 0, 1, 2]] * 2),
+        query_identity_labels=torch.tensor([[0, 1, 2, 3]] * 2),
         grounding_targets=roles,
         context_required_member_counts=torch.tensor([[2, 1]] * 2),
-        context_target_identity_labels=torch.tensor(
-            [[[0, 1, 2, 3]] * 5 + [[-1, -1, -1, -1]]] * 2
-        ),
-        context_query_multi_head_crops=torch.tensor(
-            [[False, True, False, False], [False] * 4]
-        ),
+        context_target_identity_labels=target_labels,
+        context_query_multi_head_crops=torch.zeros(2, 4, dtype=torch.bool),
         context_target_multi_head_crops=multi_head,
         positive_mask=torch.tensor([[True, True, False, False, False, False]] * 2),
         identity_positive_mask=torch.tensor(
@@ -1886,8 +1887,47 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
     assert reported["fine_matched_pairs_dual"] == 4
     assert reported["fine_owner_pairs_relational"] == 0
     assert reported["fine_full_pairs_dual"] == reported["fine_partial_pairs_dual"] == 1
-    assert reported["fine_multi_head_query_crops_dual"] == 1
-    assert reported["fine_multi_head_target_matches_dual"] == 1
+    assert reported["fine_multi_head_query_crops_dual"] == 0
+    assert reported["fine_multi_head_target_matches_dual"] == (
+        corruption == "multi_head"
+    )
+
+
+@pytest.mark.parametrize(
+    "owners",
+    [[[0]], [[0, 1]], [[0], [1, 2]], [[0, 1], [2]]],
+    ids=["individual", "group", "dual", "relational"],
+)
+def test_verified_context_requires_clean_reference_and_target_for_every_subject(owners):
+    k = sum(map(len, owners))
+    membership = torch.zeros(1, len(owners), k, dtype=torch.bool)
+    for role, people in enumerate(owners):
+        membership[0, role, people] = True
+    query = SimpleNamespace(membership=membership.float(), subjects=membership.any(-1))
+    ids = torch.arange(k)[None]
+    assignments = ids[:, None].repeat(1, 2, 1)
+    valid = torch.ones(1, 2, dtype=torch.bool)
+    pairs = torch.tensor([[[False, True], [False, False]]])
+    batch = dict(
+        query_identity_labels=ids,
+        grounding_targets=membership,
+        context_required_member_counts=membership.sum(-1),
+        context_query_multi_head_crops=torch.zeros_like(ids, dtype=torch.bool),
+        context_target_identity_labels=assignments.clone(),
+        context_target_multi_head_crops=torch.zeros_like(assignments, dtype=torch.bool),
+    )
+
+    def verified():
+        return losses._verified_context_pairs(query, batch, assignments, valid, pairs)[
+            0
+        ]
+
+    assert torch.equal(verified(), pairs)
+    batch["context_query_multi_head_crops"][0, 0] = True
+    assert not verified().any()
+    batch["context_query_multi_head_crops"].zero_()
+    batch["context_target_multi_head_crops"][0, 1, 0] = True
+    assert not verified().any()
 
 
 def _recovery_annotations():
@@ -3234,42 +3274,87 @@ def test_structured_matching_rejects_infeasible_teacher_and_preserves_null_ties(
     assert metrics["matching_absent_false_real"] == 0
 
 
-def test_matching_teacher_uses_all_candidates_and_distinguishes_absent_from_missing():
+def test_matching_loss_ignores_pairs_without_observable_competition():
+    from rcr.proposed.matching import structured_matching_loss
+
+    scores = torch.tensor([0.7, float("nan")]).reshape(1, 2, 1, 1).requires_grad_()
+    rows = torch.ones(1, 2, 1, dtype=torch.bool)
+    known = torch.tensor([True, False]).reshape(1, 2, 1)
+    value, metrics = structured_matching_loss(
+        scores, torch.ones(1, 1), rows, torch.zeros_like(scores).bool(), rows, known
+    )
+    assert value.item() == pytest.approx(0.6)
+    assert metrics["matching_absent_correct_null"] == 0
+    assert metrics["matching_absent_false_real"] == metrics["matching_absent_rows"] == 1
+    assert metrics["matching_rows_without_known_targets"] == 1
+    assert metrics["matching_supervised_pairs"] == 1
+    value.backward()
+    assert scores.grad.flatten().tolist() == [1.0, 0.0]
+
+    _, empty, metrics = _structured_case(
+        [[float("nan")]], [[False]], [True], valid=[False]
+    )
+    assert empty.item() == 0 and empty.requires_grad
+    assert metrics["matching_exact_pairs"] == metrics["matching_trainable_rows"] == 0
+
+
+def test_matching_teacher_verifies_surviving_crops_and_annotation_completeness():
     from rcr.proposed.batch import prepare_matching_batch
+    from rcr.proposed.supervision import TrainSupervision
     from tests.helpers import TinyCache
 
     cache = TinyCache()
     cache.persons = cache.persons.expand(-1, 2, -1).clone()
     cache.mask = torch.ones(len(cache.image_ids), 2, dtype=torch.bool)
-    # Crop 1 is a duplicate; deployment suppresses it before supervision.
-    cache.boxes = cache.boxes.expand(-1, 2, -1).clone()
-    labels = {
-        "q": ["A", None],
-        "a": ["A", None],
-        "n": ["B", None],
-        "va": [None, "A"],
-    }
+    cache.boxes = torch.tensor([[0.0, 0.0, 10.0, 10.0], [0.2, 0.0, 10.0, 10.0]]).repeat(
+        len(cache.image_ids), 1, 1
+    )
+    cache.boxes[cache.by_id["q"], 1] += 20
+
+    def head(identity, x=5.02):
+        return {"identity_id": identity, "x": x, "y": 0.9, "width": 0.2, "height": 0.2}
+
     heads = {
-        image: [{"identity_id": identity}]
-        for image, identity in [("q", "A"), ("a", "A"), ("n", "B"), ("va", "A")]
+        "q": [head("A")],
+        "a": [head("A"), head(None, x=30)],
+        "n": [head("B")],
+        "va": [head("A"), head("B", x=6)],
+        "vn": [],
     }
-    supervision = SimpleNamespace(
-        heads=heads,
-        load_ids=lambda images, width, **kwargs: [
-            labels[image][:width] for image in images
-        ],
+    data = SimpleNamespace(
+        gallery_ids=cache.image_ids,
+        images_by_id={
+            image: {"path": f"{'train' if image in heads else 'val'}/{image}.jpg"}
+            for image in cache.image_ids
+        },
+        gt_head_boxes_by_image=heads,
     )
     sample = _sample("train", "q", "a")
     sample["subjects"][0]["identity_ids"] = ["A"]
-    batch = prepare_matching_batch(
-        [sample], [["a", "n", "va"]], cache, supervision=supervision
-    )
-    assert batch["matching_row_mask"][0, :, 0].tolist() == [True, True, False]
-    assert batch["matching_absent"][0, :, 0].tolist() == [False, True, False]
+    supervision = TrainSupervision(data, cache)
+    assert supervision.load_ids(["a"], supplemental=True) == [[None, "A"]]
+    images = [["a", "n", "va", "vn"]]
+    batch = prepare_matching_batch([sample], images, cache, supervision=supervision)
+    assert batch["matching_row_mask"][0, :, 0].tolist() == [True, True, False, False]
+    assert batch["matching_absent"][0, :, 0].tolist() == [False, True, False, False]
     assert batch["matching_good_edges"][0, 0, 0].tolist() == [True, False]
     assert batch["matching_supervision_counts"]["matching_unverified_present_rows"] == 1
-    assert batch["matching_supervision_counts"]["matching_suppressed_target_crops"] == 3
-    assert not batch["matching_target_mask"][0, 2].any()
+    assert batch["matching_supervision_counts"]["matching_unverified_absent_rows"] == 1
+    assert batch["matching_supervision_counts"]["matching_suppressed_target_crops"] == 4
+    assert not batch["matching_target_mask"][0, 2:].any()
+
+    for unknown in (None, "", "   "):
+        heads["n"] = [head("B", x=30), head(unknown)]
+        supervision = TrainSupervision(data, cache)
+        missing = prepare_matching_batch(
+            [sample], [["n"]], cache, supervision=supervision
+        )
+        assert not missing["matching_row_mask"].any()
+        assert not missing["matching_target_mask"].any()
+        assert (
+            missing["matching_supervision_counts"]["matching_unverified_absent_rows"]
+            == 1
+        )
     with pytest.raises(ValueError, match="only read train"):
         prepare_matching_batch([sample], [["vq"]], cache, supervision=supervision)
 
@@ -3333,6 +3418,8 @@ def test_public_training_runs_base_then_matching_with_frozen_source(
     cfg, _, _, _ = tiny_training_run
     cfg["train"].update(epochs=2, context_warmup_epochs=1, matching_epochs=2)
     cfg["wandb"]["enabled"] = False
+    # Torch 2.2 exposes GradScaler only in the legacy CUDA namespace.
+    monkeypatch.delattr(torch.amp, "GradScaler", raising=False)
     evaluate = training._evaluate
 
     def prefer_warmup(*args, **kwargs):

@@ -102,6 +102,12 @@ from rcr.proposed.supervision import TrainSupervision
 DEFAULT_TEXT_LORA_LR = 1e-4
 
 
+def _grad_scaler(enabled):
+    if hasattr(getattr(torch, "amp", None), "GradScaler"):
+        return torch.amp.GradScaler("cuda", enabled=enabled)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
+
+
 def _wandb_run(cfg, output, cache, num_train_samples, num_val_samples, progress):
     """Start optional experiment tracking without exposing local data paths."""
     wandb_cfg = cfg.get("wandb", {})
@@ -624,7 +630,7 @@ def _train_matching(cfg, output, resumed, initial, initial_path):
         lr=cfg["optimizer"].get("matching_lr", 1e-4),
         weight_decay=cfg["optimizer"]["weight_decay"],
     )
-    scaler = torch.amp.GradScaler("cuda", enabled=False)
+    scaler = _grad_scaler(False)
     if resumed is not None:
         optimizer.load_state_dict(resumed["training_state"]["optimizer"])
         scaler.load_state_dict(resumed["training_state"]["scaler"])
@@ -1062,10 +1068,7 @@ def _train(cfg, output, resumed):
     optimizer = build_optimizer(model, text_encoder, cfg["optimizer"])
     base_lrs = [group["lr"] for group in optimizer.param_groups]
     min_lr_ratio = cfg["optimizer"].get("min_lr_ratio", 0.1)
-    if hasattr(getattr(torch, "amp", None), "GradScaler"):
-        scaler = torch.amp.GradScaler("cuda", enabled=amp)
-    else:
-        scaler = torch.cuda.amp.GradScaler(enabled=amp)
+    scaler = _grad_scaler(amp)
 
     if resumed is not None:
         if not resumed["binding_shared"]:

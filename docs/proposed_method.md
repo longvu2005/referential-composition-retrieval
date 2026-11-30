@@ -186,7 +186,10 @@ A predicted assignment verifies a
 member if the reference and target crops have the same annotated ID and the
 reference crop belongs to its predicted Subject. A pair must verify the same
 set of distinct member IDs in both images for every active Subject, with at
-least one member per Subject. This allows equal partial sets within a group.
+least one member per Subject. All selected reference crops must be unambiguous
+and assigned to their annotated Subject. Every real target match must have the
+same known identity in a single-head crop. Equal partial sets within a group
+are valid when the remaining members map to null in both images.
 Those pairs use the predicted assignment.
 
 The loss also recovers additional
@@ -323,7 +326,10 @@ its deterministic threshold/tie-to-null rule.
 Equivalent same-ID target crops form a set of acceptable answers rather than
 false negatives. Present-only, mixed and absent-only candidate-pair groups are
 averaged equally, preserving coupled one-to-one competition inside each pair.
-A batch with no trainable rows does not update the optimizer.
+Pairs with no known surviving target crops offer only a forced null. They are
+counted in `matching_rows_without_known_targets` (per row) and excluded from
+the loss average and assignment accuracy. A batch with no trainable rows
+does not update the optimizer.
 
 ### Supervision and observability
 
@@ -332,12 +338,15 @@ same-ID wrong-action/relation candidates, partial-ID and wrong-ID candidates
 are included. Identity correspondence does not change when an image's requested
 action is wrong.
 
-A target row receives null only when its identity is absent from the annotation.
+A target row receives null only when the image has annotated heads with known
+IDs for all of them and the required ID is absent. Rows with inconclusive
+absence are counted in `matching_unverified_absent_rows`.
 An annotated present identity without a reliable surviving detection is unknown,
 not null. Multi-head crops, ambiguous reference anchors and unknown target crops
-are excluded. Target NMS runs before assigning teacher edges and uses the same
-rule as inference. Supervision is retained per trustworthy component instead of
-requiring an entire image pair to be clean.
+are excluded. Target NMS uses the same rule as inference. When it removes a
+detection, the remaining crops are realigned to the original annotated heads
+in pixel coordinates before forming teacher edges. Each trustworthy component
+can supply supervision independently.
 
 The matcher cannot recover a person absent from the detector output, and this
 stage does not update reference Subject ownership. Log those unobservable cases

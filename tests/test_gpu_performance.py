@@ -44,6 +44,19 @@ DEVICES = [
 ]
 
 
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("cosine", [0.19999, 0.20001])
+def test_matching_threshold_uses_fp32_cosine_under_autocast(device, cosine):
+    query = torch.tensor([[[1.0, 0.0]]], device=device)
+    target = torch.tensor([[[cosine, (1 - cosine**2) ** 0.5]]], device=device)
+    membership = torch.ones(1, 1, 1, device=device)
+    subjects = torch.ones(1, 1, dtype=torch.bool, device=device)
+    dtype = torch.bfloat16 if device == "cpu" else torch.float16
+    with torch.autocast(device, dtype=dtype):
+        matching = partial_identity_matching(query, target, membership, subjects)
+    assert matching.indices.item() == (0 if cosine > 0.2 else -1)
+
+
 @pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
 @pytest.mark.parametrize("layout", ["packed", "legacy"])
 @pytest.mark.parametrize("indices", [[], [0, 0], [2, 0, 1, 3, 1, 2]])
