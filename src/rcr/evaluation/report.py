@@ -13,7 +13,10 @@ from statistics import fmean
 from rcr.common.io import atomic_write_text
 from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.provenance import BENCHMARK_FIELDS, PROTOCOL, digest_json
-from rcr.proposed.contracts import SELECTED_RETRIEVAL_KEYS
+from rcr.proposed.contracts import (
+    BASELINE_ARCHITECTURE_VERSION,
+    SELECTED_RETRIEVAL_KEYS,
+)
 
 METHODS = ("proposed",)
 OVERALL_METRICS = (
@@ -115,11 +118,19 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
     nq = _integer(run.get("num_queries"), f"{label}: num_queries", 1)
     _integer(run.get("num_gallery"), f"{label}: num_gallery", 2)
     if split == "test":
+        # Preserve historical missing-field semantics only for legacy reports.
+        # Current exports must carry their complete selected scoring contract.
+        legacy_pooling = (
+            {"pooling": "penalized"}
+            if run.get("architecture_version") == BASELINE_ARCHITECTURE_VERSION
+            or run.get("score_schema_version") == 4
+            else {}
+        )
         selected_checkpoint = config.get("selected_checkpoint_sha256")
         selected_validation = config.get("selected_validation_sha256")
         selected_retrieval = config.get("selected_retrieval")
         if isinstance(selected_retrieval, dict):
-            selected_retrieval = {"pooling": "subject_mean", **selected_retrieval}
+            selected_retrieval = {**legacy_pooling, **selected_retrieval}
         if (
             selected_checkpoint != run.get("checkpoint_sha256")
             or selected_validation != run.get("validation_sha256")
@@ -130,7 +141,7 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
                 f"{label}: proposed test requires validation-selected configuration"
             )
         retrieval = run.get("retrieval", config.get("retrieval", {}))
-        retrieval = {"pooling": "subject_mean", **retrieval}
+        retrieval = {**legacy_pooling, **retrieval}
         if any(
             retrieval.get(key) != value for key, value in selected_retrieval.items()
         ):

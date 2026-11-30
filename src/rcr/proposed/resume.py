@@ -53,6 +53,7 @@ class TrainingProgress:
             **dict.fromkeys(CALIBRATED_RETRIEVAL_KEYS),
         }
     )
+    matching_seed: dict | None = None
     hard_pools: dict | None = None
     history: list = field(default_factory=list)
     batches: list = field(default_factory=list)
@@ -211,7 +212,13 @@ def verify_resume(checkpoint: dict, signature: dict) -> TrainingProgress:
     saved = checkpoint["training_state"]["signature"]
     changed = [key for key in signature if saved.get(key) != signature[key]]
     if changed:
-        raise ValueError("resume checkpoint differs in " + ", ".join(changed))
+        detail = (
+            "; exact resume requires the original code and settings; to start a new "
+            "refinement use --init-checkpoint with a new output.dir"
+            if "source_sha256" in changed
+            else ""
+        )
+        raise ValueError("resume checkpoint differs in " + ", ".join(changed) + detail)
     return TrainingProgress(**checkpoint["training_state"]["progress"])
 
 
@@ -242,6 +249,32 @@ def verify_best(output: Path, progress: TrainingProgress) -> None:
         )
     ):
         raise ValueError("best checkpoint disagrees with resumed validation progress")
+
+
+def verify_matching_seed(output: Path, progress: TrainingProgress) -> None:
+    """Verify the separately selected post-warmup seed at committed boundaries."""
+    if progress.matching_seed is None or progress.phase == "validation":
+        return
+    path = output / "matching_seed.pt"
+    manifest = output / "matching_seed.json"
+    if not path.is_file() or not manifest.is_file():
+        raise ValueError("resume requires the base matching_seed.pt and its manifest")
+    selected = json.loads(manifest.read_text(encoding="utf-8"))
+    if selected.get("checkpoint_sha256") != sha256_file(path):
+        raise ValueError("matching_seed.pt changed since its validation selection")
+    if any(selected.get(key) != value for key, value in progress.matching_seed.items()):
+        raise ValueError("matching seed disagrees with resumed validation progress")
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    if (
+        checkpoint.get("binding_shared") is not False
+        or checkpoint.get("epoch") != progress.matching_seed["epoch"]
+        or checkpoint.get("best_score") != progress.matching_seed["score"]
+        or any(
+            checkpoint.get(f"best_{key}") != progress.matching_seed[key]
+            for key in CALIBRATED_RETRIEVAL_KEYS
+        )
+    ):
+        raise ValueError("matching seed checkpoint disagrees with validation progress")
 
 
 @contextmanager

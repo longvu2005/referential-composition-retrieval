@@ -67,6 +67,11 @@ def calibrate_rankings(
         raise ValueError(
             "selection_metric must be checkpoint_score, full_map or macro_full_map"
         )
+    if output["provenance"].get("fine_score_ablation"):
+        raise ValueError(
+            "calibration requires the checkpoint pooling, fine score mode and "
+            "owner mode; use the official validation export"
+        )
     if (
         output["sample_ids"] != [row["sample_id"] for row in split_samples(data, "val")]
         or output["sample_ids"] != [row["sample_id"] for row in samples]

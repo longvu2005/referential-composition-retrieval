@@ -27,9 +27,11 @@ from rcr.proposed.cache.native import checkpoint_native_metadata
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
 from rcr.proposed.contracts import (
     ARCHITECTURE_VERSION,
+    BASELINE_ARCHITECTURE_VERSION,
     DEFAULT_OWNER_MODE,
     FIXED_FINE_KEYS,
     SELECTED_RETRIEVAL_KEYS,
+    validate_checkpoint_contract,
 )
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
@@ -72,6 +74,7 @@ def retrieve(
     if cfg.get("selected_checkpoint_sha256", checkpoint_sha256) != checkpoint_sha256:
         raise ValueError("checkpoint changed since val selection; rerun the sweep")
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    architecture = validate_checkpoint_contract(checkpoint)
     train_cfg = checkpoint["config"]
     if train_cfg.get("retrieval", {}).get("fine_score_mode") != FINE_SCORE_MODE:
         raise ValueError("checkpoint uses an obsolete fine scorer; train a new run")
@@ -116,15 +119,14 @@ def retrieve(
         raise ValueError("background changed since val selection; rerun val retrieval")
     if selected is not None:
         selected_matching = cfg.get("model", {}).get("fine_matching") or {}
-        selected_owner_mode = selected_matching.get("owner_mode", DEFAULT_OWNER_MODE)
+        selected_owner_mode = selected_matching.get(
+            "owner_mode",
+            "raw_logit"
+            if architecture == BASELINE_ARCHITECTURE_VERSION
+            else DEFAULT_OWNER_MODE,
+        )
         if selected_owner_mode != trained_owner_mode:
             raise ValueError("owner mode differs from validation selection")
-    architecture = checkpoint.get("architecture_version")
-    if architecture != ARCHITECTURE_VERSION:
-        raise ValueError(
-            "retrieval requires the current matching architecture; "
-            "initialize a new run from a v6 baseline with --init-checkpoint"
-        )
     check_clip_config(train_cfg)
     check_clip_config(cfg)
     if checkpoint.get("representation", "shared_person") != "shared_person":
@@ -209,7 +211,7 @@ def retrieve(
         max_subjects=max_subjects,
         shared_binding=checkpoint.get("binding_shared", False),
     ).to(device)
-    model.load_state_dict(checkpoint["model"])
+    model.load_initial_weights(checkpoint["model"], architecture)
 
     output = retrieve_rankings(
         samples,
@@ -232,6 +234,10 @@ def retrieve(
         device=device,
         elapsed_seconds=perf_counter() - started,
     )
+    if architecture == BASELINE_ARCHITECTURE_VERSION:
+        # Retain the original checkpoint identity and record the exact import.
+        metadata["inference_architecture_version"] = ARCHITECTURE_VERSION
+        metadata["matching_initialization"] = "copied_v6_identity_head"
     # rankings.pt remains sufficient when copied without sibling logs/configs.
     output["provenance"] = metadata
     directory = output_directory(cfg)

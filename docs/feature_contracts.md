@@ -49,14 +49,29 @@ Retrieval restores them with the pinned CLIP base and sibling tokenizer files.
 Architecture `fafa-aligned-pair-cls-v7` records native person context tokens and
 the native token input dimension, and stores distinct coarse identity and fine
 matching heads. Retrieval checks dimensions and all cache identities before
-loading the model. Ordinary retrieval accepts only this architecture.
+loading the model. Compatible v6 checkpoints are migrated into this same model
+by copying their identity head into the new matching head. Their original
+checkpoint hash and trained owner/pooling settings remain authoritative; a
+legacy setting is never silently reinterpreted as the current default.
 
 The explicit `--init-checkpoint` path accepts a trained v6 baseline and strictly
 checks all original parameter keys, then copies the identity head into the new
 matching head. V7 initialization retains both heads. This operation starts a
 new optimizer and validates on the currently configured data; it is not exact
 resume. The source's selected coefficient fields, rather than its original
-training coefficients, define the initial scoring contract.
+training coefficients, define the initial scoring contract when they describe
+the initialized checkpoint's own epoch. An explicitly supplied unselected
+`last.pt` uses its source configuration instead of a different epoch's `best_*`.
+Refinement then recalibrates the zero-update model and each scheduled validation
+using the configured grid and current validation labels. Training without
+validation uses the source scoring configuration and produces no validation
+selection.
+
+Schema-4 saved rankings with compatible `subject_mean` evidence remain usable
+for CPU replay and calibration. Their saved schema and provenance are retained.
+This reuses the saved assignment and raw B/C/H; it cannot evaluate a changed
+matching head. Diagnostic owner/pooling artifacts remain ineligible for official
+calibration.
 
 Exact resume requires the same source, configuration, inputs and runtime and a
 complete `last.pt` containing optimizer, RNG and progress. An inference-only

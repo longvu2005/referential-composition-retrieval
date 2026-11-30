@@ -20,7 +20,10 @@ from rcr.proposed import calibration, ranking, retrieve
 from rcr.proposed import train as training
 from rcr.proposed.cache.native import MatchedTargetTokens, NativeTargetBatch
 from rcr.proposed.contracts import (
+    ARCHITECTURE_VERSION,
+    BASELINE_ARCHITECTURE_VERSION,
     CALIBRATED_RETRIEVAL_KEYS,
+    SELECTED_RETRIEVAL_KEYS,
 )
 from rcr.proposed.matching import (
     PersonMatching,
@@ -1705,3 +1708,162 @@ def test_baseline_migration_copies_head_without_rng_or_shared_parameters():
         torch.testing.assert_close(original, copied, rtol=0, atol=0)
     with pytest.raises(ValueError, match="v6 baseline"):
         model.load_initial_weights(state, "fafa-aligned-pair-cls-v4")
+
+
+@pytest.mark.parametrize("legacy_schema", [False, True])
+def test_v6_retrieval_replay_and_calibration_preserve_the_baseline(
+    saved_pipeline, tmp_path, legacy_schema
+):
+    cfg, _, _ = saved_pipeline
+    current = retrieve.retrieve(cfg)
+    checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
+    checkpoint["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
+    checkpoint["model"] = {
+        key: value
+        for key, value in checkpoint["model"].items()
+        if not key.startswith("matching_head.")
+    }
+    torch.save(checkpoint, cfg["checkpoint"])
+    digest = sha256_file(cfg["checkpoint"])
+    baseline = retrieve.retrieve(cfg)
+    for key in (
+        "coarse_rankings",
+        "coarse_topm_scores",
+        "rankings",
+        "fafa_binding",
+        "context",
+        "coverage",
+        "fine_scores",
+        "fused_topm_scores",
+    ):
+        torch.testing.assert_close(baseline[key], current[key], rtol=0, atol=0)
+    assert (
+        baseline["provenance"]["architecture_version"] == BASELINE_ARCHITECTURE_VERSION
+    )
+    assert (
+        baseline["provenance"]["inference_architecture_version"] == ARCHITECTURE_VERSION
+    )
+    assert (
+        baseline["provenance"]["matching_initialization"] == "copied_v6_identity_head"
+    )
+    if legacy_schema:
+        for item in (baseline, baseline["provenance"]):
+            item["score_schema_version"] = item["schema_version"] = 4
+        # The old exporter also retained alternative pools. They must never
+        # replace the Subject evidence selected by its recorded contract.
+        baseline["binding_penalized"] = baseline["fafa_binding"] - 0.3
+        baseline["binding_matched_mean"] = baseline["fafa_binding"] + 0.2
+    replayed = replay_rankings(baseline)
+    assert torch.equal(replayed["rankings"], baseline["rankings"])
+    assert replayed["score_schema_version"] == baseline["score_schema_version"]
+    path = tmp_path / "baseline-scores.pt"
+    torch.save(baseline, path)
+    source_digest = sha256_file(path)
+    root = tmp_path / "baseline-calibration"
+    rows = calibration.calibrate(
+        {
+            **_settings([path], root),
+            "coverage_weights": [0.0, 0.06],
+            "context_weights": [0.0, 0.02],
+            "fine_coarse_weights": [0.10, 0.15],
+        }
+    )
+    assert len(rows) == 8
+    selected = yaml.safe_load((root / "selected.yaml").read_text())
+    exported = torch.load(root / "selected/val/rankings.pt", weights_only=True)
+    deployed = retrieve.retrieve(selected)
+    assert selected["selected_checkpoint_sha256"] == digest
+    assert torch.equal(exported["rankings"], deployed["rankings"])
+    assert exported["score_schema_version"] == baseline["score_schema_version"]
+    assert sha256_file(cfg["checkpoint"]) == digest
+    assert sha256_file(path) == source_digest
+
+
+@pytest.mark.parametrize("field", ["owner_mode", "pooling"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_v6_import_rejects_changed_or_ambiguous_legacy_defaults(
+    saved_pipeline, monkeypatch, field, missing
+):
+    cfg, _, _ = saved_pipeline
+    checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
+    checkpoint["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
+    config = checkpoint["config"]
+    section = (
+        config["model"]["fine_matching"]
+        if field == "owner_mode"
+        else config["retrieval"]
+    )
+    if missing:
+        del section[field]
+    else:
+        section[field] = "raw_logit" if field == "owner_mode" else "penalized"
+    torch.save(checkpoint, cfg["checkpoint"])
+    monkeypatch.setattr(
+        retrieve,
+        "load_text_modules",
+        lambda *args, **kwargs: pytest.fail("loaded an incompatible legacy scorer"),
+    )
+    with pytest.raises(ValueError, match=f"v6 checkpoint requires explicit {field}"):
+        retrieve.retrieve(cfg)
+
+
+def test_legacy_replay_rejects_ambiguous_ownership_and_mixed_schema(tiny_ranker):
+    output = _rank(tiny_ranker)
+    output["score_schema_version"] = output["schema_version"] = 4
+    output["provenance"] = {}
+    output["fine_matching"].pop("owner_mode")
+    with pytest.raises(ValueError, match="legacy replay requires explicit owner_mode"):
+        replay_rankings(output)
+    output["fine_matching"]["owner_mode"] = "crop_log_softmax"
+    output["schema_version"] = SCORE_SCHEMA_VERSION
+    with pytest.raises(
+        ValueError, match="matching score_schema_version/schema_version"
+    ):
+        replay_rankings(output)
+
+
+def test_calibration_rejects_saved_ablation_provenance(saved_pipeline, tmp_path):
+    cfg, _, _ = saved_pipeline
+    output = retrieve.retrieve(cfg)
+    output["provenance"]["fine_score_ablation"] = True
+    replayed = replay_rankings(output, context_weight=0.02)
+    assert replayed["provenance"]["fine_score_ablation"] is True
+    path = tmp_path / "diagnostic.pt"
+    torch.save(replayed, path)
+    with pytest.raises(ValueError, match="official validation export"):
+        calibration.calibrate(_settings([path], tmp_path / "invalid-selection"))
+    assert not (tmp_path / "invalid-selection/selected.yaml").exists()
+
+
+def test_report_does_not_reinterpret_missing_legacy_pooling(saved_pipeline):
+    from rcr.evaluation.report import ReportError, load_run
+
+    cfg, data, _ = saved_pipeline
+    output = retrieve.retrieve(cfg)
+    evaluate_run(cfg, data=data, output=output)
+    directory = Path(cfg["output"]["dir"]) / "val"
+    path = directory / "run.json"
+    run = json.loads(path.read_text())
+    run["split"] = run["config"]["split"] = "test"
+    run["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
+    run["score_schema_version"] = 4
+    run["config"].update(
+        selected_checkpoint_sha256=run["checkpoint_sha256"],
+        selected_validation_sha256=run["validation_sha256"],
+        selected_retrieval={
+            key: run["retrieval"][key]
+            for key in SELECTED_RETRIEVAL_KEYS
+            if key != "pooling"
+        },
+    )
+    path.write_text(json.dumps(run))
+    with pytest.raises(ReportError, match="retrieval settings differ from validation"):
+        load_run("proposed", directory, "test")
+    # Current exports with missing selected fields are invalid even when both
+    # sides omit the same setting; they must not acquire a guessed default.
+    run["architecture_version"] = ARCHITECTURE_VERSION
+    run["score_schema_version"] = SCORE_SCHEMA_VERSION
+    run["retrieval"].pop("pooling")
+    path.write_text(json.dumps(run))
+    with pytest.raises(ReportError, match="validation-selected configuration"):
+        load_run("proposed", directory, "test")

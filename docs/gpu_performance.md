@@ -144,9 +144,9 @@ CPU annotation layouts replace CUDA boolean-index operations whose output size
 would require a host wait. A batch layout checks tensor identity/mutation
 versions and falls back when callers edit its supervision. The identity loss
 masks unknown observations at fixed size, including the empty/sole-known cases,
-without a CUDA nonzero operation. Swap annotations remain on CPU and reuse
-selection flags and assignments already returned by matching. Both original
-and edited sentences still use the exact same assignment and neural scorer.
+without a CUDA nonzero operation. Verified and recovered context annotations
+stay on CPU; each route shares its assignment between native binding, coverage
+and the neural context scorer.
 
 Standalone score/loss APIs continue to reject invalid inputs before returning.
 Training collects their numerical predicates and rejects failures before any

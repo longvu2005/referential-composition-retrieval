@@ -20,6 +20,9 @@ from rcr.proposed.ranking import (
 from rcr.proposed.scores import FINE_SCORE_MODE, POOLING_MODES
 
 BINDING_KEYS = tuple(f"binding_{mode}" for mode in POOLING_MODES)
+# Schema-4 exports already contain the same linear Subject-pooling evidence. Keep
+# their recorded schema/provenance instead of relabeling them as v7 exports.
+SUPPORTED_SCORE_SCHEMAS = (4, SCORE_SCHEMA_VERSION)
 
 
 def _validate_settings(config: dict) -> None:
@@ -42,14 +45,18 @@ def _validate_settings(config: dict) -> None:
 
 
 def validate_artifact(output: dict) -> None:
-    if not isinstance(output, dict) or any(
-        type(output.get(key)) is not int or output[key] != SCORE_SCHEMA_VERSION
-        for key in ("score_schema_version", "schema_version")
+    if (
+        not isinstance(output, dict)
+        or any(
+            type(output.get(key)) is not int
+            or output[key] not in SUPPORTED_SCORE_SCHEMAS
+            for key in ("score_schema_version", "schema_version")
+        )
+        or output["score_schema_version"] != output["schema_version"]
     ):
         raise ValueError(
-            "offline replay requires "
-            f"score_schema_version={SCORE_SCHEMA_VERSION} and "
-            f"schema_version={SCORE_SCHEMA_VERSION}"
+            "offline replay requires matching score_schema_version/schema_version "
+            f"in {SUPPORTED_SCORE_SCHEMAS}"
         )
     required = {
         "sample_ids",
@@ -94,6 +101,14 @@ def validate_artifact(output: dict) -> None:
         output["provenance"], dict
     ):
         raise ValueError("fine matching and provenance must be metadata dictionaries")
+    if (
+        output["score_schema_version"] == 4
+        and output["fine_matching"].get("owner_mode") != "crop_log_softmax"
+    ):
+        raise ValueError(
+            "legacy replay requires explicit owner_mode=crop_log_softmax; "
+            "missing legacy ownership cannot use current defaults"
+        )
     for key in ("sample_ids", "gallery_ids"):
         fingerprint = output["provenance"].get(f"{key}_sha256")
         if fingerprint is not None and fingerprint != digest_json(output[key]):

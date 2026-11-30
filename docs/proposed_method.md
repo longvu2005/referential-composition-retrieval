@@ -240,8 +240,8 @@ supervision continue to train the query-side binding.
 The supplied configuration uses context weight 1.0, temperature 0.1 and
 rejection weight 0.5. Base-stage score coefficients are read from the retrieval
 configuration. The base defaults retain `a_train=0.04` and `b_train=0.10`. Validation
-uses the single fixed tuple `(a,b,eta)=(0.06,0.015,0.125)` from the historical
-selected baseline. Epochs 1–4
+searches the configured `(a,b,eta)` grid independently of these training
+coefficients; the supplied grid has 560 combinations. Epochs 1–4
 warm up the base and text LoRA, then context starts. Only post-warmup checkpoints
 are eligible to initialize the matching stage. The original sampling warmup
 controls when base mining and rejection become active.
@@ -359,10 +359,15 @@ coverage C and context H. H weights remain fixed but its output can change becau
 the selected target people or nulls change. A fixed coarse shortlist therefore
 does not guarantee a fixed or improved final mAP.
 
-Refinement inherits the source checkpoint's validation-selected coefficients.
-It evaluates the zero-update model on the current validation labels before
-training and retains it as a best-checkpoint candidate. Later matching epochs
-must improve the same official checkpoint score to replace it. Correspondence
+Refinement uses the source checkpoint's validation-selected coefficients as its
+initial scoring configuration when they describe that checkpoint's own epoch.
+For an explicit unselected `last.pt`, it uses the source scoring configuration
+instead of another epoch's `best_*` values. It calibrates the zero-update model on the
+current validation labels and the complete configured grid before training,
+and retains it as a best-checkpoint candidate. Every subsequent scheduled
+validation uses the same grid. Later matching epochs must improve the official
+calibrated checkpoint score to replace it. The winner's coefficients are stored
+with that checkpoint and frozen for test. Correspondence
 training counters describe clean supervised subproblems; final validation uses
 predicted membership and matching without annotations in the scoring path.
 
@@ -375,7 +380,9 @@ text state, cache identities, effective config and validation selection are save
 
 V6 weights can initialize the new architecture explicitly through
 `--init-checkpoint`; the original identity head is copied into the new matching
-head. V7 initialization preserves its existing matching head. Normal retrieval
-accepts only v7, and no legacy architecture or owner/pooling ablation is selected
-at runtime. `--resume` requires the current run's complete `last.pt` state.
+head. V7 initialization preserves its existing matching head. Compatible v6
+checkpoints can also be evaluated through this exact head-copy migration with
+no training step. Legacy owner/pooling settings that differ from the current
+architecture are rejected explicitly. `--resume` requires the current run's
+complete `last.pt` state.
 See the [run guide](proposed_runs.md) for commands and artifact locations.

@@ -162,7 +162,7 @@ def test_training_warmup_and_validation_selected_checkpoint(
         directory = checkpoint.parent / "evaluation" / f"epoch_{epoch:03d}"
         assert (directory / "val_metrics.json").is_file()
     best = max(
-        (row for row in evaluated if row["epoch"] > warmup),
+        evaluated,
         key=lambda row: row["val_checkpoint_score"],
     )
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
@@ -2580,6 +2580,7 @@ def _configure(cfg, data):
         "after_step",
         "validation",
         "selection",
+        "matching_seed",
     ],
 )
 def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, fault):
@@ -2683,6 +2684,15 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
                     raise RuntimeError("injected interruption")
 
                 interrupted.setattr(training, "_evaluate", fail_validation)
+            elif fault == "matching_seed":
+                write_json = training.write_json
+
+                def fail_seed(path, value):
+                    write_json(path, value)
+                    if Path(path).name == "matching_seed.json":
+                        raise RuntimeError("injected interruption")
+
+                interrupted.setattr(training, "write_json", fail_seed)
             else:
                 save_selection = training.save_selection
 
@@ -2712,7 +2722,8 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
             "signal": 5,
             "after_step": 4,
             "validation": 3,
-            "selection": 6,
+            "selection": 3,
+            "matching_seed": 6,
         }[fault]
     )
     assert pending["binding_shared"] == (state["progress"]["epoch"] <= 1)
@@ -2726,7 +2737,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
             for key, value in adapters.items()
             if key.endswith("lora_b")
         )
-    if fault in ("validation", "selection"):
+    if fault in ("validation", "selection", "matching_seed"):
         assert state["progress"]["phase"] == "validation"
     observations[:] = observations[:saved_step]
     resumed = training._train_base(cfg, resume="auto")
@@ -3433,7 +3444,9 @@ def test_public_training_runs_base_then_matching_with_frozen_source(
     output = Path(cfg["output"]["dir"])
     assert result == output / "best.pt"
     base = torch.load(output / "base/best.pt", weights_only=True)
-    assert base["best_epoch"] == 2 and base["binding_shared"] is False
+    assert base["best_epoch"] == 1 and base["binding_shared"] is True
+    seed = torch.load(output / "base/matching_seed.pt", weights_only=True)
+    assert seed["best_epoch"] == 2 and seed["binding_shared"] is False
     last = torch.load(output / "last.pt", weights_only=True)
     saved = torch.load(result, weights_only=True)
     assert last["config"]["train"]["stage"] == "matching"
@@ -3444,11 +3457,14 @@ def test_public_training_runs_base_then_matching_with_frozen_source(
     ]
     assert saved["best_epoch"] in (0, 1, 2)
     assert (output / "matching_baseline.json").is_file()
-    assert last["config"]["retrieval"]["context_weight"] == base["best_context_weight"]
-    for name, tensor in base["model"].items():
+    assert last["config"]["retrieval"]["context_weight"] == seed["best_context_weight"]
+    assert last["config"]["matching_initialization"]["checkpoint"] == str(
+        (output / "base/matching_seed.pt").resolve()
+    )
+    for name, tensor in seed["model"].items():
         if not name.startswith("matching_head."):
             torch.testing.assert_close(last["model"][name], tensor, rtol=0, atol=0)
-    _equal(last["text_encoder"], base["text_encoder"])
+    _equal(last["text_encoder"], seed["text_encoder"])
     history = last["training_state"]["progress"]["history"]
     assert all(row["train_matching_trainable_rows"] > 0 for row in history)
 
@@ -3656,3 +3672,158 @@ def test_public_resume_advances_after_interrupted_final_base_checkpoint(
     last = torch.load(output / "last.pt", weights_only=True)
     assert last["config"]["train"]["stage"] == "matching"
     assert last["training_state"]["progress"]["epoch"] == 1
+
+
+@pytest.mark.parametrize("winning_epoch", [0, 2])
+def test_matching_calibrates_epoch_zero_and_respects_cadence_and_winner(
+    tiny_training_run, monkeypatch, winning_epoch
+):
+    cfg, cache, _, _ = tiny_training_run
+    cfg["wandb"]["enabled"] = False
+    cfg["retrieval"]["top_m"] = 3
+    data = training.load_rcr_data()
+    _add_gallery_image(cache, data, "vx", "val")
+    source_cfg = deepcopy(cfg)
+    source_cfg["output"]["dir"] += "-source"
+    source = training._train_base(source_cfg)
+    cfg["train"]["matching_epochs"] = 3
+    cfg["evaluation"]["every_epochs"] = 2
+    retrieve_rankings = training.retrieve_rankings
+    calls = []
+
+    def controlled(*args, **kwargs):
+        calls.append(kwargs["fine_coarse_weight"])
+        output = retrieve_rankings(*args, **kwargs)
+        contexts = (
+            [[5.6, 6.2, 1.6], [0.0, 8.0, 1.6], [0.0, 8.0, 1.6]]
+            if winning_epoch == 0
+            else [[0.0, 8.0, 1.6], [5.6, 6.2, 1.6], [6.2, 5.6, 1.6]]
+        )
+        return _fusion_example(output, contexts[len(calls) - 1])
+
+    monkeypatch.setattr(training, "retrieve_rankings", controlled)
+    best_path = training.train(cfg, init_checkpoint=source)
+    output = best_path.parent
+    best = torch.load(best_path, weights_only=True)
+    last = torch.load(output / "last.pt", weights_only=True)
+    baseline = json.loads((output / "matching_baseline.json").read_text())
+    selected = yaml.safe_load((output / "selected.yaml").read_text())
+    metadata = json.loads((output / "selected/val/run.json").read_text())
+    history = last["training_state"]["progress"]["history"]
+    assert calls == [0.15, 0.15, 0.15]
+    assert baseline["calibration_candidates"] == 4
+    assert (baseline["checkpoint_score"] == 1.0) == (winning_epoch == 0)
+    assert "val_checkpoint_score" not in history[0]
+    assert [row["epoch"] for row in history if "val_checkpoint_score" in row] == [2, 3]
+    assert [row["val_fine_coarse_weight"] for row in history[1:]] == (
+        [0.2, 0.2] if winning_epoch == 0 else [0.25, 0.15]
+    )
+    assert best["best_epoch"] == last["best_epoch"] == winning_epoch
+    assert best["best_fine_coarse_weight"] == last["best_fine_coarse_weight"] == 0.25
+    assert best["validation"]["fine_coarse_weight"] == 0.25
+    assert best["config"]["retrieval"]["fine_coarse_weight"] == 0.15
+    assert best["config"]["evaluation"] == cfg["evaluation"]
+    assert selected["retrieval"]["fine_coarse_weight"] == 0.25
+    assert selected["selected_retrieval"]["fine_coarse_weight"] == 0.25
+    assert metadata["fine_coarse_weight"] == 0.25
+    assert metadata["retrieval"]["fine_coarse_weight"] == 0.25
+    assert metadata["score_config"]["fine_coarse_weight"] == 0.25
+    assert selected["selected_checkpoint_sha256"] == sha256_file(best_path)
+    for epoch in (0, 2, 3):
+        selection = json.loads(
+            (
+                output / "evaluation" / f"epoch_{epoch:03d}" / "selection.json"
+            ).read_text()
+        )
+        assert selection["num_candidates"] == 4
+    assert not (output / "evaluation/epoch_001").exists()
+    assert training.train(cfg, resume="auto") == best_path
+
+
+def test_public_training_without_validation_returns_unselected_last_and_resumes(
+    tiny_training_run, monkeypatch
+):
+    cfg, cache, _, _ = tiny_training_run
+    cfg["train"]["matching_epochs"] = 1
+    cfg["evaluation"]["enabled"] = cfg["wandb"]["enabled"] = False
+    inherited_selection = {
+        "selected_checkpoint_sha256": "old-checkpoint",
+        "selected_validation_sha256": "old-validation",
+        "selected_retrieval": dict(cfg["retrieval"]),
+        "selected_background_logit": -3.5,
+    }
+    cfg.update(inherited_selection)
+    original_retrieval = deepcopy(cfg["retrieval"])
+    training.load_rcr_data().splits["val"] = []
+
+    def unexpected_evaluation(*args, **kwargs):
+        raise AssertionError("disabled validation must not retrieve or select")
+
+    monkeypatch.setattr(training, "_evaluate", unexpected_evaluation)
+    validated = []
+    validate = cache.validate_samples
+
+    def record_validated(rows):
+        validated.extend(row["sample_id"] for row in rows)
+        return validate(rows)
+
+    monkeypatch.setattr(cache, "validate_samples", record_validated)
+    result = training.train(cfg)
+    assert {key: cfg[key] for key in inherited_selection} == inherited_selection
+    assert cfg["retrieval"] == original_retrieval
+    output = Path(cfg["output"]["dir"])
+    assert result == output / "last.pt"
+    assert validated == ["train"]
+    for directory in (output, output / "base"):
+        assert not (directory / "best.pt").exists()
+        assert not (directory / "selected.yaml").exists()
+        assert not (directory / "matching_seed.pt").exists()
+        saved = torch.load(directory / "last.pt", weights_only=True)
+        assert saved["best_epoch"] is None
+        assert saved["config"]["checkpoint"] == str(directory / "last.pt")
+        assert inherited_selection.keys().isdisjoint(saved["config"])
+        assert all(
+            saved["config"]["retrieval"][key] == value
+            for key, value in original_retrieval.items()
+        )
+        assert all(
+            not key.startswith("val_")
+            for row in saved["training_state"]["progress"]["history"]
+            for key in row
+        )
+    final = torch.load(result, weights_only=True)
+    assert final["config"]["matching_initialization"]["checkpoint"] == str(
+        (output / "base/last.pt").resolve()
+    )
+    assert final["config"]["retrieval"]["fine_coarse_weight"] == 0.15
+    before = sha256_file(result)
+    assert training.train(cfg, resume="auto") == result
+    assert sha256_file(result) == before
+
+
+def test_base_resume_verifies_post_warmup_seed_without_replacing_global_best(
+    tiny_training_run, monkeypatch
+):
+    cfg, _, _, _ = tiny_training_run
+    cfg["train"].update(epochs=2, context_warmup_epochs=1)
+    cfg["wandb"]["enabled"] = False
+    evaluate = training._evaluate
+
+    def prefer_warmup(*args, **kwargs):
+        return _validation_quality(
+            evaluate(*args, **kwargs), 1.0 if args[9] == 1 else 0.5
+        )
+
+    monkeypatch.setattr(training, "_evaluate", prefer_warmup)
+    best = training._train_base(cfg)
+    output = best.parent
+    progress = torch.load(output / "last.pt", weights_only=True)["training_state"][
+        "progress"
+    ]
+    assert progress["best"]["epoch"] == 1
+    assert progress["matching_seed"]["epoch"] == 2
+    assert training._train_base(cfg, resume="auto") == best
+    with (output / "matching_seed.pt").open("ab") as stream:
+        stream.write(b"changed")
+    with pytest.raises(ValueError, match="matching_seed.pt changed"):
+        training._train_base(cfg, resume="auto")

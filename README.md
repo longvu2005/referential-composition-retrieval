@@ -49,8 +49,10 @@ Continue an interrupted training run with its saved configuration:
 ```
 
 Outputs are written under `output.dir`. Fresh training first writes the base
-stage to `output.dir/base`, then initializes matching refinement from its selected
-`best.pt`. The final `best.pt` and `selected.yaml` live directly in `output.dir`;
+stage to `output.dir/base`, then initializes matching refinement from its best
+post-warmup `matching_seed.pt`. The base `best.pt` still records the best of all
+evaluated epochs, including warmup. The final `best.pt` and `selected.yaml` live
+directly in `output.dir`;
 `last.pt` saves the current refinement optimizer, RNG and progress.
 
 To start directly from an existing trained v6/v7 checkpoint, retain its sibling
@@ -74,14 +76,16 @@ Refinement uses supervised one-to-one identity-or-null assignments with a
 structured margin. Full positives and same-ID retrieval negatives both supply
 correct identity correspondences. Only confirmed identity absence is a null
 label; ambiguous crops and missing detections are excluded. Inference keeps one
-Hungarian assignment shared by FAFA binding, coverage and context. The source
-checkpoint's validation-selected score coefficients stay fixed in refinement,
-and its zero-update model remains eligible as the best checkpoint.
+Hungarian assignment shared by FAFA binding, coverage and context. Both stages
+calibrate the complete configured coefficient grid on validation. Refinement
+also calibrates its zero-update model, which remains eligible as the best
+checkpoint. Test uses the winning checkpoint and coefficients unchanged.
 
 Base training retains grounding, identity, coarse, state, semantic-context and
 hinge rejection objectives. The unused direction-swap loss and alternate owner,
-pooling, legacy retrieval architecture and rejection-loss branches are removed.
-V6 weights are accepted only through the explicit initialization path. See the
+pooling, legacy model variants and rejection-loss branches are removed.
+Compatible v6 weights can initialize refinement or be evaluated by copying their
+identity head into the matching head without a training update. See the
 [run guide](docs/proposed_runs.md) for complete commands and resume behavior.
 
 ## Documentation
