@@ -1,11 +1,10 @@
 """Checkpoint names and validation selection fields; no model runtime imports."""
 
-ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
-POOLED_PERSON_ARCHITECTURE = "fafa-aligned-pair-cls-v5"
-SHARED_BINDING_ARCHITECTURE = "fafa-aligned-pair-cls-v4"
+ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v7"
+BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
 
-DEFAULT_OWNER_MODE = "raw_logit"
-OWNER_MODES = (DEFAULT_OWNER_MODE, "crop_log_softmax")
+DEFAULT_OWNER_MODE = "crop_log_softmax"
+OWNER_MODES = (DEFAULT_OWNER_MODE,)
 
 FIXED_FINE_KEYS = (
     "pooling",

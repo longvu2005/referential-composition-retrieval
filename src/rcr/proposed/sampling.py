@@ -368,7 +368,7 @@ def sample_candidates(
                 hard=True,
             )
         else:
-            # The zero-feature ablation retains the original coarse hard pool.
+            # Without an eligible fine-mined pool, retain coarse hard candidates.
             draw(pools.get("coarse", ()), hard_quota)
             identity_hard = []
         hard_identity_ids.append(set(identity_hard))

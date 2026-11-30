@@ -29,8 +29,7 @@ confidence `1 - P(background)`. Selection requires confidence at least
 `background_logit`. Duplicate-box suppression uses the same confidence. The
 winning Subject receives that crop's full confidence as detached membership.
 
-`model.fine_matching.owner_mode` controls the choice among eligible Subjects.
-`raw_logit` picks the highest raw score. `crop_log_softmax` uses
+The fixed `crop_log_softmax` owner rule uses
 
 ```text
 owner_score(s, i) = logit(s, i) - logsumexp_j(logit(s, j))
@@ -40,7 +39,7 @@ The sum runs over all valid crops `j` in the same query image before selection
 and duplicate-box suppression. The winner maximizes this score among active
 Subjects whose raw logit for `i` exceeds `background_logit`. Ties use the
 higher raw logit, then the existing Subject order. With a single valid crop,
-both modes use the baseline owner. Each selected crop has one owner and each
+the rule uses the raw-logit tie break. Each selected crop has one owner and each
 Subject may contain several people. Composition combines these memberships
 with Subject roles and the requested change.
 
@@ -78,7 +77,7 @@ X = LN_inject(R + Dropout([0_CLS, 0_text, {o_ik}]))
 produces `e_k` once per aligned reference detection. The model routes the
 result into the Subject-person slots.
 
-With `model.context_person_tokens=true`, the context path also reads the native
+The context path also reads the native
 FAFA target tokens already used for FDA. It averages the composed text states
 at each Subject's marked mentions to obtain a condition `a_s`, then uses the
 owner of reference crop `k` to attend over its matched target's native tokens.
@@ -93,7 +92,7 @@ dimensions. The native dimension comes from the cache and is recorded in the
 checkpoint. Null, unselected and padded person slots do not contribute tokens.
 The same per-Subject read supports one-Subject queries and individual GROUP
 members. Identity encoding, hard matching and native FDA retain their existing
-features and formulas. Setting the option to `false` removes the token reader.
+features and formulas. Native person context tokens are part of the main architecture.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
 `reasoning_binding` refer to the same `EvidenceBinding` instance. Scheduled
@@ -135,8 +134,7 @@ The shared `W_pair` always receives endpoint `i` before endpoint `j`. The member
 set includes selected people without a match. An empty member set reads
 `n_miss` directly, avoiding an empty softmax. A pair is a valid attention key
 when both Subjects are active, even if an endpoint has no members or evidence.
-A one-Subject query has zero pair tokens. Reconditioning rebuilds the same
-representation from new text while retaining the original membership.
+A one-Subject query has zero pair tokens.
 
 ### Joint attention and CLS score
 
@@ -166,8 +164,8 @@ scale the CLS score: `C=0.5, h_cls=0.8` gives `H=0.8`.
 
 ## Objective and ranking
 
-The shared linear scorer combines native FAFA binding `B` (with the configured
-pooling), matching coverage `C`, and raw context `H`:
+The shared linear scorer combines native FAFA binding `B` with `subject_mean`
+pooling, matching coverage `C`, and raw context `H`:
 
 ```text
 D = model.binding_scale * B + a_train * C
@@ -184,38 +182,32 @@ each query, then queries with at least one valid pair. Semantic context starts
 with same-ID pairs with positive coverage. At equal raw context margins, a
 negative with a larger base advantage induces a larger gradient through H.
 
-With `loss.context_verify_members=true`, a predicted assignment verifies a
+A predicted assignment verifies a
 member if the reference and target crops have the same annotated ID and the
 reference crop belongs to its predicted Subject. A pair must verify the same
 set of distinct member IDs in both images for every active Subject, with at
 least one member per Subject. This allows equal partial sets within a group.
-Those pairs use the predicted assignment. The control setting `false` uses the
-original same-ID and coverage criteria and requires recovery to be disabled.
+Those pairs use the predicted assignment.
 
-With `loss.context_recover_members=true`, the loss can recover additional
+The loss also recovers additional
 same-ID positive/negative pairs rejected by that predicted route, including
 pairs with zero predicted coverage. Recovery requires complete reference
 membership and complete target correspondence for both images using existing
 train detections. Unknown labels, multi-head crops, ambiguous duplicate
 correspondences, overlapping Subject ownership and incomplete GROUP membership
-are excluded. It never creates boxes or reads validation/test annotations.
+are excluded. Target duplicate suppression is applied before constructing the
+teacher, so a recovered correspondence cannot use a suppressed crop. It never creates boxes or reads validation/test annotations.
 
 Recovery rebuilds the reference membership, composed query, masks, priors and
 Subject conditions, then recomputes `B`, `C` and `H` using that same verified
 assignment. Each pair belongs to exactly one route. The loss sums both routes'
 pair losses, divides by their combined pair count within each query, and then
 averages active queries. It does not add two separately normalized losses.
-Rejection and optional direction swaps retain predicted assignments. Ordinary
+Rejection retains predicted assignments. Ordinary
 retrieval and mining also retain predicted ownership and matching. Recovery
 therefore addresses missing training comparisons, not inference matching errors.
 
-`loss.rejection_loss_mode=softplus` retains the baseline rejection objective:
-
-```text
-L_rej = retrieval_loss(F / tau_c, P, (P | N) & (C > 0))
-```
-
-The supplied experiment uses `loss.rejection_loss_mode=hinge`. For each Full
+The rejection objective is a hinge. For each Full
 Positive `p` and mined wrong-ID negative `n`, both with `C > 0`, it computes:
 
 ```text
@@ -232,7 +224,7 @@ loss even if the Full Positive still ranks below it. The whole base margin is
 detached, so this term trains only the context contribution. The scorer's
 `context_contribution` already includes `b_train`; temperature is applied once.
 
-Both rejection modes use the same masks and reduction: average all valid pairs
+The rejection reduction averages all valid pairs
 within each query, including zero hinges, then average queries with at least one
 valid pair, including queries with zero loss. Invalid values are masked before
 score differences. A batch without valid pairs returns a differentiable zero.
@@ -242,20 +234,14 @@ After the split, gradients through `H` reach the reasoner, composition,
 target-side binding and shared feature projections. Grounding and coarse
 supervision continue to train the query-side binding.
 
-The supplied configuration uses `context_weight=1.0`, `tau_c=0.1`, rejection
-weight `0.5`, swap weight `0.0`, `a_train=0.04`, and `b_train=0.10`. With binding
-scale `1`, `B=0.7`, `C=0.5`, and `H=0.8`, the detached base is `0.72`,
-the fine score is `0.80` and the semantic logit is `8.0`.
-Epochs 1–4 warm up the base and text LoRA with context disabled.
-Epochs 5–6 enable semantic context. From epoch 7, mining and rejection start
-with `rho_effective=0.5`; it is zero earlier. These settings are controlled by
-[configs/proposed.yaml](../configs/proposed.yaml).
-
-The loss API and supplied experiment default to no swap supervision
-(`loss.context_swap_weight=0.0`). When enabled, swap supervision reconditions
-text and calls the same aligned scorer using the original assignment for both
-sentences. Both deferred
-scene batches and materialized scene tensors are supported.
+The supplied configuration uses context weight 1.0, temperature 0.1 and
+rejection weight 0.5. Base-stage score coefficients are read from the retrieval
+configuration. The base defaults retain `a_train=0.04` and `b_train=0.10`. Validation
+uses the single fixed tuple `(a,b,eta)=(0.06,0.015,0.125)` from the historical
+selected baseline. Epochs 1–4
+warm up the base and text LoRA, then context starts. Only post-warmup checkpoints
+are eligible to initialize the matching stage. The original sampling warmup
+controls when base mining and rejection become active.
 
 The hinge loss reuses the forward's `B`, `C` and weighted `H` in FP32 and uses
 fixed-shape tensor operations with deferred numerical checks. It introduces no
@@ -289,18 +275,98 @@ its coarse order. Calibrated coefficients serve retrieval, while losses keep
 `a_train,b_train` from the original training config. Test uses the validation
 selection unchanged under the [benchmark protocol](benchmark_protocol.md).
 
+## Learning the fine matching decision
+
+The model has two normalized linear heads over the shared 384-dimensional person
+features. The original 128-dimensional identity head serves coarse retrieval.
+The fine matching head has identical shape and 49,280 parameters including bias.
+It serves only the correspondence decision. Query and target embeddings always
+come from the same matching head.
+
+Base training synchronizes the matching head from the original head after each
+optimizer step. Matching refinement starts from the selected base weights (or an
+explicitly supplied trained checkpoint), freezes the person projection, original
+identity head, grounding, text/LoRA, state and H, and updates only the matching
+head. Frozen modules stay in evaluation mode so dropout cannot move membership
+or scores. The original coarse score matrix and shortlist therefore remain fixed.
+
+For a trusted query anchor `i` and known target crop `j`, define:
+
+```text
+U[i,j] = w[i] * (cos(z_query[i], z_target[j]) - identity_threshold)
+U[i,private_null(i)] = 0
+```
+
+Each query anchor selects one target or its private null, and every real target
+can be used at most once. Unknown target crops are excluded from the supervised
+subproblem. Weights are fixed and equal within each observed Subject. They are
+not trainable grounding probabilities; clean anchors can be supervised even when
+the current selector misses them.
+
+Let `G` be all feasible assignments consistent with the observed identity labels,
+and let `A` be all feasible assignments on the same observed rows and columns.
+`Delta` is the weighted sum of incorrect-row margins. The objective is:
+
+```text
+M_bad  = argmax_{M in A} [sum(U * M) + Delta(M, G)]
+M_good = argmax_{M in G} sum(U * M)
+L_pair = [sum(U * M_bad) + Delta(M_bad, G) - sum(U * M_good)] / sum(w)
+```
+
+Both assignment solves use detached CPU scores. The selected utilities are then
+gathered from the live tensor, giving a subgradient proportional to
+`M_bad - M_good`. The Hungarian algorithm does not need a backward operation.
+Correct edges below the threshold remain finite during loss construction, so a
+false-null decision can be repaired. Deployment retains hard assignments and
+its deterministic threshold/tie-to-null rule.
+
+Equivalent same-ID target crops form a set of acceptable answers rather than
+false negatives. Present-only, mixed and absent-only candidate-pair groups are
+averaged equally, preserving coupled one-to-one competition inside each pair.
+A batch with no trainable rows does not update the optimizer.
+
+### Supervision and observability
+
+All labels used for optimization come from train annotations. Full positives,
+same-ID wrong-action/relation candidates, partial-ID and wrong-ID candidates
+are included. Identity correspondence does not change when an image's requested
+action is wrong.
+
+A target row receives null only when its identity is absent from the annotation.
+An annotated present identity without a reliable surviving detection is unknown,
+not null. Multi-head crops, ambiguous reference anchors and unknown target crops
+are excluded. Target NMS runs before assigning teacher edges and uses the same
+rule as inference. Supervision is retained per trustworthy component instead of
+requiring an entire image pair to be clean.
+
+The matcher cannot recover a person absent from the detector output, and this
+stage does not update reference Subject ownership. Log those unobservable cases
+separately from incorrect assignments.
+
+### Fine scoring after refinement
+
+Every new assignment is used consistently to recompute native FAFA binding B,
+coverage C and context H. H weights remain fixed but its output can change because
+the selected target people or nulls change. A fixed coarse shortlist therefore
+does not guarantee a fixed or improved final mAP.
+
+Refinement inherits the source checkpoint's validation-selected coefficients.
+It evaluates the zero-update model on the current validation labels before
+training and retains it as a best-checkpoint candidate. Later matching epochs
+must improve the same official checkpoint score to replace it. Correspondence
+training counters describe clean supervised subproblems; final validation uses
+predicted membership and matching without annotations in the scoring path.
+
 ## Configuration and checkpoints
 
-Model and experiment settings live in YAML. Checkpoints record the effective
-model configuration and feature provenance. Train `fafa-aligned-pair-cls-v6`
-in a fresh run directory using compatible frozen feature caches.
-Checkpoints record `binding_shared` to restore the binding phase during
-retrieval and resume. Joint-phase resume restores both learned bindings and
-their optimizer states. Warmup resume retains sharing until the split epoch.
-Retrieval restores v5 checkpoints without the native token reader and restores
-shared binding for v4 checkpoints. These checkpoints cannot resume v6 training.
-All three versions reuse compatible frozen feature caches.
-After training v6, generate new retrieval artifacts to capture its learned `H`.
-CPU replay uses the raw components saved with each ranking.
-Use the [run guide](proposed_runs.md) for execution and the
-[cache guide](detection_cache.md) for feature preparation.
+The single main architecture is `fafa-aligned-pair-cls-v7`. Fresh training writes
+base-stage state to `output.dir/base`, then final matching state to `output.dir`.
+Each stage has its own optimizer, scheduler and exact-resume state. Both heads,
+text state, cache identities, effective config and validation selection are saved.
+
+V6 weights can initialize the new architecture explicitly through
+`--init-checkpoint`; the original identity head is copied into the new matching
+head. V7 initialization preserves its existing matching head. Normal retrieval
+accepts only v7, and no legacy architecture or owner/pooling ablation is selected
+at runtime. `--resume` requires the current run's complete `last.pt` state.
+See the [run guide](proposed_runs.md) for commands and artifact locations.

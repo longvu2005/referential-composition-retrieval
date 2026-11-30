@@ -29,9 +29,7 @@ from rcr.proposed.contracts import (
     ARCHITECTURE_VERSION,
     DEFAULT_OWNER_MODE,
     FIXED_FINE_KEYS,
-    POOLED_PERSON_ARCHITECTURE,
     SELECTED_RETRIEVAL_KEYS,
-    SHARED_BINDING_ARCHITECTURE,
 )
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
@@ -52,11 +50,8 @@ def retrieve(
     cfg: dict,
     *,
     max_queries: int | None = None,
-    diagnostic_owner_mode: str | None = None,
 ) -> dict:
     """Rank one split and save its Top-M scores with complete provenance."""
-    if diagnostic_owner_mode is not None and cfg["split"] != "val":
-        raise ValueError("owner mode diagnostics require the validation split")
     started = perf_counter()
     configure_determinism(cfg["runtime"].get("deterministic", True))
     device = resolve_device(cfg)
@@ -105,8 +100,6 @@ def retrieve(
             "selected config predates the scoring contract; rerun val calibration"
         )
     selected = cfg.get("selected_retrieval")
-    if isinstance(selected, dict):
-        selected = {"pooling": "penalized", **selected}
     if selected is not None and (
         not isinstance(selected, dict) or set(selected) != set(SELECTED_RETRIEVAL_KEYS)
     ):
@@ -126,24 +119,11 @@ def retrieve(
         selected_owner_mode = selected_matching.get("owner_mode", DEFAULT_OWNER_MODE)
         if selected_owner_mode != trained_owner_mode:
             raise ValueError("owner mode differs from validation selection")
-    if diagnostic_owner_mode is not None:
-        model_cfg["fine_matching"] = matching_settings(
-            {**model_cfg["fine_matching"], "owner_mode": diagnostic_owner_mode}
-        )
     architecture = checkpoint.get("architecture_version")
-    if architecture not in (
-        ARCHITECTURE_VERSION,
-        POOLED_PERSON_ARCHITECTURE,
-        SHARED_BINDING_ARCHITECTURE,
-    ):
+    if architecture != ARCHITECTURE_VERSION:
         raise ValueError(
-            "checkpoint architecture is incompatible; train in a new output directory"
-        )
-    if architecture != ARCHITECTURE_VERSION and model_cfg.get(
-        "context_person_tokens", False
-    ):
-        raise ValueError(
-            "legacy checkpoint architecture cannot use context person tokens"
+            "retrieval requires the current matching architecture; "
+            "initialize a new run from a v6 baseline with --init-checkpoint"
         )
     check_clip_config(train_cfg)
     check_clip_config(cfg)
@@ -227,26 +207,9 @@ def retrieve(
         person_input_dim=checkpoint["person_input_dim"],
         native_input_dim=checkpoint.get("native_input_dim"),
         max_subjects=max_subjects,
-        shared_binding=(
-            architecture == SHARED_BINDING_ARCHITECTURE
-            or checkpoint.get("binding_shared", False)
-        ),
+        shared_binding=checkpoint.get("binding_shared", False),
     ).to(device)
-    state = checkpoint["model"]
-    if architecture == SHARED_BINDING_ARCHITECTURE:
-        # v4 used the grounding weights for both calls during inference.
-        if any(key.startswith("reasoning_binding.") for key in state):
-            raise ValueError(
-                "shared-binding checkpoint contains reasoning_binding weights"
-            )
-        state.update(
-            {
-                key.replace("grounding.binding.", "reasoning_binding.", 1): value
-                for key, value in state.items()
-                if key.startswith("grounding.binding.")
-            }
-        )
-    model.load_state_dict(state)
+    model.load_state_dict(checkpoint["model"])
 
     output = retrieve_rankings(
         samples,
@@ -269,8 +232,6 @@ def retrieve(
         device=device,
         elapsed_seconds=perf_counter() - started,
     )
-    if model_cfg["fine_matching"]["owner_mode"] != trained_owner_mode:
-        metadata["fine_score_ablation"] = True
     # rankings.pt remains sufficient when copied without sibling logs/configs.
     output["provenance"] = metadata
     directory = output_directory(cfg)

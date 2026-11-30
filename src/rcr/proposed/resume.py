@@ -168,9 +168,12 @@ def load_resume(path: Path, output: Path) -> dict:
             "resume from last.pt in output.dir; keep the complete run directory"
         )
     progress = TrainingProgress(**state["progress"])
-    expected_shared = progress.epoch <= checkpoint["config"]["train"].get(
-        "context_warmup_epochs", 0
-    )
+    stage = checkpoint["config"]["train"].get("stage", "base")
+    if stage not in ("base", "matching"):
+        raise ValueError("checkpoint has an unknown training stage")
+    expected_shared = stage == "base" and progress.epoch <= checkpoint["config"][
+        "train"
+    ].get("context_warmup_epochs", 0)
     if (
         type(checkpoint.get("binding_shared")) is not bool
         or checkpoint["binding_shared"] != expected_shared
@@ -187,7 +190,10 @@ def load_resume(path: Path, output: Path) -> dict:
                 progress.epoch < 1
                 or not progress.batches
                 or not isinstance(progress.sampling_rng, torch.Tensor)
-                or not isinstance(progress.identity_rng, torch.Tensor)
+                or (
+                    stage == "base"
+                    and not isinstance(progress.identity_rng, torch.Tensor)
+                )
             )
         )
         or (
@@ -276,6 +282,11 @@ def restore_history(output: Path, progress: TrainingProgress) -> None:
 
 def cleanup_validation_caches(output: Path, progress: TrainingProgress) -> None:
     """Drop transient rankings only for epochs committed in the training checkpoint."""
+    if progress.best["epoch"] is not None:
+        # Matching epoch zero is a selected baseline, not a training-history row.
+        (output / "evaluation" / "epoch_000" / "pending_validation.pt").unlink(
+            missing_ok=True
+        )
     for row in progress.history:
         path = (
             output

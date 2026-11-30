@@ -26,7 +26,6 @@ from rcr.evaluation.runner import evaluate_run
 from rcr.proposed import losses, ranking, retrieve, sampling
 from rcr.proposed import train as training
 from rcr.proposed.batch import build_batch, build_supervision, prepare_visual_batch
-from rcr.proposed.contracts import SHARED_BINDING_ARCHITECTURE
 from rcr.proposed.losses import (
     _context_scores,
     compute_loss,
@@ -41,7 +40,6 @@ from rcr.proposed.sampling import (
     sample_candidates,
     sampling_settings,
 )
-from rcr.proposed.supervision import TrainSupervision
 from tests.helpers import (
     TextBackbone,
     Tokenizer,
@@ -137,15 +135,12 @@ def test_training_warmup_and_validation_selected_checkpoint(
         return compute(model, batch, *args, **settings)
 
     monkeypatch.setattr(training, "compute_loss", observe)
-    checkpoint = training.train(cfg)
+    checkpoint = training._train_base(cfg)
     expected = [0.0 if epoch <= warmup else 1.0 for epoch in range(1, 4)]
     assert [row["context_weight"] for row in weights] == expected
     assert native_tokens == [bool(value) for value in expected]
     assert all(row["context_score_weight"] == 0.23 for row in weights)
     assert all(row["coverage_score_weight"] == 0.04 for row in weights)
-    assert [row["context_swap_weight"] for row in weights] == [
-        cfg["loss"]["context_swap_weight"] * value for value in expected
-    ]
     history = [
         json.loads(line)
         for line in (checkpoint.parent / "history.jsonl").read_text().splitlines()
@@ -166,7 +161,10 @@ def test_training_warmup_and_validation_selected_checkpoint(
     for epoch in evaluated_epochs:
         directory = checkpoint.parent / "evaluation" / f"epoch_{epoch:03d}"
         assert (directory / "val_metrics.json").is_file()
-    best = max(evaluated, key=lambda row: row["val_checkpoint_score"])
+    best = max(
+        (row for row in evaluated if row["epoch"] > warmup),
+        key=lambda row: row["val_checkpoint_score"],
+    )
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     last = torch.load(
         checkpoint.parent / "last.pt", map_location="cpu", weights_only=True
@@ -386,120 +384,10 @@ def test_binding_splits_before_joint_mining_and_training(
     monkeypatch.setattr(training, "build_optimizer", record_optimizer)
     monkeypatch.setattr(training, "mine_hard_negatives", observe_mining)
     monkeypatch.setattr(training, "compute_loss", observe_training)
-    path = training.train(cfg)
+    path = training._train_base(cfg)
     assert steps == [True] * warmup + [False, False]
     assert mining == [warmup, warmup + 1]
     assert torch.load(path, weights_only=True)["binding_shared"] is False
-
-
-@pytest.mark.parametrize("defer", [False, True])
-@pytest.mark.parametrize(
-    "device",
-    [
-        "cpu",
-        pytest.param(
-            "cuda",
-            marks=pytest.mark.skipif(
-                not torch.cuda.is_available(), reason="CUDA is unavailable"
-            ),
-        ),
-    ],
-)
-def test_verified_swap_trains_context_on_the_same_assignment(
-    tiny_training_run, monkeypatch, defer, device
-):
-    _, cache, _, _ = tiny_training_run
-    data = training.load_rcr_data()
-    sample = data.samples_by_id["train"]
-    sample["subjects"].append({"subject_id": 2, "identity_ids": ["p2"]})
-    sample["final_desc"] = (
-        "Identify Subject 1 as the person on the left and Subject 2 as the other person"
-    )
-    sample["final_change"] = (
-        "then retrieve images where Subject 1 is to the left of Subject 2"
-    )
-    sample["positive_image_ids"] = ["a", "n"]
-    cache.boxes = torch.tensor([[0.0, 0.0, 0.45, 1.0], [0.55, 0, 1.0, 1.0]]).expand(
-        6, 2, 4
-    )
-    cache.mask = torch.ones(6, 2, dtype=torch.bool)
-    cache.persons = cache.persons[:2, 0].expand(6, -1, -1)
-    for name, order in (("q", ("p1", "p2")), ("a", ("p1", "p2")), ("n", ("p2", "p1"))):
-        data.gt_head_boxes_by_image[name] = [
-            {"identity_id": identity, "x": x, "y": 0.25, "width": 0.1, "height": 0.1}
-            for identity, x in zip(order, (0.15, 0.7), strict=True)
-        ]
-    supervision = TrainSupervision(data, cache)
-    supervision.prepare([sample], include_direction_swaps=True)
-    assert supervision.direction_swaps["train"] == (
-        sample["final_change"].replace("left", "right"),
-        {"a"},
-    )
-
-    class DirectionTokenizer(Tokenizer):
-        def __call__(self, texts, **kwargs):
-            tokens = super().__call__(texts, **kwargs)
-            for text, ids, offsets in zip(
-                texts, tokens["input_ids"], tokens["offset_mapping"], strict=True
-            ):
-                for i, (start, end) in enumerate(offsets):
-                    if text[start:end] == "right":
-                        ids[i] = 3
-            return tokens
-
-    text_encoder = TextEncoder(TextBackbone(), dim=8).to(device)
-    batch = build_batch(
-        [sample],
-        [["n", "a"]],
-        cache,
-        DirectionTokenizer(),
-        text_encoder,
-        device,
-        supervision=supervision,
-        identity_image_ids=[{"a", "n"}],
-        fafa_pooling="subject_mean",
-        include_direction_swaps=True,
-        defer_target_scenes=defer,
-    )
-    assert batch["direction_swap"]["positions"].tolist() == [[0, 1]]
-    model = training.RCRModel(dim=8, identity_dim=6, num_heads=2).to(device)
-    monkeypatch.setattr(
-        model.grounding,
-        "forward",
-        lambda scene, *args: scene.new_tensor([[[5, -5], [-5, 5]]]).expand(
-            len(scene), -1, -1
-        ),
-    )
-    seen = []
-    score = model.score_aligned_context
-
-    def observe(query, scene, persons, boxes, indices, patch_hw):
-        result = score(query, scene, persons, boxes, indices, patch_hw)
-        seen.append((indices.detach().clone(), result.detach()))
-        return result
-
-    monkeypatch.setattr(model, "score_aligned_context", observe)
-    settings = {**_only_loss("context"), "context_swap_weight": 0.25}
-    loss, parts = compute_loss(model, batch, (2, 2), context_batch_size=1, **settings)
-    assert parts["context_swap_active_fraction"] == 1
-    assert len(seen) == 3
-    torch.testing.assert_close(seen[1][0], seen[2][0])
-    torch.testing.assert_close(
-        parts["context_swap"],
-        torch.nn.functional.softplus(seen[2][1] - seen[1][1]).mean(),
-    )
-    loss.backward()
-    assert _has_gradient(model.reasoner.pair_proj)
-    assert _has_gradient(model.reasoner.score)
-    assert _has_gradient(model.target_builder)
-    assert _has_gradient(text_encoder.proj)
-    assert not _has_gradient(model.identity_head)
-
-    batch["direction_swap"]["target_roles"] = batch["direction_swap"][
-        "target_roles"
-    ].flip(1)
-    _, parts = compute_loss(model, batch, (2, 2), **settings)
-    assert parts["context_swap"] == parts["context_swap_active_fraction"] == 0
 
 
 def test_training_enables_identity_crop_mining_after_warmup(
@@ -525,7 +413,7 @@ def test_training_enables_identity_crop_mining_after_warmup(
 
     monkeypatch.setattr(training, "build_batch", observe_batch)
     monkeypatch.setattr(training, "_evaluate", observe_evaluate)
-    checkpoint = training.train(cfg)
+    checkpoint = training._train_base(cfg)
     assert mining == [False, True]
     assert backgrounds == [-3.5, -3.5]
     saved = torch.load(checkpoint, weights_only=True)
@@ -553,7 +441,7 @@ def test_training_validation_matches_run_with_the_same_parameters(
     if use_lora:
         _enable_text_lora(cfg, monkeypatch)
     cfg["candidate_ks"] = [1]
-    checkpoint = training.train(cfg)
+    checkpoint = training._train_base(cfg)
     data = training.load_rcr_data(None)
     monkeypatch.setattr(retrieve, "load_rcr_data", lambda *args: data)
     monkeypatch.setattr(retrieve, "GalleryCache", lambda *args, **kwargs: cache)
@@ -587,7 +475,7 @@ def test_training_is_independent_of_validation_frequency(
         run_dir = tmp_path / f"val-every-{every}"
         cfg["output"]["dir"] = str(run_dir)
         cfg["evaluation"]["every_epochs"] = every
-        training.train(cfg)
+        training._train_base(cfg)
         last = torch.load(run_dir / "last.pt", weights_only=True)
         history = [
             json.loads(row)
@@ -617,7 +505,7 @@ def test_training_selects_checkpoint_after_calibration_without_feedback(
     from rcr.evaluation.report import load_run
 
     cfg, cache, wandb_run, _ = tiny_training_run
-    cfg["train"].update(epochs=2, context_warmup_epochs=1)
+    cfg["train"].update(epochs=2, context_warmup_epochs=0)
     cfg["retrieval"]["top_m"] = 3
     data = training.load_rcr_data(None)
     _add_gallery_image(cache, data, "vx", "val")
@@ -631,7 +519,7 @@ def test_training_selects_checkpoint_after_calibration_without_feedback(
         return _fusion_example(source, context)
 
     monkeypatch.setattr(training, "retrieve_rankings", controlled)
-    checkpoint = training.train(cfg)
+    checkpoint = training._train_base(cfg)
     best = torch.load(checkpoint, weights_only=True)
     last = torch.load(checkpoint.parent / "last.pt", weights_only=True)
     selected = yaml.safe_load((checkpoint.parent / "selected.yaml").read_text())
@@ -645,7 +533,7 @@ def test_training_selects_checkpoint_after_calibration_without_feedback(
     assert [row["val_fine_coarse_weight"] for row in history] == [0.25, 0.15]
     assert best["epoch"] == best["best_epoch"] == 1
     assert last["epoch"] == 2 and last["best_epoch"] == 1
-    assert best["binding_shared"] is True and last["binding_shared"] is False
+    assert best["binding_shared"] is False and last["binding_shared"] is False
     assert best["validation"]["fine_coarse_weight"] == 0.25
     assert last["validation"]["fine_coarse_weight"] == 0.15
     assert best["best_fine_coarse_weight"] == last["best_fine_coarse_weight"] == 0.25
@@ -679,7 +567,7 @@ def test_training_rejects_invalid_calibration_before_reading_data(
         training, "load_rcr_data", lambda *args: pytest.fail("read training data")
     )
     with pytest.raises(ValueError, match=key):
-        training.train(cfg)
+        training._train_base(cfg)
 
 
 # Sampling, mining and fine-score supervision.
@@ -1112,7 +1000,7 @@ def test_training_logs_replaced_and_verified_context_negatives(tiny_training_run
     cfg["model"]["fine_matching"].update(
         selection_threshold=0.0001, background_logit=-20, identity_threshold=-1
     )
-    directory = training.train(cfg).parent
+    directory = training._train_base(cfg).parent
     pool = json.loads((directory / "hard_negatives.json").read_text())["pools"]["train"]
     assert set(pool["semantic_context"]) == set(pool["semantic"])
     history = [
@@ -1156,6 +1044,7 @@ def test_fine_mining_uses_common_union_filters_and_restores_modes(
     second = {**deepcopy(sample), "sample_id": "train2"}
     samples = [sample, second]
     cache.scenes[:, 0, 0] = torch.arange(6)
+    cache.persons[:, 0, 0] = torch.arange(6)
     scored = []
     native = cache.native_queries
 
@@ -1175,7 +1064,7 @@ def test_fine_mining_uses_common_union_filters_and_restores_modes(
     def fine(query, scene, *args, **kwargs):
         assert not model.training and not text.training and not torch.is_grad_enabled()
         assert kwargs["context_weight"] == 0
-        ids = scene[:, 0, 0].long()
+        ids = (scene if scene is not None else args[0])[:, 0, 0].long()
         scored.extend(ids.tolist())
         values = torch.tensor([9, 9, 0.1, 0.7, 0.8, 0.3])[ids]
         return {
@@ -1532,10 +1421,9 @@ def test_partial_sampling_keeps_gt_masks_and_prefetch_mined_provenance(tiny_rank
     assert {sampled.images[0][i] for i in rejected} == {"a", "n", "vq", "vn"}
 
 
-@pytest.mark.parametrize("rejection_loss_mode", ["softplus", "hinge"])
 @pytest.mark.parametrize("variant", ["both", "semantic", "rejection"])
 def test_train_runs_mining_and_validation_after_warmup(
-    tiny_training_run, monkeypatch, variant, rejection_loss_mode
+    tiny_training_run, monkeypatch, variant
 ):
     cfg, cache, wandb, _ = tiny_training_run
     data = training.load_rcr_data(None)
@@ -1562,7 +1450,6 @@ def test_train_runs_mining_and_validation_after_warmup(
     rejection_weight = 0.2 if variant != "semantic" else 0
     cfg["loss"].update(
         context_rejection_weight=rejection_weight,
-        rejection_loss_mode=rejection_loss_mode,
     )
     mine, observed = training.mine_hard_negatives, []
     hinge_calls = []
@@ -1580,15 +1467,13 @@ def test_train_runs_mining_and_validation_after_warmup(
 
     monkeypatch.setattr(training, "mine_hard_negatives", observe_mining)
     monkeypatch.setattr(losses, "rejection_hinge_loss", observe_hinge)
-    checkpoint = training.train(cfg)
+    checkpoint = training._train_base(cfg)
     history = [
         json.loads(s)
         for s in (checkpoint.parent / "history.jsonl").read_text().splitlines()
     ]
     assert len(observed) == 2
-    assert len(hinge_calls) == (
-        2 if rejection_loss_mode == "hinge" and rejection_weight else 0
-    )
+    assert len(hinge_calls) == (2 if rejection_weight else 0)
     assert all(
         pools["train"].get("identity", []) == (["n"] if rejection_weight else [])
         for pools in observed
@@ -1634,7 +1519,6 @@ def test_train_runs_mining_and_validation_after_warmup(
     saved = torch.load(checkpoint, weights_only=True)
     assert saved["config"]["method"] == "proposed"
     assert saved["config"]["loss"]["context_rejection_weight"] == rejection_weight
-    assert saved["config"]["loss"]["rejection_loss_mode"] == rejection_loss_mode
     assert saved["config"]["retrieval"]["context_weight"] == 0.1
     assert wandb.finished
 
@@ -1735,12 +1619,6 @@ def test_rejection_hinge_empty_pairs_backward(positive, valid):
     assert base.grad is None
 
 
-@pytest.mark.parametrize("mode", ["invalid", "HINGE", "", None, True, 1, []])
-def test_loss_settings_reject_invalid_rejection_modes(mode):
-    with pytest.raises(ValueError, match="loss.rejection_loss_mode"):
-        losses.loss_settings({"rejection_loss_mode": mode})
-
-
 def test_semantic_gradient_uses_detached_base_margin(objective_batch, monkeypatch):
     model, batch = objective_batch
     # Raw H prefers the positive. Its same-ID negative wins on binding and coverage.
@@ -1775,31 +1653,15 @@ def test_semantic_gradient_uses_detached_base_margin(objective_batch, monkeypatc
     assert model.binding_log_scale.grad is None
 
 
-def test_legacy_rejection_mode_matches_explicit_softplus(objective_batch):
-    model, batch = objective_batch
-    batch["hard_identity_negative_mask"][0, 2] = True
-    legacy = {**_only_loss("context"), "context_rejection_weight": 0.5}
-    legacy.pop("rejection_loss_mode")
-    resolved = losses.loss_settings(legacy)
-    explicit = losses.loss_settings({**legacy, "rejection_loss_mode": "softplus"})
-    assert resolved == explicit and resolved["rejection_loss_mode"] == "softplus"
-    reference, reference_parts = compute_loss(model, batch, (2, 2), **explicit)
-    reference_grad = torch.autograd.grad(reference, batch["target_persons"])[0]
-    for settings in (legacy, resolved):
-        value, parts = compute_loss(model, batch, (2, 2), **settings)
-        torch.testing.assert_close(value, reference, rtol=0, atol=0)
-        for key in reference_parts:
-            torch.testing.assert_close(parts[key], reference_parts[key], rtol=0, atol=0)
-        gradient = torch.autograd.grad(value, batch["target_persons"])[0]
-        torch.testing.assert_close(gradient, reference_grad, rtol=0, atol=0)
-
-
 @pytest.mark.parametrize("weight,temperature", [(0.1, 0.1), (0.2, 0.15), (0.0, 0.1)])
 @pytest.mark.parametrize("covered", ["both", "positive_only", "hard_only", "unmined"])
 def test_context_hinge_reuses_scores_and_detaches_binding_and_coverage(
     objective_batch, monkeypatch, weight, temperature, covered
 ):
     model, batch = objective_batch
+    # This numerical reference exercises predicted margins. Conservative
+    # recovery cannot supply a teacher for these ambiguous query crops.
+    batch["context_query_multi_head_crops"].fill_(True)
     batch["hard_identity_negative_mask"][0, 2] = covered != "unmined"
     with torch.no_grad():
         model.binding_log_scale.fill_(math.log(math.expm1(2)))
@@ -1820,7 +1682,7 @@ def test_context_hinge_reuses_scores_and_detaches_binding_and_coverage(
 
     def score(*args, **kwargs):
         calls.append(kwargs)
-        return context, coverage, binding, torch.full((1, 3, 1), -1)
+        return context, coverage, binding, torch.zeros(1, 3, 1, dtype=torch.long)
 
     monkeypatch.setattr(losses, "_context_scores", score)
     value, parts = compute_loss(
@@ -1829,7 +1691,6 @@ def test_context_hinge_reuses_scores_and_detaches_binding_and_coverage(
         (2, 2),
         **{
             **_only_loss("context"),
-            "rejection_loss_mode": "hinge",
             "context_rejection_weight": 0.5,
             "context_temperature": temperature,
         },
@@ -1908,8 +1769,12 @@ def test_context_loss_uses_scaled_context_and_full_score_for_rejection(
     rejection_valid = (
         batch["positive_mask"] | batch["hard_identity_negative_mask"]
     ) & (coverage > 0)
-    rejection = retrieval_loss(
-        full_score / temperature, batch["positive_mask"], rejection_valid
+    rejection = rejection_hinge_loss(
+        (model.binding_scale * binding + 0.07 * coverage).detach(),
+        weight * raw_context,
+        batch["positive_mask"],
+        rejection_valid,
+        temperature,
     )
     torch.testing.assert_close(parts["context_semantic"], semantic)
     torch.testing.assert_close(parts["context_rejection"], rejection)
@@ -1918,66 +1783,8 @@ def test_context_loss_uses_scaled_context_and_full_score_for_rejection(
     assert parts["context_fda_error"].item() == 1
 
 
-@pytest.mark.parametrize("covered_hard", [True, False])
-def test_context_losses_receive_the_exact_semantic_and_rejection_logits(
-    objective_batch, monkeypatch, covered_hard
-):
-    model, batch = objective_batch
-    batch["hard_identity_negative_mask"][0, 2] = True
-    context = torch.tensor([[0.8, 0.3, -0.4]], requires_grad=True)
-    binding = torch.tensor([[0.7, 0.2, 0.1]])
-    coverage = torch.full((1, 3), 0.5)
-    if not covered_hard:
-        coverage[0, 2] = 0
-    assignments = torch.full((1, 3, 1), -1, dtype=torch.long)
-    monkeypatch.setattr(
-        losses,
-        "_context_scores",
-        lambda *args, **kwargs: (context, coverage, binding, assignments),
-    )
-    observed = []
-
-    def read_loss(scores, positive, valid):
-        observed.append((scores.detach().clone(), valid.detach().clone()))
-        return retrieval_loss(scores, positive, valid)
-
-    monkeypatch.setattr(losses, "retrieval_loss", read_loss)
-    total, parts = compute_loss(
-        model,
-        batch,
-        (2, 2),
-        **{
-            **_only_loss("context"),
-            "context_temperature": 0.1,
-            "context_rejection_weight": 0.5,
-        },
-        context_score_weight=0.1,
-        coverage_score_weight=0.04,
-    )
-    assert len(observed) == 2
-    torch.testing.assert_close(observed[0][0], observed[1][0])
-    assert observed[1][0][0, 0].item() == pytest.approx(8.0)
-    assert (observed[1][0][0, 0] * 0.1).item() == pytest.approx(0.80)
-    assert observed[0][1].tolist() == [[True, True, False]]
-    assert observed[1][1].tolist() == [[True, False, covered_hard]]
-    semantic = torch.nn.functional.softplus(torch.tensor(2.5 - 8.0))
-    rejection = (
-        torch.nn.functional.softplus(torch.tensor(0.8 - 8.0))
-        if covered_hard
-        else torch.tensor(0.0)
-    )
-    torch.testing.assert_close(parts["context_semantic"], semantic)
-    torch.testing.assert_close(parts["context_rejection"], rejection)
-    torch.testing.assert_close(total, semantic + 0.5 * rejection)
-    total.backward()
-    assert context.grad is not None and context.grad.abs().sum() > 0
-    assert bool(context.grad[0, 2] != 0) == covered_hard
-    assert not binding.requires_grad and not coverage.requires_grad
-
-
-@pytest.mark.parametrize("mode", ["softplus", "hinge"])
 def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
-    objective_batch, monkeypatch, mode
+    objective_batch, monkeypatch
 ):
     model, batch = objective_batch
     roles = torch.tensor([[[1, 1, 1, 0], [0, 0, 0, 1]]] * 2).bool()
@@ -2012,9 +1819,25 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
             assignment,
         ),
     )
+    # Isolate verification of the predicted route; the recovery tests below
+    # exercise annotation-driven routes and their independent completeness gate.
+    monkeypatch.setattr(
+        losses,
+        "_recovered_context_members",
+        lambda *args, **kwargs: (
+            torch.zeros_like(query.membership),
+            torch.full_like(assignment, -1),
+            torch.zeros(2, 6, dtype=torch.bool),
+        ),
+    )
     multi_head = torch.zeros(2, 6, 4, dtype=torch.bool)
     multi_head[0, 2, 0] = True
     batch.update(
+        query_person_mask=torch.ones(2, 4, dtype=torch.bool),
+        target_mask=torch.ones(2, 6, 4, dtype=torch.bool),
+        target_boxes=torch.tensor(
+            [[0.0, 0, 0.2, 1], [0.3, 0, 0.5, 1], [0.6, 0, 0.8, 1], [0.9, 0, 1, 1]]
+        )[None, None].expand(2, 6, -1, -1),
         query_identity_labels=torch.tensor([[0, 0, 1, 2]] * 2),
         grounding_targets=roles,
         context_required_member_counts=torch.tensor([[2, 1]] * 2),
@@ -2039,34 +1862,16 @@ def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
     settings = {
         **_only_loss("context"),
         "context_rejection_weight": 0.5,
-        "rejection_loss_mode": mode,
     }
-    baseline, before = compute_loss(model, batch, (2, 2), **settings)
-    filtered, after = compute_loss(
-        model, batch, (2, 2), **{**settings, "context_verify_members": True}
-    )
+    filtered, after = compute_loss(model, batch, (2, 2), **settings)
     expected = torch.nn.functional.softplus(raw[0, 2:4] - raw[0, :2]).mean()
     torch.testing.assert_close(after["context_semantic"], expected)
-    assert before["context_active_fraction"] == 1
     assert after["context_active_fraction"] == 0.5
-    torch.testing.assert_close(before["context_rejection"], after["context_rejection"])
-    baseline_grad = torch.autograd.grad(baseline, raw)[0]
     filtered_grad = torch.autograd.grad(filtered, raw)[0]
-    torch.testing.assert_close(baseline_grad[:, 5], filtered_grad[:, 5])
     assert (filtered_grad[:, 5] > 0).all()
     assert (filtered_grad[:, 4] == 0).all()
 
-    assert before["semantic_context_used"].item() == 6
     assert after["semantic_context_used"].item() == 2
-    original_fields = [
-        index
-        for index, name in enumerate(losses.FINE_COUNT_FIELDS)
-        if not name.startswith("fine_effective_")
-    ]
-    torch.testing.assert_close(
-        before["fine_pair_counts"][:, original_fields],
-        after["fine_pair_counts"][:, original_fields],
-    )
     totals = {}
     training._record_fine_counts(
         totals,
@@ -2099,6 +1904,9 @@ def _recovery_annotations():
         "context_target_identity_labels": torch.tensor([[[30, 10, 20]] * 2]),
         "context_target_multi_head_crops": torch.zeros(1, 2, 3, dtype=torch.bool),
         "target_mask": torch.ones(1, 2, 3, dtype=torch.bool),
+        "target_boxes": torch.tensor(
+            [[0.0, 0, 0.2, 1], [0.4, 0, 0.6, 1], [0.8, 0, 1, 1]]
+        )[None, None].expand(1, 2, -1, -1),
     }
     return query, batch
 
@@ -2183,6 +1991,7 @@ def test_context_recovery_handles_empty_detections_and_rejects_missing_safety_la
         "target_mask",
     ):
         batch[name] = batch[name][..., :0]
+    batch["target_boxes"] = batch["target_boxes"][..., :0, :]
     _, indices, complete = losses._recovered_context_members(query, batch)
     assert not complete.any() and (indices == -1).all()
     del batch["context_query_multi_head_crops"]
@@ -2255,19 +2064,13 @@ def test_context_recovery_rebuilds_reference_and_learns_when_prediction_is_wrong
     monkeypatch.setattr(model.grounding, "forward", lambda *args, **kwargs: logits)
     settings = {
         **_only_loss("context"),
-        "context_verify_members": True,
         "context_rejection_weight": 0.5,
         "context_batch_size": 1,
     }
     query = _encode(model, batch)
     predicted = _context_scores(model, query, batch, (2, 2), 1)
-    _, before = compute_loss(model, batch, (2, 2), **settings)
-    total, after = compute_loss(
-        model, batch, (2, 2), **{**settings, "context_recover_members": True}
-    )
-    assert before["context_semantic"] == 0 and before["context_active_fraction"] == 0
+    total, after = compute_loss(model, batch, (2, 2), **settings)
     assert after["context_semantic"] > 0 and after["context_active_fraction"] == 1
-    torch.testing.assert_close(after["context_rejection"], before["context_rejection"])
     counts = dict(
         zip(losses.FINE_COUNT_FIELDS, after["fine_pair_counts"][0], strict=True)
     )
@@ -2341,8 +2144,6 @@ def test_recovered_person_token_context_has_finite_checkpointed_cpu_amp_gradient
     )
     settings = {
         **_only_loss("context"),
-        "context_verify_members": True,
-        "context_recover_members": True,
         "context_batch_size": 1,
     }
     with torch.autocast("cpu", dtype=torch.bfloat16):
@@ -2390,8 +2191,6 @@ def test_context_recovery_adds_only_missing_pairs_and_keeps_each_route_gradient(
         (2, 2),
         **{
             **_only_loss("context"),
-            "context_verify_members": True,
-            "context_recover_members": True,
             "context_batch_size": 1,
         },
     )
@@ -2413,9 +2212,8 @@ def test_context_recovery_adds_only_missing_pairs_and_keeps_each_route_gradient(
     assert recovered_scores.grad[0, 1] == 0 and recovered_scores.grad[0, 2] > 0
 
 
-@pytest.mark.parametrize("rejection_loss_mode", ["softplus", "hinge"])
 def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
-    tiny_training_run, monkeypatch, rejection_loss_mode
+    tiny_training_run, monkeypatch
 ):
     cfg, cache, _, _ = tiny_training_run
     data = training.load_rcr_data(None)
@@ -2442,10 +2240,6 @@ def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
     cfg["train"]["identity_sampling"]["max_crops"] = 0
     cfg["evaluation"]["enabled"] = cfg["wandb"]["enabled"] = False
     cfg["loss"]["context_rejection_weight"] = 0.5
-    cfg["loss"]["context_swap_weight"] = 0.0
-    assert cfg["loss"]["rejection_loss_mode"] == "hinge"
-    cfg["loss"]["rejection_loss_mode"] = rejection_loss_mode
-    assert cfg["loss"]["context_swap_weight"] == 0
     assert cfg["retrieval"]["coverage_weight"] == 0.04
     assert cfg["retrieval"]["context_weight"] == 0.1
     assert cfg["train"]["sampling"]["partial_id_quota"] == 6
@@ -2454,12 +2248,10 @@ def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
     schedule, mining = [], []
 
     def observe(*args, **settings):
-        assert settings["rejection_loss_mode"] == rejection_loss_mode
         schedule.append(
             (
                 settings["context_weight"],
                 settings["context_rejection_weight"],
-                settings["context_swap_weight"],
             )
         )
         return compute(*args, **settings)
@@ -2470,10 +2262,8 @@ def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
 
     monkeypatch.setattr(training, "compute_loss", observe)
     monkeypatch.setattr(training, "mine_hard_negatives", observe_mining)
-    checkpoint = training.train(cfg)
-    assert schedule == (
-        [(0.0, 0.0, 0.0)] * 4 + [(1.0, 0.0, 0.0)] * 2 + [(1.0, 0.5, 0.0)] * 14
-    )
+    checkpoint = training._train_base(cfg)
+    assert schedule == ([(0.0, 0.0)] * 4 + [(1.0, 0.0)] * 2 + [(1.0, 0.5)] * 14)
     assert mining == [(epoch, 0.005) for epoch in (7, 11, 15, 19)]
     history = [
         json.loads(s)
@@ -2510,7 +2300,7 @@ def test_context_mining_waits_for_active_context_and_rejection(
         return result
 
     monkeypatch.setattr(training, "mine_hard_negatives", observe)
-    training.train(cfg)
+    training._train_base(cfg)
     assert weights == [0, 0, 0.005]
     assert ["rejection_context" in pool for pool in pools] == [False, False, True]
 
@@ -2711,7 +2501,7 @@ def _pause(cfg, monkeypatch):
 
     with monkeypatch.context() as interrupted:
         interrupted.setattr(training, "compute_loss", stop)
-        training.train(cfg)
+        training._train_base(cfg)
 
 
 def _configure(cfg, data):
@@ -2789,7 +2579,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
     monkeypatch.setattr(training, "retrieve_rankings", observe_retrieval)
     reference_cfg = copy.deepcopy(cfg)
     reference_cfg["output"]["dir"] += "-reference"
-    reference = training.train(reference_cfg)
+    reference = training._train_base(reference_cfg)
     reference_last = torch.load(reference.parent / "last.pt", weights_only=True)
     reference_best = torch.load(reference, weights_only=True)
     reference_history = (reference.parent / "history.jsonl").read_text()
@@ -2814,7 +2604,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
                 return result
 
             interrupted.setattr(training, "compute_loss", stop)
-            training.train(cfg)
+            training._train_base(cfg)
         else:
             if fault == "initial":
                 save = training.save_torch
@@ -2862,10 +2652,10 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
 
                 interrupted.setattr(training, "save_selection", fail_selection)
             if fault == "before_joint_step":
-                training.train(cfg)
+                training._train_base(cfg)
             else:
                 with pytest.raises(RuntimeError, match="injected interruption"):
-                    training.train(cfg)
+                    training._train_base(cfg)
     assert signal.getsignal(signal.SIGTERM) == previous_handler
     output = Path(cfg["output"]["dir"])
     pending = torch.load(output / "last.pt", weights_only=True)
@@ -2882,7 +2672,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
             "signal": 5,
             "after_step": 4,
             "validation": 3,
-            "selection": 3,
+            "selection": 6,
         }[fault]
     )
     assert pending["binding_shared"] == (state["progress"]["epoch"] <= 1)
@@ -2899,7 +2689,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
     if fault in ("validation", "selection"):
         assert state["progress"]["phase"] == "validation"
     observations[:] = observations[:saved_step]
-    resumed = training.train(cfg, resume="auto")
+    resumed = training._train_base(cfg, resume="auto")
     last = torch.load(output / "last.pt", weights_only=True)
     best = torch.load(resumed, weights_only=True)
     for key in (
@@ -2924,7 +2714,7 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
     )
     assert json.loads((output / "training_status.json").read_text())["complete"]
     digest = sha256_file(output / "last.pt")
-    assert training.train(cfg, resume="auto") == resumed
+    assert training._train_base(cfg, resume="auto") == resumed
     assert sha256_file(output / "last.pt") == digest
 
 
@@ -3008,7 +2798,7 @@ def test_resume_retains_partial_and_context_pools_batches_masks_and_rng(
     reference_cfg = deepcopy(cfg)
     reference_cfg["train"]["prefetch_batches"] = 0
     reference_cfg["output"]["dir"] += "-reference"
-    reference_path = training.train(reference_cfg)
+    reference_path = training._train_base(reference_cfg)
     reference = torch.load(reference_path, weights_only=True)
     expected_batches = list(batches)
     expected_mining = list(mining)
@@ -3024,7 +2814,7 @@ def test_resume_retains_partial_and_context_pools_batches_masks_and_rng(
 
     with monkeypatch.context() as interrupted:
         interrupted.setattr(training, "compute_loss", stop)
-        training.train(cfg)
+        training._train_base(cfg)
     output = Path(cfg["output"]["dir"])
     pending = torch.load(output / "last.pt", weights_only=True)["training_state"][
         "progress"
@@ -3033,7 +2823,7 @@ def test_resume_retains_partial_and_context_pools_batches_masks_and_rng(
     assert pending["hard_pools"]["train"]["rejection_context"] == ["part0", "zero0"]
     assert pending["candidate_totals"]["candidate_rejection_context"] == 2
     assert mining == [3]
-    resumed_path = training.train(cfg, resume="auto")
+    resumed_path = training._train_base(cfg, resume="auto")
     resumed = torch.load(resumed_path, weights_only=True)
     assert batches == expected_batches
     assert mining == expected_mining == [3, 9]
@@ -3059,10 +2849,10 @@ def test_prefetch_preserves_serial_weights_optimizer_sampling_and_history(
     serial_cfg = deepcopy(cfg)
     serial_cfg["train"]["prefetch_batches"] = 0
     serial_cfg["output"]["dir"] += "-serial"
-    serial_path = training.train(serial_cfg)
+    serial_path = training._train_base(serial_cfg)
     serial = torch.load(serial_path, weights_only=True)
     cfg["train"]["prefetch_batches"] = 1
-    prefetched_path = training.train(cfg)
+    prefetched_path = training._train_base(cfg)
     prefetched = torch.load(prefetched_path, weights_only=True)
     for name in ("model", "text_encoder", "state_supervised_pairs"):
         _equal(prefetched[name], serial[name])
@@ -3081,7 +2871,7 @@ def test_legacy_checkpoint_rejected_without_overwriting(tiny_training_run):
     torch.save({"epoch": 3, "model": {"weight": torch.ones(1)}}, path)
     digest = sha256_file(path)
     with pytest.raises(ValueError, match="no complete optimizer/scaler/RNG"):
-        training.train(cfg, resume="auto")
+        training._train_base(cfg, resume="auto")
     assert sha256_file(path) == digest
     assert list(output.iterdir()) == [path]
 
@@ -3092,11 +2882,11 @@ def test_shared_binding_checkpoint_cannot_resume(tiny_training_run, monkeypatch)
     _pause(cfg, monkeypatch)
     path = Path(cfg["output"]["dir"]) / "last.pt"
     saved = torch.load(path, weights_only=True)
-    saved["architecture_version"] = SHARED_BINDING_ARCHITECTURE
+    saved["architecture_version"] = "fafa-aligned-pair-cls-v4"
     torch.save(saved, path)
     digest = sha256_file(path)
     with pytest.raises(ValueError, match="resume requires the same architecture"):
-        training.train(cfg, resume="auto")
+        training._train_base(cfg, resume="auto")
     assert sha256_file(path) == digest
 
 
@@ -3144,7 +2934,7 @@ def test_resume_checks_independent_query_cache(tiny_training_run, monkeypatch):
     _pause(cfg, monkeypatch)
     cache.native.query_cache.cache_id = "rebuilt"
     with pytest.raises(ValueError, match="inputs"):
-        training.train(cfg, resume="auto")
+        training._train_base(cfg, resume="auto")
 
 
 @pytest.mark.parametrize("change", ["config", "inputs", "source_sha256", "runtime"])
@@ -3169,7 +2959,7 @@ def test_incompatible_resume_leaves_run_untouched(
 
     monkeypatch.setattr(training, "resume_signature", changed)
     with pytest.raises(ValueError, match=change):
-        training.train(cfg, resume="auto")
+        training._train_base(cfg, resume="auto")
     assert [sha256_file(path) for path in paths] == digests
 
 
@@ -3178,11 +2968,8 @@ def test_incompatible_resume_leaves_run_untouched(
     [
         ("train.sampling.partial_id_quota", 7),
         ("train.sampling.rejection_mining_context_weight", 0.006),
-        ("loss.rejection_loss_mode", "softplus"),
-        ("loss.context_verify_members", False),
-        ("loss.context_recover_members", False),
         ("model.context_person_tokens", False),
-        ("model.fine_matching.owner_mode", "raw_logit"),
+        ("model.fine_matching.identity_threshold", 0.3),
     ],
 )
 def test_changed_training_settings_require_a_new_run(
@@ -3194,13 +2981,11 @@ def test_changed_training_settings_require_a_new_run(
     path = Path(cfg["output"]["dir"]) / "last.pt"
     digest = sha256_file(path)
     cfg = override_config(cfg, {key: value})
-    if key == "loss.context_verify_members" and not value:
-        cfg["loss"]["context_recover_members"] = False
     with pytest.raises(ValueError, match="config"):
-        training.train(cfg, resume="auto")
+        training._train_base(cfg, resume="auto")
     assert sha256_file(path) == digest
     with pytest.raises(FileExistsError, match="new output.dir"):
-        training.train(cfg)
+        training._train_base(cfg)
 
 
 def test_resume_accepts_changed_checkpoint_cadence(tiny_training_run, monkeypatch):
@@ -3208,7 +2993,7 @@ def test_resume_accepts_changed_checkpoint_cadence(tiny_training_run, monkeypatc
     cfg["train"]["epochs"] = 2
     _pause(cfg, monkeypatch)
     cfg.setdefault("checkpointing", {})["every_steps"] = 1
-    checkpoint = training.train(cfg, resume="auto")
+    checkpoint = training._train_base(cfg, resume="auto")
     assert checkpoint.name == "best.pt"
     last = torch.load(checkpoint.parent / "last.pt", weights_only=True)
     assert last["epoch"] == 2
@@ -3279,7 +3064,7 @@ with MonkeyPatch.context() as patch:
                 signal.raise_signal(signal.SIGTERM)
             return loss
         patch.setattr(training, 'compute_loss', stop)
-    training.train(cfg, resume='auto' if phase == 'resume' else None)
+    training._train_base(cfg, resume='auto' if phase == 'resume' else None)
 """
     for phase, name, seed in (
         ("full", "reference", "11"),
@@ -3346,5 +3131,441 @@ def test_cli_dispatches_explicit_resume(monkeypatch, resume):
     monkeypatch.setattr(training, "train", lambda cfg, **kwargs: calls.append(kwargs))
     main(["train", "--config", "configs/proposed.yaml", *resume])
     assert calls == [
-        {"resume": None if not resume else "auto" if len(resume) == 1 else resume[1]}
+        {
+            "resume": None if not resume else "auto" if len(resume) == 1 else resume[1],
+            "init_checkpoint": None,
+        }
     ]
+
+
+# Dedicated fine matching: actual assignment decisions, label safety and gradients.
+
+
+def _structured_case(scores, correct, absent, *, rows=None, valid=None, weights=None):
+    from rcr.proposed.matching import structured_matching_loss
+
+    scores = torch.tensor(scores, dtype=torch.float32).reshape(1, 1, len(absent), -1)
+    scores.requires_grad_()
+    q, t = scores.shape[-2:]
+    good = torch.tensor(correct, dtype=torch.bool).reshape(1, 1, q, t)
+    rows = (
+        torch.ones(1, 1, q, dtype=torch.bool)
+        if rows is None
+        else torch.tensor(rows).bool().reshape(1, 1, q)
+    )
+    valid = (
+        torch.ones(1, 1, t, dtype=torch.bool)
+        if valid is None
+        else torch.tensor(valid).bool().reshape(1, 1, t)
+    )
+    weights = (
+        torch.ones(1, q)
+        if weights is None
+        else torch.tensor(weights).float().reshape(1, q)
+    )
+    value, metrics = structured_matching_loss(
+        scores,
+        weights,
+        rows,
+        good,
+        torch.tensor(absent, dtype=torch.bool).reshape(1, 1, q),
+        valid,
+    )
+    return scores, value, metrics
+
+
+def test_structured_matching_learns_false_real_rejection_and_below_threshold_truth():
+    false_real, rejection, absent = _structured_case([[0.6]], [[False]], [True])
+    assert rejection.item() == pytest.approx(0.5)
+    assert absent["matching_absent_false_real"] == 1
+    rejection.backward()
+    assert false_real.grad.item() > 0
+
+    missed, recovery, present = _structured_case([[0.1]], [[True]], [False])
+    assert recovery.item() == pytest.approx(0.2)
+    assert present["matching_present_false_null"] == 1
+    recovery.backward()
+    assert missed.grad.item() < 0
+
+
+def test_structured_matching_resolves_global_competition_instead_of_row_argmax():
+    scores, value, metrics = _structured_case(
+        [[0.7, 0.8], [0.1, 0.75]], [[True, False], [False, True]], [False, False]
+    )
+    # Independent row maxima collide at column 1, but the correct joint solution
+    # has the largest total utility with a margin over all incorrect assignments.
+    assert scores.argmax(-1).flatten().tolist() == [1, 1]
+    assert value.item() == pytest.approx(0.0, abs=1e-7)
+    assert metrics["matching_present_correct"] == 2
+    assert metrics["matching_exact_pairs"] == 1
+
+    scores, value, metrics = _structured_case(
+        [[0.45, 0.8], [0.1, 0.2]], [[True, False], [False, True]], [False, False]
+    )
+    assert value.item() > 0
+    value.backward()
+    assert scores.grad[0, 0, 0, 1] > 0
+    assert scores.grad[0, 0, 0, 0] < 0
+    assert scores.grad[0, 0, 1, 1] < 0
+
+
+def test_structured_matching_accepts_equivalent_truth_and_masks_unknowns():
+    scores, value, metrics = _structured_case(
+        [[0.8, 0.9, float("nan")], [float("nan")] * 3],
+        [[True, True, False], [False] * 3],
+        [False, False],
+        rows=[True, False],
+        valid=[True, True, False],
+    )
+    assert value.item() == 0
+    assert metrics["matching_supervised_rows"] == 1
+    assert metrics["matching_present_correct"] == 1
+    value.backward()
+    assert torch.isfinite(scores.grad).all()
+    assert not scores.grad[0, 0, 1].any()
+    assert not scores.grad[..., 2].any()
+
+
+def test_structured_matching_rejects_infeasible_teacher_and_preserves_null_ties():
+    with pytest.raises(ValueError, match="no feasible assignment"):
+        _structured_case([[0.8], [0.9]], [[True], [True]], [False, False])
+    _, _, metrics = _structured_case([[0.2]], [[False]], [True])
+    assert metrics["matching_absent_correct_null"] == 1
+    assert metrics["matching_absent_false_real"] == 0
+
+
+def test_matching_teacher_uses_all_candidates_and_distinguishes_absent_from_missing():
+    from rcr.proposed.batch import prepare_matching_batch
+    from tests.helpers import TinyCache
+
+    cache = TinyCache()
+    cache.persons = cache.persons.expand(-1, 2, -1).clone()
+    cache.mask = torch.ones(len(cache.image_ids), 2, dtype=torch.bool)
+    # Crop 1 is a duplicate; deployment suppresses it before supervision.
+    cache.boxes = cache.boxes.expand(-1, 2, -1).clone()
+    labels = {
+        "q": ["A", None],
+        "a": ["A", None],
+        "n": ["B", None],
+        "va": [None, "A"],
+    }
+    heads = {
+        image: [{"identity_id": identity}]
+        for image, identity in [("q", "A"), ("a", "A"), ("n", "B"), ("va", "A")]
+    }
+    supervision = SimpleNamespace(
+        heads=heads,
+        load_ids=lambda images, width, **kwargs: [
+            labels[image][:width] for image in images
+        ],
+    )
+    sample = _sample("train", "q", "a")
+    sample["subjects"][0]["identity_ids"] = ["A"]
+    batch = prepare_matching_batch(
+        [sample], [["a", "n", "va"]], cache, supervision=supervision
+    )
+    assert batch["matching_row_mask"][0, :, 0].tolist() == [True, True, False]
+    assert batch["matching_absent"][0, :, 0].tolist() == [False, True, False]
+    assert batch["matching_good_edges"][0, 0, 0].tolist() == [True, False]
+    assert batch["matching_supervision_counts"]["matching_unverified_present_rows"] == 1
+    assert batch["matching_supervision_counts"]["matching_suppressed_target_crops"] == 3
+    assert not batch["matching_target_mask"][0, 2].any()
+    with pytest.raises(ValueError, match="only read train"):
+        prepare_matching_batch([sample], [["vq"]], cache, supervision=supervision)
+
+
+def test_matching_loss_updates_only_copied_head_and_keeps_coarse_features_exact():
+    from rcr.proposed.losses import compute_matching_loss
+
+    torch.manual_seed(29)
+    model = training.RCRModel(dim=8, identity_dim=6, num_heads=2, dropout=0.5).eval()
+    model.requires_grad_(False)
+    model.initialize_matching_head()
+    model.matching_head.requires_grad_(True)
+    people = torch.randn(1, 2, 8)
+    target = torch.randn(1, 1, 2, 8)
+    baseline = model.encode_identity(people).detach().clone()
+    frozen = {
+        name: tensor.clone()
+        for name, tensor in model.state_dict().items()
+        if not name.startswith("matching_head.")
+    }
+    batch = {
+        "query_persons": people,
+        "query_person_mask": torch.ones(1, 2, dtype=torch.bool),
+        "target_persons": target,
+        "target_mask": torch.ones(1, 1, 2, dtype=torch.bool),
+        "matching_query_weights": torch.ones(1, 2),
+        "matching_row_mask": torch.ones(1, 1, 2, dtype=torch.bool),
+        "matching_good_edges": torch.eye(2, dtype=torch.bool).reshape(1, 1, 2, 2),
+        "matching_absent": torch.zeros(1, 1, 2, dtype=torch.bool),
+        "matching_target_mask": torch.ones(1, 1, 2, dtype=torch.bool),
+    }
+    optimizer = torch.optim.SGD(model.matching_head.parameters(), lr=0.1)
+    value, metrics = compute_matching_loss(model, batch, margin=0.8)
+    assert metrics["matching_present_rows"] == 2 and value > 0
+    value.backward()
+    assert _has_gradient(model.matching_head)
+    assert all(
+        parameter.grad is None
+        for name, parameter in model.named_parameters()
+        if not name.startswith("matching_head.")
+    )
+    optimizer.step()
+    torch.testing.assert_close(model.encode_identity(people), baseline, rtol=0, atol=0)
+    for name, expected in frozen.items():
+        torch.testing.assert_close(model.state_dict()[name], expected, rtol=0, atol=0)
+
+
+def _validation_quality(selection, score):
+    """Control checkpoint publication while retaining the real retrieval flow."""
+    values = {"full_map": score, "macro_full_map": score, "checkpoint_score": score}
+    selection.metrics["overall"].update(values)
+    for row in selection.metrics["by_case"].values():
+        row["full_map"] = score
+    selection.best.update(values)
+    return selection
+
+
+def test_public_training_runs_base_then_matching_with_frozen_source(
+    tiny_training_run, monkeypatch
+):
+    cfg, _, _, _ = tiny_training_run
+    cfg["train"].update(epochs=2, context_warmup_epochs=1, matching_epochs=2)
+    cfg["wandb"]["enabled"] = False
+    evaluate = training._evaluate
+
+    def prefer_warmup(*args, **kwargs):
+        result = evaluate(*args, **kwargs)
+        if args[8]["train"].get("stage") == "base":
+            return _validation_quality(result, 1.0 if args[9] == 1 else 0.25)
+        return result
+
+    monkeypatch.setattr(training, "_evaluate", prefer_warmup)
+    result = training.train(cfg)
+    output = Path(cfg["output"]["dir"])
+    assert result == output / "best.pt"
+    base = torch.load(output / "base/best.pt", weights_only=True)
+    assert base["best_epoch"] == 2 and base["binding_shared"] is False
+    last = torch.load(output / "last.pt", weights_only=True)
+    saved = torch.load(result, weights_only=True)
+    assert last["config"]["train"]["stage"] == "matching"
+    assert last["training_state"]["progress"]["epoch"] == 2
+    assert [row["epoch"] for row in last["training_state"]["progress"]["history"]] == [
+        1,
+        2,
+    ]
+    assert saved["best_epoch"] in (0, 1, 2)
+    assert (output / "matching_baseline.json").is_file()
+    assert last["config"]["retrieval"]["context_weight"] == base["best_context_weight"]
+    for name, tensor in base["model"].items():
+        if not name.startswith("matching_head."):
+            torch.testing.assert_close(last["model"][name], tensor, rtol=0, atol=0)
+    _equal(last["text_encoder"], base["text_encoder"])
+    history = last["training_state"]["progress"]["history"]
+    assert all(row["train_matching_trainable_rows"] > 0 for row in history)
+
+
+@pytest.mark.parametrize(
+    "legacy,use_lora", [(False, False), (True, False), (True, True)]
+)
+def test_matching_warm_start_and_resume_are_exact_after_consumed_batch(
+    tiny_training_run, monkeypatch, legacy, use_lora
+):
+    cfg, _, _, _ = tiny_training_run
+    if use_lora:
+        _enable_text_lora(cfg, monkeypatch)
+    data = training.load_rcr_data()
+    duplicate = {**deepcopy(data.samples_by_id["train"]), "sample_id": "train-second"}
+    data.samples.append(duplicate)
+    data.samples_by_id[duplicate["sample_id"]] = duplicate
+    data.splits["train"].append(duplicate["sample_id"])
+    cfg["train"]["matching_epochs"] = 2
+    cfg["wandb"]["enabled"] = False
+    cfg["checkpointing"] = {"every_steps": 1}
+    source_cfg = deepcopy(cfg)
+    source_cfg["output"]["dir"] += "-source"
+    source = training._train_base(source_cfg)
+    source_text = torch.load(source, weights_only=True)["text_encoder"]
+    if use_lora:
+        assert any(
+            tensor.abs().sum() > 0
+            for name, tensor in source_text["lora"]["weights"].items()
+            if name.endswith("lora_b")
+        )
+    if legacy:
+        saved = torch.load(source, weights_only=True)
+        saved["architecture_version"] = "fafa-aligned-pair-cls-v6"
+        saved["model"] = {
+            name: value
+            for name, value in saved["model"].items()
+            if not name.startswith("matching_head.")
+        }
+        torch.save(saved, source)
+    reference_cfg = deepcopy(cfg)
+    reference_cfg["output"]["dir"] += "-reference"
+    expected_path = training.train(reference_cfg, init_checkpoint=source)
+    expected = torch.load(expected_path.parent / "last.pt", weights_only=True)
+    original = training.compute_matching_loss
+    calls = []
+
+    def interrupted(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == 2:
+            raise RuntimeError("matching fixture interruption")
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(training, "compute_matching_loss", interrupted)
+        with pytest.raises(RuntimeError, match="fixture interruption"):
+            training.train(cfg, init_checkpoint=source)
+    partial = torch.load(Path(cfg["output"]["dir"]) / "last.pt", weights_only=True)
+    assert partial["training_state"]["progress"]["phase"] == "train"
+    assert partial["training_state"]["progress"]["next_batch"] == 1
+    assert partial["training_state"]["progress"]["global_step"] == 1
+    resumed_path = training.train(cfg, resume="auto")
+    actual = torch.load(resumed_path.parent / "last.pt", weights_only=True)
+    _equal(actual["model"], expected["model"])
+    _equal(actual["text_encoder"], expected["text_encoder"])
+    _equal(actual["text_encoder"], source_text)
+    for key in ("optimizer", "scaler", "rng"):
+        _equal(actual["training_state"][key], expected["training_state"][key])
+    _equal(
+        actual["training_state"]["progress"]["history"],
+        expected["training_state"]["progress"]["history"],
+    )
+    assert training.train(cfg, resume="auto") == resumed_path
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "initial",
+        "baseline_selection",
+        "baseline_committed",
+        "pending_validation",
+        "selection",
+    ],
+)
+def test_matching_resume_replays_only_uncommitted_boundaries(
+    tiny_training_run, monkeypatch, fault
+):
+    cfg, _, _, _ = tiny_training_run
+    cfg["train"]["matching_epochs"] = 2
+    cfg["wandb"]["enabled"] = False
+    source_cfg = deepcopy(cfg)
+    source_cfg["output"]["dir"] += "-source"
+    source = training._train_base(source_cfg)
+    evaluate = training._evaluate
+    retrieval = training.retrieve_rankings
+    retrieval_calls = []
+
+    def improve(*args, **kwargs):
+        return _validation_quality(evaluate(*args, **kwargs), 0.2 + 0.2 * args[9])
+
+    def counted_retrieval(*args, **kwargs):
+        retrieval_calls.append(None)
+        return retrieval(*args, **kwargs)
+
+    monkeypatch.setattr(training, "_evaluate", improve)
+    monkeypatch.setattr(training, "retrieve_rankings", counted_retrieval)
+    reference_cfg = deepcopy(cfg)
+    reference_cfg["output"]["dir"] += "-reference"
+    reference = training.train(reference_cfg, init_checkpoint=source)
+    expected = torch.load(reference.parent / "last.pt", weights_only=True)
+    expected_best = torch.load(reference, weights_only=True)
+    assert len(retrieval_calls) == 3
+    retrieval_calls.clear()
+    output = Path(cfg["output"]["dir"])
+    save = training.save_torch
+    select = training.save_selection
+    fired = []
+
+    def interrupted_save(saved, path):
+        save(saved, path)
+        path = Path(path)
+        stop = (
+            (fault == "initial" and path == output / "last.pt")
+            or (
+                fault == "baseline_committed"
+                and path == output / "last.pt"
+                and saved["best_epoch"] == 0
+            )
+            or (
+                fault == "pending_validation"
+                and path == output / "evaluation/epoch_001/pending_validation.pt"
+            )
+        )
+        if stop:
+            fired.append(None)
+            raise RuntimeError("matching publication interruption")
+
+    def interrupted_selection(*args, **kwargs):
+        select(*args, **kwargs)
+        epoch = 0 if fault == "baseline_selection" else 1
+        if fault in ("baseline_selection", "selection") and kwargs["epoch"] == epoch:
+            fired.append(None)
+            raise RuntimeError("matching publication interruption")
+
+    with monkeypatch.context() as context:
+        context.setattr(training, "save_torch", interrupted_save)
+        context.setattr(training, "save_selection", interrupted_selection)
+        with pytest.raises(RuntimeError, match="publication interruption"):
+            training.train(cfg, init_checkpoint=source)
+    assert len(fired) == 1
+    partial = torch.load(output / "last.pt", weights_only=True)
+    progress = partial["training_state"]["progress"]
+    assert progress["epoch"] == (
+        1 if fault in ("pending_validation", "selection") else 0
+    )
+    if fault == "baseline_committed":
+        assert progress["best"]["epoch"] == 0
+    resumed = training.train(cfg, resume="auto")
+    actual = torch.load(output / "last.pt", weights_only=True)
+    actual_best = torch.load(resumed, weights_only=True)
+    for key in ("model", "text_encoder", "best_epoch", "best_score"):
+        _equal(actual[key], expected[key])
+        _equal(actual_best[key], expected_best[key])
+    for key in ("optimizer", "scaler", "rng", "progress"):
+        _equal(actual["training_state"][key], expected["training_state"][key])
+    assert len(retrieval_calls) == 3
+    assert not list((output / "evaluation").rglob("pending_validation.pt"))
+
+
+def test_public_resume_advances_after_interrupted_final_base_checkpoint(
+    tiny_training_run, monkeypatch
+):
+    cfg, _, _, _ = tiny_training_run
+    cfg["train"]["matching_epochs"] = 1
+    cfg["wandb"]["enabled"] = False
+    output = Path(cfg["output"]["dir"])
+    compute = training.compute_loss
+
+    def stop_after_last_base_batch(*args, **kwargs):
+        result = compute(*args, **kwargs)
+        signal.raise_signal(signal.SIGTERM)
+        return result
+
+    # Stop first at the durable validation boundary, then finish validation while
+    # a second signal arrives at selection. The base is complete but interrupted.
+    with monkeypatch.context() as context:
+        context.setattr(training, "compute_loss", stop_after_last_base_batch)
+        training.train(cfg)
+    select = training.save_selection
+
+    def stop_after_selection(*args, **kwargs):
+        select(*args, **kwargs)
+        signal.raise_signal(signal.SIGTERM)
+
+    with monkeypatch.context() as context:
+        context.setattr(training, "save_selection", stop_after_selection)
+        stopped = training.train(cfg, resume="auto")
+    assert stopped == output / "base/best.pt"
+    status = json.loads((output / "base/training_status.json").read_text())
+    assert status["complete"] is True and status["reason"] == "interrupted"
+    assert not (output / "last.pt").exists()
+    result = training.train(cfg, resume="auto")
+    assert result == output / "best.pt"
+    last = torch.load(output / "last.pt", weights_only=True)
+    assert last["config"]["train"]["stage"] == "matching"
+    assert last["training_state"]["progress"]["epoch"] == 1

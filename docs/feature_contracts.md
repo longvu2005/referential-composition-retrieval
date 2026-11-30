@@ -42,18 +42,23 @@ Checkpoints bind the model architecture, effective settings, encoder metadata
 and source cache identities. Retrieval restores the trained matching and pooling
 settings. Validation-selected scoring coefficients are frozen for test together
 with the checkpoint and validation fingerprints. Matching records the Subject
-owner mode. Checkpoints without that field use `raw_logit` for retrieval.
-The text checkpoint records the learned projection and any LoRA settings and
-weights. Retrieval restores these from the checkpoint with the pinned CLIP base.
-Checkpoints with frozen CLIP text use the projection alone.
+owner mode, fixed to `crop_log_softmax` for the main architecture.
+The text checkpoint records the learned projection and LoRA settings and weights.
+Retrieval restores them with the pinned CLIP base and sibling tokenizer files.
 
-Architecture `fafa-aligned-pair-cls-v6` records `context_person_tokens` and the
-native token input dimension. Retrieval checks that dimension against the cache.
-The model configuration saved in the checkpoint controls this architecture;
-a retrieval YAML cannot enable the token reader on a checkpoint trained without
-it. Pooled-person v5 and shared-binding v4 checkpoints remain usable for
-retrieval with their original computation, but cannot resume v6 training.
+Architecture `fafa-aligned-pair-cls-v7` records native person context tokens and
+the native token input dimension, and stores distinct coarse identity and fine
+matching heads. Retrieval checks dimensions and all cache identities before
+loading the model. Ordinary retrieval accepts only this architecture.
 
-Architecture or feature changes may require a fresh training run. Resume requires
-the compatible full training state in `last.pt`; `best.pt` is for inference.
-See the [run guide](proposed_runs.md) for both workflows.
+The explicit `--init-checkpoint` path accepts a trained v6 baseline and strictly
+checks all original parameter keys, then copies the identity head into the new
+matching head. V7 initialization retains both heads. This operation starts a
+new optimizer and validates on the currently configured data; it is not exact
+resume. The source's selected coefficient fields, rather than its original
+training coefficients, define the initial scoring contract.
+
+Exact resume requires the same source, configuration, inputs and runtime and a
+complete `last.pt` containing optimizer, RNG and progress. An inference-only
+`best.pt` can initialize a new refinement run but cannot supply missing optimizer
+state. See the [run guide](proposed_runs.md) for both workflows.

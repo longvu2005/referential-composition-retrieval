@@ -1,439 +1,157 @@
-# Run guide
+# Training and running the proposed model
 
-Run commands from the repository root using the environments described in the
-[script reference](../scripts/README.md#environments).
+## One architecture, two training stages
 
-## Configure paths
+The main architecture is `fafa-aligned-pair-cls-v7`. It uses native FAFA person
+tokens, `crop_log_softmax` ownership, partial one-to-one Hungarian matching,
+`subject_mean` FDA pooling and linear B/C/H scoring. Coarse identity and fine
+matching have separate normalized linear heads with the same dimensions.
 
-Edit [configs/proposed.yaml](../configs/proposed.yaml) for the current machine
-and experiment:
+Fresh training uses two successive stages:
 
-| Setting | Purpose |
-| --- | --- |
-| `data.final_dir`, `data.image_root` | Benchmark annotations and raw images |
-| `data.*_cache` | Detection, scene and person feature directories |
-| `person_encoder` | Extraction environment and encoder configuration |
-| `cache.supervision_cache` | Separate train annotation alignment |
-| `output.dir` | Run artifacts |
+1. **Base:** the existing grounding, identity, coarse, state, semantic-context
+   and hinge rejection objectives. Context starts after the configured warmup.
+   The warmup binding is copied for independent reasoning at that boundary.
+   Only checkpoints after context warmup can seed refinement.
+   After each optimizer update the matching head is synchronized from the
+   original identity head. This stage writes to `output.dir/base`.
+2. **Matching:** initialize from the base stage's validation-selected checkpoint.
+   Freeze the entire baseline in evaluation mode; optimize only `matching_head`
+   with a structured identity-or-null assignment margin. This stage writes the
+   final artifacts directly to `output.dir`.
 
-Model, loss, sampling, retrieval and runtime settings are defined in the same
-file. `--set key=value` overrides existing configuration keys.
-See [GPU performance](gpu_performance.md) for prefetch, packed feature transfers,
-gallery/text budgets, runtime diagnostics and CUDA profiling commands.
-Fine evaluation also uses bounded `retrieval.prefetch_batches=1`; set it to
-zero for a serial control. Evaluation logs stage times and writes
-`timings_seconds` into ranking artifacts and run metadata, so cache/coarse work
-can be distinguished from fine context scoring. Calibration reports its own
-elapsed CPU time and retains the complete configured coefficient grid.
+These are optimization stages of one model, not selectable model variants.
+Normal retrieval always consumes the same v7 architecture. The default schedule
+is 25 base epochs and 5 matching epochs; `train.matching_margin=0.1` and
+`optimizer.matching_lr=0.0001` control the refinement objective and learning rate.
 
-## Prepare assets and caches
-
-```bash
-.venv-proposed/bin/python tools/run.py prepare --config configs/proposed.yaml
-.venv-proposed/bin/python tools/run.py build-cache --config configs/proposed.yaml
-```
-
-Cache construction reuses compatible outputs and resumes incomplete stages.
-See the [cache guide](detection_cache.md) for independent builds. Training needs
-query features for train and validation; retrieval needs the requested split.
-
-## Train and select a checkpoint
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml
-```
-
-Use a fresh `output.dir` for each experiment. For example:
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set train.seed=1 output.dir=runs/proposed-seed1
-```
-
-When enabled, validation runs at the `evaluation.every_epochs` interval during
-warmup and joint training, and at the final epoch. Each validation calibrates
-the configured scoring coefficients and can select `best.pt` under the
-[benchmark protocol](benchmark_protocol.md).
-
-The aligned person/pair CLS architecture is `fafa-aligned-pair-cls-v6`.
-Start a fresh run to use this schedule. Grounding and context
-reasoning share one binding for `train.context_warmup_epochs` epochs, including
-any validation reasoning. Before mining or training in the following epoch,
-reasoning receives a copy of the warmed parameters and buffers. Grounding keeps
-its AdamW state, while reasoning starts with fresh state. Zero warmup epochs
-split the bindings before epoch 1. V5 pooled-person checkpoints and v4
-shared-binding checkpoints still support retrieval. Resuming an older training
-run requires its original implementation and optimizer state. All three
-architectures use the same frozen feature caches.
-
-With the supplied configuration, epochs 1–4 train the base and CLIP text
-LoRA with context loss disabled. Validation runs at epochs 2 and 4. Epochs
-5–6 add semantic context, and epoch 7 onward also enables mining and rejection
-at weight `0.5`. Text LoRA updates the query and value projections of the last
-two CLIP text blocks throughout the 25-epoch run. The adapter group uses
-`optimizer.text_lora_lr=0.0001` and the same cosine schedule. The frozen CLIP
-prefix and visual caches can be reused.
-The semantic loss ranks verified same-ID pairs by their fine-score margin,
-with binding and coverage detached. Training uses `a_train=0.04`,
-`b_train=0.10` and `context_temperature=0.10`. The sampler uses two reserved
-base negatives, a pool of 128 and up to two raw-context replacements.
-
-The supplied configuration enables `model.context_person_tokens` and
-`loss.context_recover_members`. The first adds a zero-initialized residual
-read of the existing native FAFA target tokens, conditioned on each composed
-Subject. It leaves the scene at 49 patches and keeps identity matching and
-native FDA unchanged. The second restores semantic comparisons only when
-complete, unambiguous train detections support every required member in the
-reference and both target images. It requires `context_verify_members=true`.
-Each restored comparison recomputes all three fine components with its verified
-correspondence. Rejection, retrieval and mining use predicted correspondence.
-No new cache extraction is needed, but a fresh training run is required.
-
-At each validation the first grid entry, `(a,b,eta)=(0.045,0.02375,0.10625)`,
-is the reference measured on the previous pool-128 checkpoint at epoch 10.
-Calibration compares all 560 triples by checkpoint score. The winner for each
-epoch is recorded in its selection file, and `selected.yaml` freezes the
-winner for the best checkpoint.
-The supplied RCR experiment retains the name `proposed`, uses
-`loss.rejection_loss_mode=hinge` and writes to `runs/proposed`.
-Configurations missing this key resolve to `softplus`,
-preserving the baseline objective. The mode changes only the rejection term;
-candidate eligibility, quotas, mining schedule and calibration follow the same
-process in both modes.
-
-### Context token and correspondence ablation
-
-Use the same dataset snapshot, seed, caches, runtime, sampling schedule and
-validation calibration grid for all arms. These options change the model and
-training loss; they are not retrieval-time score toggles.
-
-| Arm | `model.context_person_tokens` | `loss.context_recover_members` |
-| --- | --- | --- |
-| Existing pooled-person control | `false` | `false` |
-| Conditioned person tokens | `true` | `false` |
-| Verified correspondence recovery | `false` | `true` |
-| Both changes (supplied config) | `true` | `true` |
-
-For example, run the control with:
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set model.context_person_tokens=false loss.context_recover_members=false \
-  output.dir=runs/proposed-control
-```
-
-The method and W&B name remain `proposed`; choose a fresh output directory for
-each arm. The token reader adds two projection matrices. Its output starts at
-zero; subsequent training can change context scores. Recovery adds a second
-context pass for candidates in recovered pairs, so report measured training
-time and peak memory alongside retrieval quality.
-
-`train_fine_active_fraction` retains the predicted-route verification measure.
-`train_fine_recovered_pairs` and `train_fine_recovered_queries` count additional
-comparisons and query rows using recovery. `train_fine_effective_pairs` and
-`train_fine_effective_fraction` report the union used by semantic training.
-Recovered and effective fractions both divide by all sampled query rows;
-a recovered query may already have predicted-route pairs. Counts include
-repeated sampling draws. The `_dual` and `_relational` breakdowns and W&B
-`epoch/fine_*` fields use the same definitions. Recovery can add pairs even
-when predicted coverage is zero, so the effective count can exceed the existing
-`fine_unfiltered_pairs`, whose definition requires positive predicted coverage.
-
-### Subject member verification ablation
-
-Run the two arms with the same seed, LoRA settings, warmup and mining schedule.
-The verification setting changes the semantic loss pairs. The scorer and
-rejection objective use the same settings in both arms.
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.context_verify_members=false loss.context_recover_members=false \
-  output.dir=runs/proposed-mask-control
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.context_verify_members=true loss.context_recover_members=false \
-  output.dir=runs/proposed-mask-verified
-```
-
-Joint epochs report `train_fine_full_pairs`, `train_fine_partial_pairs` and
-`train_fine_active_fraction` for the verified comparisons in both arms.
-The active fraction uses the number of sampled query rows as its denominator.
-Case suffixes include `_dual` and `_relational`. W&B tracks the same counters
-under `epoch/fine_*`.
-
-Compare `fine_unfiltered_pairs` (same-ID with positive coverage) to
-`fine_owner_pairs` (correctly owned query crops in each Subject) and
-`fine_matched_pairs` (each image verifies at least one member per Subject).
-The gap from those matched pairs to `fine_full_pairs + fine_partial_pairs`
-comes from unequal verified sets. A full pair verifies every annotated member
-on both images. The separate `fine_multi_head_query_crops` and
-`fine_multi_head_target_matches` counters flag labeled crops with multiple
-annotated heads inside the box. Compare them to the corresponding labeled-crop
-and labeled-match counts.
-
-### Rejection loss ablation
-
-For a comparison of rejection modes, run both from the same source commit with
-seed `0` and the same caches/runtime. These commands retain rejection weight `0.5`,
-temperature `0.1`, `retrieval.context_weight=0.10`, partial-ID quota `6` and
-mining context coefficient `0.005` from the supplied configuration.
-
-Run each command in a separate clean workspace at that commit. Both keep the
-experiment and W&B name `proposed` and use `runs/proposed` within their workspace.
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.rejection_loss_mode=softplus train.seed=0
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.rejection_loss_mode=hinge train.seed=0
-```
-
-Each workspace must have a fresh `runs/proposed`. Compare validation-selected
-metrics and the rejection/semantic loss histories in each run; raw rejection magnitudes
-have different meanings across the two objectives. The `0.005` coefficient is
-used only to mine candidates; `0.10` is `b_train` in the loss. Validation still
-calibrates `b` for inference. Changing the mode requires a new run; the existing
-resume checks enforce the effective configuration and source contract.
-
-The supplied experiment disables verified left/right swap supervision
-(`loss.context_swap_weight=0.0`). To enable this optional objective, use a
-separate run directory, for example:
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set loss.context_swap_weight=0.2 output.dir=runs/proposed-with-swap
-```
-
-`train.sampling.partial_id_quota=6` starts at epoch 1 for queries requiring at
-least two distinct IDs, including one-Subject GROUP queries. Rows keep 32 unique
-candidates: Full Positives, the existing same-ID semantic quota, mined wrong-ID
-negatives, a partial-ID top-up, then random fallback. The target of six includes
-partial-ID images already drawn by mining. The top-up prioritizes four images
-missing one ID and reserves absent-Subject and missing-member representatives
-within the remaining budget. With two singleton Subjects, it covers both
-omissions; single-ID choices favor IDs missing less often in the current row.
-Remaining diversity slots draw overlap groups with probability proportional
-to `2^(r-1)`. Images
-containing every requested ID plus extra people remain identity positives.
-
-Mining refreshes at epochs 7, 11, 15, 19 and 23 in the supplied schedule. Base
-semantic and wrong-ID pools use H=0 with population normalization over their
-screened union. With context and rejection active,
-`train.sampling.rejection_mining_context_weight=0.005` also scores H on at most
-`pool_size=128` screened wrong-ID images per query.
-Population fusion on that same wrong-ID list is computed before filtering
-`C>0`. Up to two images that improve rank and enter the H top ten form the
-rejection context pool. Each row randomly draws one of them before two base
-wrong-ID slots; unavailable slots return to the base pool, then random fallback.
-Only actual mined wrong-ID selections enter the rejection mask. Extra partial-ID
-and random selections retain their GT labels.
-
-With the supplied 32-candidate configuration, a query with more than 13 eligible
-same-ID negatives draws seven mined negatives when the pool is large enough.
-`train.sampling.semantic_top_quota=2` reserves the first two eligible images
-in the base ranking. The other five are sampled without replacement from ranks
-3–14. Short ranked lists contribute as many images as available. The remaining
-same-ID slots draw from the eligible identity pool. Queries with at most 13
-eligible negatives already include them all.
-
-`train.sampling.semantic_context_quota=0` disables same-ID replacements by raw
-H. A positive quota allows replacements among the randomly mined slots only.
-For example, with two replaceable slots and a quota of two, the sampler can add
-up to two new images from the first four in the H ranking. Configurations that
-omit `semantic_top_quota` sample the entire hard window randomly.
-`train_candidate_semantic_context` counts actual replacements.
-`train_candidate_semantic_context_used` counts replacements appearing in at
-least one semantic loss pair after verification and any enabled recovery. The counters
-in `history.jsonl` are epoch totals.
-Use a fresh output directory for this training experiment. Mid-epoch resume
-restores hard pools, including the rejection context
-pool, and committed RNG states without refreshing them. `hard_negatives.json`
-records the mining coefficient separately from training/inference weights.
-`history.jsonl` logs `train_candidate_partial_id` (all selected partial-ID images,
-including mining and random draws) and `train_candidate_rejection_context`
-(actual H-slot selections).
-
-W&B tracking is configured by `wandb`; use `wandb.mode=offline` or
-`wandb.enabled=false` when online tracking is unavailable.
-
-## Resume training
-
-Continue the same run using its saved effective configuration:
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config runs/proposed/config.yaml --resume
-```
-
-An explicit path may follow `--resume`. Resume uses the full training state in
-`last.pt`, including optimizer, random generators and sampling progress. Keep
-the original run directory, numerical settings, total epoch count, source,
-runtime, data and caches compatible with the saved state. `best.pt` is the
-inference checkpoint.
-The saved `binding_shared` flag restores the module sharing and optimizer
-parameter order. Resume within joint training preserves the learned reasoning
-weights. A resumed warmup run splits at the configured boundary.
-`model.fine_matching.owner_mode` is part of the effective configuration for
-resume.
-
-## Seeds and reproducibility
-
-For two independent runs, use the same physical GPU, driver, Python environment,
-source revision, finalized data and completed cache directories. Keep the seed,
-batch sizes, AMP setting and CPU thread count fixed. Give each run a fresh
-`output.dir`. Compare model and LoRA tensors, validation scores, rankings and
-`history.jsonl`. Run paths, W&B IDs and timings can differ.
-
-`runtime.deterministic: true` selects strict PyTorch kernels. The detector, CLIP
-scene encoder and isolated FAFA worker each start at seed zero, independently of
-`train.seed` and the order in which cache stages run. The default Grounding DINO
-weights and processor use the same pinned revision. Completed feature caches
-remain readable. Finish pre-patch partial builds with their original code, or
-start a new build in fresh directories. Exact training resume also requires the
-original source and query cache.
-
-The following regression runs a small CLIP model with LoRA, dropout, CUDA AMP
-and prefetch. It compares two fresh training sessions and an interrupted session
-resumed in a new process. All checkpoint tensors and selected validation score
-tensors are compared with zero tolerance. It requires pytest and no model downloads.
+## Single-GPU preparation
 
 ```bash
 export CUDA_VISIBLE_DEVICES=0
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
-.venv-proposed/bin/python -m pytest -q \
-  'tests/test_training.py::test_resume_survives_a_new_process_and_hash_seed[cuda]'
+PYTHON=python3.11 bash scripts/setup.bash proposed
+PYTHON=python3.11 bash scripts/setup.bash person-encoder
+.venv-proposed/bin/python -m tools.run prepare --config configs/proposed.yaml
+.venv-proposed/bin/python -m tools.run build-cache --config configs/proposed.yaml
 ```
 
-For a comparison on the full dataset with the shipped schedule and prepared caches:
+Keep `runtime.deterministic=true`. Exact resume also checks source files,
+configuration, training/validation fingerprints, feature caches and runtime.
+Reproducibility requires the same software, hardware and cache inputs; changes
+to those inputs should start a new run.
+
+## Initialize directly from the historical best weights
+
+The historical source baseline is commit
+`688096c8c71e6729e4756b19862161782816d297`, selected epoch 10. Its checkpoint hash is
+`6ec361355bec358bc4e817ac5d96aa8c4cb10277c18511884326710752342fde`.
+A source checkout does not recreate these trained weights. Keep `best.pt` and
+its sibling `tokenizer/` directory together.
 
 ```bash
-(
-set -e
-for run in repeat-a repeat-b; do
-  .venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-    --set train.seed=0 runtime.deterministic=true wandb.enabled=false "output.dir=runs/$run"
-done
-cmp runs/repeat-a/history.jsonl runs/repeat-b/history.jsonl
-.venv-proposed/bin/python - <<'PYTHON'
-from pathlib import Path
-import torch
-
-def load_pair(filename):
-    return [torch.load(Path("runs") / run / filename, map_location="cpu", weights_only=True)
-            for run in ("repeat-a", "repeat-b")]
-
-def weights(checkpoint):
-    text = checkpoint["text_encoder"]
-    return checkpoint["model"], text["projection"], text.get("lora", {}).get("weights", {})
-
-for filename in ("last.pt", "best.pt"):
-    left, right = load_pair(filename)
-    torch.testing.assert_close(weights(left), weights(right), rtol=0, atol=0)
-left, right = load_pair("selected/val/rankings.pt")
-for key in ("sample_ids", "gallery_ids"):
-    assert left[key] == right[key], key
-for key, value in left.items():
-    if isinstance(value, torch.Tensor):
-        torch.testing.assert_close(value, right[key], rtol=0, atol=0, msg=key)
-print("Model weights, text weights, validation scores and rankings match exactly.")
-PYTHON
-)
+.venv-proposed/bin/python -m tools.run train \
+  --config configs/proposed.yaml \
+  --init-checkpoint runs/baseline/best.pt \
+  --set output.dir=runs/proposed-matching
 ```
 
-## Inspect validation and optional calibration
+This command skips base training. It validates the v6/v7 checkpoint and feature
+cache contract, loads model/text projection/LoRA/tokenizer state, and starts a
+fresh matching optimizer and schedule. V6 migration adds a matching head copied
+exactly from its identity head; v7 initialization preserves an already learned
+matching head. An inference-only `best.pt` is an initialization source, not an
+exact-resume checkpoint.
 
-Training writes the selected validation result automatically. Export it with:
+Fresh base training retains its original loss/mining score coefficients
+`a=0.04`, `b=0.10`, `eta=0.15`. Its validation uses the single historical
+selected tuple `(0.06, 0.015, 0.125)`; there is no multi-configuration sweep by
+default. Refinement of an existing checkpoint always inherits its actual choice.
+
+The source's `best_coverage_weight`, `best_context_weight` and
+`best_fine_coarse_weight` are inherited. For the selected 688 checkpoint they are
+0.06, 0.015 and 0.125. Refinement uses these fixed coefficients and the current
+validation labels; it does not reuse an old validation score or search a new grid.
+The zero-update checkpoint is evaluated as epoch zero and remains eligible for
+`best.pt`, so a worse matcher is not silently substituted for the starting model.
+
+## Train the complete pipeline from scratch
 
 ```bash
-.venv-proposed/bin/python tools/report.py --split val
+.venv-proposed/bin/python -m tools.run train --config configs/proposed.yaml
 ```
 
-Optional offline calibration searches saved validation scores:
+No initial checkpoint is required. The public command completes the base stage,
+then automatically performs matching refinement. Base training must select a
+checkpoint on validation before refinement begins.
+
+## Resume after interruption
+
+Use the original public configuration and the same output directory:
 
 ```bash
-.venv-proposed/bin/python tools/run.py calibrate --config configs/calibration.yaml
+.venv-proposed/bin/python -m tools.run train \
+  --config configs/proposed.yaml \
+  --resume --set output.dir=runs/proposed-matching
 ```
 
-Configure validation artifacts in
-[configs/calibration.yaml](../configs/calibration.yaml). Calibration reuses saved
-scores on CPU and exports a selected configuration for test. The supplied
-offline grid matches the training validation grid, including when the saved
-artifact came from an older run. The default output is
-`runs/proposed-calibration/selected.yaml`.
+For a fresh two-stage run, `--resume` automatically finds `base/last.pt` until
+matching starts, and then finds `last.pt` in the main output directory. Each
+stage has its own optimizer state and epoch numbering. Do not pass
+`--init-checkpoint` together with `--resume`.
 
-## Run test
+Checkpoints commit consumed sampling-generator state, model/optimizer state,
+RNG state, batch position and validation phase. A matching batch with no
+trainable correspondence rows does not apply AdamW decay or momentum updates.
+An epoch without any trainable matching rows fails with an explicit error.
+
+## Retrieve and evaluate
 
 ```bash
-.venv-proposed/bin/python tools/run.py run \
-  --config runs/proposed/selected.yaml --split test
+.venv-proposed/bin/python -m tools.run run \
+  --config runs/proposed-matching/selected.yaml --split val
+.venv-proposed/bin/python -m tools.run run \
+  --config runs/proposed-matching/selected.yaml --split test
 ```
 
-Test uses the validation-selected checkpoint and scoring settings. The runner
-checks checkpoint, dataset and cache compatibility before retrieval.
+Test uses the validation-selected checkpoint and scoring contract. Changing data
+or selected score settings invalidates the selection fingerprint and requires a
+new validation selection. The training initialization path permits current data
+with historical weights; exact resume intentionally does not permit data drift.
 
-## Compare Subject owner rules
+## Matching supervision and diagnostics
 
-`model.fine_matching.owner_mode` defaults to `raw_logit`, including for older
-configs and inference checkpoints without this field. Run both modes on the
-same validation checkpoint with its selected scoring coefficients.
+Only train images can supply optimization labels. Full positives, same-ID
+wrong-condition images, partial-ID images and wrong-ID images all contribute.
+A same-identity crop remains a matching positive even when its action is wrong.
 
-```bash
-for owner_mode in raw_logit crop_log_softmax; do
-  diagnostic_dir="runs/owner-diagnostic-${owner_mode}"
-  .venv-proposed/bin/python tools/run.py retrieve \
-    --config runs/proposed/selected.yaml --split val \
-    --diagnostic-owner-mode "$owner_mode" --set "output.dir=${diagnostic_dir}"
-  .venv-proposed/bin/python tools/run.py evaluate \
-    --config runs/proposed/selected.yaml --split val \
-    --set "output.dir=${diagnostic_dir}"
-done
-```
+Target duplicate suppression is identical to deployed matching. Conservative
+single-head anchors are used; multiple acceptable target crops form a set of
+correct assignments. Confirmed identity absence is null. Identity presence with
+no reliable surviving detection is unverified, not null. Unknown target crops
+are excluded from the supervised assignment subproblem.
 
-The diagnostic recomputes fine evidence using the same checkpoint and coarse
-shortlist. Compare by-case Full-mAP in `metrics.json`, especially DUAL and
-RELATIONAL. A diagnostic using a mode different from the checkpoint is marked
-as an ablation. Calibration uses artifacts from the checkpoint's trained mode.
+`history.jsonl` records matching loss, supervised/trainable row counts,
+present-correct, present-false-null, absent-false-real, wrong-ID and exact-pair
+counts, together with unknown/suppressed crop counts and validation retrieval
+metrics. Correspondence counters describe the trusted training subproblem;
+they are not a claim of full-gallery validation matching accuracy.
 
-To compare the effect on learning, train each mode with the same seed and
-caches in its own run directory. Both runs use the method name `proposed`.
+Fine scores B, C and H are recomputed from the same new assignment. Coarse
+embeddings, coarse scores and the Top-M shortlist remain on the frozen original
+head. A changed matcher can still affect final mAP through B/C/H; unchanged
+coarse scores alone do not establish an improvement.
 
-```bash
-for owner_mode in raw_logit crop_log_softmax; do
-  .venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-    --set "model.fine_matching.owner_mode=${owner_mode}" train.seed=0 \
-    "output.dir=runs/proposed-owner-${owner_mode}"
-done
-```
+## Artifacts
 
-`best.pt`, `last.pt`, `selected.yaml` and retrieval artifacts record the mode.
-Use the selected configuration from the corresponding run for test.
+- `config.yaml`: effective configuration for the current stage.
+- `best.pt`: validation-selected model, including both heads and text state.
+- `last.pt`: durable exact-resume state for that stage.
+- `selected.yaml`: checkpoint hash, validation fingerprint and score contract.
+- `selected/val/`: selected validation rankings and metrics.
+- `matching_baseline.json`: zero-update validation metrics before refinement.
+- `history.jsonl`: committed epoch metrics.
+- `training_status.json`: stage, phase, next batch and completion status.
+- `runtime.json` and `training_data.json`: runtime and supervision provenance.
 
-## Reading outputs
-
-Paths below are relative to the configured `output.dir`.
-
-| Artifact | Contents |
-| --- | --- |
-| `config.yaml`, `runtime.json` | Effective settings and runtime metadata |
-| `history.jsonl` | Training and validation history |
-| `last.pt` | Full training state for resume |
-| `best.pt`, `selected.yaml`, `selection.json` | Selected model and scoring settings |
-| `evaluation/` | Scheduled validation summaries |
-| `selected/val/`, `selected/test/` | Rankings, run metadata and evaluated metrics |
-
-See the [reporting guide](experiments.md) for evaluation and table export.
-
-## Score artifacts and CPU replay
-
-`rankings.pt` contains rankings, shortlist evidence and provenance. Compatible
-artifacts can be replayed without model weights or feature caches:
-
-```bash
-.venv-proposed/bin/python -m rcr.proposed.replay \
-  runs/proposed/selected/val/rankings.pt --output-dir runs/replayed/val
-```
-
-Replay can vary supported score coefficients on the saved shortlist. Changes
-to the model, matching, query inputs or shortlist require fresh retrieval.
-Use validation to select coefficients under the benchmark protocol.
-Retrieval stores raw `H` before its coefficient. Replay uses the fine evidence
-already saved for that owner mode. Compatible artifacts from before the owner
-setting use `raw_logit`.
+Training and retrieval do not write to `dataset/data`.

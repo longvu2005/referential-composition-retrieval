@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 from rcr.proposed.cache.native import MatchedTargetTokens, NativeTargetBatch
-from rcr.proposed.contracts import ARCHITECTURE_VERSION
+from rcr.proposed.contracts import ARCHITECTURE_VERSION, BASELINE_ARCHITECTURE_VERSION
 from rcr.proposed.matching import (
     PersonMatching,
     exclusive_membership,
@@ -42,6 +42,7 @@ class QueryEncoding:
 
     logits: Tensor
     identity: Tensor
+    matching_identity: Tensor
     reference: Tensor
     mask: Tensor
     prior: Tensor
@@ -103,6 +104,10 @@ class RCRModel(nn.Module):
         shared_binding: bool = False,
     ) -> "RCRModel":
         """Create the model from the single YAML model section."""
+        if config.get("context_person_tokens") is not True:
+            raise ValueError(
+                "the main architecture requires context_person_tokens=true"
+            )
         dim = config.get("dim", input_dim)
         return cls(
             dim=dim,
@@ -174,6 +179,11 @@ class RCRModel(nn.Module):
             nn.Linear(person_input_dim, dim), nn.LayerNorm(dim)
         )
         self.identity_head = IdentityHead(dim, identity_dim)
+        # Coarse retrieval retains the original metric. Fine correspondence is
+        # calibrated independently after the baseline representation is trained.
+        # deepcopy consumes no RNG and exactly preserves the starting matcher.
+        self.matching_head = deepcopy(self.identity_head)
+        self.matching_head.requires_grad_(False)
         # Keep a fixed binding scale shared by training and inference.
         self.binding_log_scale = nn.Parameter(
             torch.tensor(math.log(math.expm1(1.0))), requires_grad=False
@@ -216,7 +226,55 @@ class RCRModel(nn.Module):
         return True
 
     def encode_identity(self, persons: Tensor) -> Tensor:
+        """Encode the original identity metric used only by coarse retrieval."""
         return self.identity_head(self.person_proj(persons))
+
+    def encode_matching(self, persons: Tensor) -> Tensor:
+        """Encode the independently learned fine correspondence metric."""
+        return self.matching_head(self.person_proj(persons))
+
+    @torch.no_grad()
+    def initialize_matching_head(self) -> None:
+        """Copy the current coarse metric before correspondence refinement."""
+        self.matching_head.load_state_dict(self.identity_head.state_dict())
+        self.matching_head.zero_grad(set_to_none=True)
+
+    def load_baseline_state_dict(self, state: dict[str, Tensor]) -> None:
+        """Import v6 weights once; ordinary v7 loading remains strictly checked.
+
+        The caller validates checkpoint architecture, feature provenance and
+        text weights. This migration accepts no missing old parameter and no
+        already-trained matching head, preventing a partial silent warm start.
+        """
+        expected = {
+            key for key in self.state_dict() if not key.startswith("matching_head.")
+        }
+        if set(state) != expected:
+            missing = sorted(expected - set(state))
+            unexpected = sorted(set(state) - expected)
+            raise ValueError(
+                "baseline model state differs from v6: "
+                f"missing={missing}, unexpected={unexpected}"
+            )
+        incompatible = self.load_state_dict(state, strict=False)
+        if incompatible.unexpected_keys or any(
+            not key.startswith("matching_head.") for key in incompatible.missing_keys
+        ):
+            raise ValueError("baseline model state cannot initialize the matcher")
+        self.initialize_matching_head()
+
+    def load_initial_weights(
+        self, state: dict[str, Tensor], architecture_version: str
+    ) -> None:
+        """Warm-start the main architecture, with one explicit v6 migration."""
+        if architecture_version == BASELINE_ARCHITECTURE_VERSION:
+            self.load_baseline_state_dict(state)
+        elif architecture_version == ARCHITECTURE_VERSION:
+            self.load_state_dict(state)
+        else:
+            raise ValueError(
+                "warm start requires the v6 baseline or current v7 weights"
+            )
 
     def encode_semantic(self, persons: Tensor) -> Tensor:
         # Shared person tokens for grounding/composition/context, not FDA scoring.
@@ -250,7 +308,7 @@ class RCRModel(nn.Module):
         *,
         fafa_query: Tensor,
         fafa_targets: Tensor,
-        pooling: str = "penalized",
+        pooling: str = "subject_mean",
         context_weight: float = DEFAULT_CONTEXT_WEIGHT,
         coverage_weight: float = DEFAULT_COVERAGE_WEIGHT,
     ) -> tuple[Tensor, Tensor]:
@@ -312,6 +370,7 @@ class RCRModel(nn.Module):
             query_boxes = query_boxes.masked_fill(~query_person_mask[..., None], 0)
         semantic = self.encode_semantic(query_persons)
         identity = self.identity_head(semantic)
+        matching_identity = self.matching_head(semantic)
         logits = self.grounding(
             self.visual_proj(query_scene),
             semantic,
@@ -348,6 +407,7 @@ class RCRModel(nn.Module):
         return QueryEncoding(
             logits=logits,
             identity=identity,
+            matching_identity=matching_identity,
             reference=reference,
             mask=mask,
             prior=prior,
@@ -401,34 +461,6 @@ class RCRModel(nn.Module):
             weights = mentions.float() / mentions.sum(-1, keepdim=True).clamp_min(1)
             subject_condition = weights.to(text.dtype) @ text
         return reference, mask, prior, condition, subject_condition
-
-    def recondition_query(
-        self,
-        query,
-        query_persons,
-        person_mask,
-        *,
-        change,
-        subject_pos,
-        change_mask,
-        subject_token_mask,
-        subject_ids,
-    ):
-        """Read new conditions using the original grounding and identity features."""
-        return replace(
-            self.reassign_query(
-                query,
-                query_persons,
-                person_mask,
-                query.membership,
-                change=change,
-                subject_pos=subject_pos,
-                change_mask=change_mask,
-                subject_token_mask=subject_token_mask,
-                subject_ids=subject_ids,
-            ),
-            fafa=None,
-        )
 
     def reassign_query(
         self,
@@ -539,10 +571,11 @@ class RCRModel(nn.Module):
             persons = persons.masked_fill(~person_mask[..., None], 0)
             boxes = boxes.masked_fill(~person_mask[..., None], 0)
         semantic = self.encode_semantic(persons)
-        # Matching uses detached identity; context learns from aligned evidence.
+        # Semantic context cannot change the independently supervised metric
+        # through a hard assignment. Its gathered evidence still has gradients.
         with torch.no_grad():
-            target_identity = self.identity_head(semantic)
-        matching = self.match_target(query, target_identity, boxes, person_mask)
+            target_matching = self.matching_head(semantic)
+        matching = self.match_target(query, target_matching, boxes, person_mask)
         return semantic, boxes, matching
 
     @staticmethod
@@ -605,12 +638,12 @@ class RCRModel(nn.Module):
 
     @torch.no_grad()
     def match_target(
-        self, query, target_identity, boxes, person_mask=None, *, capture_context=False
+        self, query, target_matching, boxes, person_mask=None, *, capture_context=False
     ):
         """Detached assignment, reusable outside activation checkpointing."""
         return partial_identity_matching(
-            query.identity,
-            target_identity,
+            query.matching_identity,
+            target_matching,
             query.membership,
             query.subjects,
             person_mask,
@@ -694,12 +727,12 @@ class RCRModel(nn.Module):
         *,
         fafa_targets: Tensor,
         return_details: bool = False,
-        pooling: str = "penalized",
+        pooling: str = "subject_mean",
         context_weight: float = DEFAULT_CONTEXT_WEIGHT,
         coverage_weight: float = DEFAULT_COVERAGE_WEIGHT,
         compute_context: bool = True,
     ) -> Tensor | dict[str, Tensor]:
-        """Shared identity matching -> aligned evidence/context -> linear fine score.
+        """Learned fine matching -> aligned evidence/context -> linear fine score.
 
         Case labels, GT identities and GT cardinalities never enter this path.
         ``return_details`` is a diagnostic view of this very same forward pass.
@@ -740,10 +773,10 @@ class RCRModel(nn.Module):
             if context_weight != 0:
                 raise ValueError("skipping context requires context_weight=0")
             padding = None if person_mask is None else ~person_mask[..., None]
-            identity = self.encode_identity(
+            matching_identity = self.encode_matching(
                 persons if padding is None else persons.masked_fill(padding, 0)
             )
-            matching = self.match_target(query, identity, boxes, person_mask)
+            matching = self.match_target(query, matching_identity, boxes, person_mask)
             context = torch.zeros_like(matching.coverage)
         poolings = fafa_binding_scores(
             query.fafa,

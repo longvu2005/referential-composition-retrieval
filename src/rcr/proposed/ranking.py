@@ -29,7 +29,7 @@ from rcr.proposed.scores import (
     pool_fafa_scores,
 )
 
-SCORE_SCHEMA_VERSION = 4
+SCORE_SCHEMA_VERSION = 5
 SCORE_EPS = 1e-6
 DEFAULT_FINE_COARSE_WEIGHT = 0.15
 if TYPE_CHECKING:
@@ -270,7 +270,7 @@ def score_configuration(settings: dict, binding_scale: float) -> dict:
                 "top_m",
             )
         },
-        "pooling": settings.get("pooling", "penalized"),
+        "pooling": settings.get("pooling", "subject_mean"),
         "binding_scale": binding_scale,
         "normalization": "per_query_coarse_topm_population",
         "normalization_dtype": "float32",
@@ -308,7 +308,7 @@ def retrieval_settings(cfg: dict, default_beta: float) -> dict:
         "context_weight": DEFAULT_CONTEXT_WEIGHT,
         "coverage_weight": DEFAULT_COVERAGE_WEIGHT,
         "fine_coarse_weight": DEFAULT_FINE_COARSE_WEIGHT,
-        "pooling": "penalized",
+        "pooling": "subject_mean",
         "query_batch_size": 1,
         "gpu_cache_mib": 512,
         "prefetch_batches": 1,
@@ -534,13 +534,13 @@ def _score_packed_targets(
         return output.index_copy_(0, positions, values).unflatten(0, mask.shape)
 
     semantic = unpack(values)
-    identity = unpack(model.identity_head(values))
+    matching_identity = unpack(model.matching_head(values))
     boxes = boxes.to(device, non_blocking=True)
     mask_device = mask.to(device, non_blocking=True)
     query = query.repeat_candidates(len(targets))
     capture = compute_context and not model.training and state.flags_cpu is None
     matching = model.match_target(
-        query, identity, boxes, mask_device, capture_context=capture
+        query, matching_identity, boxes, mask_device, capture_context=capture
     )
     if matching.context_flags_cpu is not None and state.flags_cpu is None:
         state.flags_cpu = matching.context_flags_cpu[:1].clone()
@@ -574,7 +574,7 @@ def _score_packed_targets(
         },
     }
     if not len(rows):
-        # All pooling modes equal the configured missing penalty; H is exactly zero.
+        # Empty roles retain the configured missing penalty; H is exactly zero.
         return components
     selected = rows.to(device, non_blocking=True)
     if len(rows) == len(targets):
@@ -648,7 +648,7 @@ def retrieve_rankings(
     context_weight: float = DEFAULT_CONTEXT_WEIGHT,
     coverage_weight: float = DEFAULT_COVERAGE_WEIGHT,
     fine_coarse_weight: float = DEFAULT_FINE_COARSE_WEIGHT,
-    pooling: str = "penalized",
+    pooling: str = "subject_mean",
     description: str = "retrieve",
     text_cache: QueryTextCache | None = None,
     state_trained: bool = True,

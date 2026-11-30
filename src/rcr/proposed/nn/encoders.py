@@ -405,10 +405,16 @@ class TextEncoder(nn.Module):
         self._hidden_bytes = 0
 
     def named_lora_parameters(self):
+        """Enumerate adapter weights even when a later training stage freezes them.
+
+        Checkpoint identity must not depend on requires_grad: matching
+        refinement freezes text, but its learned LoRA weights remain essential
+        for reproducing the source query encoder during retrieval and resume.
+        """
         return (
             (name, param)
             for name, param in self.backbone.named_parameters()
-            if param.requires_grad
+            if name.rsplit(".", 1)[-1] in {"lora_a", "lora_b"}
         )
 
     def train(self, mode: bool = True):

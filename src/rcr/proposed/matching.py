@@ -119,7 +119,7 @@ def exclusive_membership(
     """Select a variable-sized set per Subject, with one owner per query person.
 
     Softmax over Subjects and background sets the selection mask and confidence.
-    The optional crop log-softmax ranks owners above the raw background logit.
+    Crop log-softmax ranks owners above the raw background logit.
     Fine decisions are detached. Coarse scoring uses sigmoid of the raw logits.
     """
     b, s, k = logits.shape
@@ -143,7 +143,7 @@ def exclusive_membership(
     selected = unique_box_mask(
         boxes, selected, threshold=duplicate_iou, priority=confidence
     )
-    if owner_mode == "crop_log_softmax" and s > 1 and k > 1:
+    if s > 1 and k > 1:
         # Include all valid crops in the denominator, before selection and dedup.
         has_logits = torch.isfinite(foreground).any(dim=-1, keepdim=True)
         owner_scores = F.log_softmax(foreground.masked_fill(~has_logits, 0), dim=-1)
@@ -156,6 +156,183 @@ def exclusive_membership(
         owner = torch.where(valid.sum(-1, keepdim=True) > 1, normalized_owner, owner)
     role = F.one_hot(owner, s).permute(0, 2, 1).bool()
     return (role & selected[:, None]).to(confidence.dtype) * confidence[:, None]
+
+
+def structured_matching_loss(
+    similarity: Tensor,
+    weights: Tensor,
+    row_mask: Tensor,
+    good_edges: Tensor,
+    absent: Tensor,
+    target_mask: Tensor,
+    *,
+    identity_threshold: float = 0.2,
+    margin: float = 0.1,
+) -> tuple[Tensor, dict[str, int]]:
+    """Train one-to-one identity-or-null decisions on trusted subproblems.
+
+    ``similarity`` is live cosine evidence [B,C,Q,T]. Labels/masks are detached
+    train-only evidence. Unknown rows and columns are absent from this supervised
+    subproblem, not negative examples. Multiple good columns are equivalent GT.
+
+    Both constrained-best GT and loss-augmented assignments are solved on CPU.
+    Only their indices are detached: the loss gathers the original live scores.
+    Finite real edges below the inference threshold remain trainable. Each row
+    has its own null column, and each real target can be used at most once.
+    """
+    from scipy.optimize import linear_sum_assignment
+
+    if similarity.ndim != 4:
+        raise ValueError("matching similarity must have shape [B,C,Q,T]")
+    b, c, q, t = similarity.shape
+    if (
+        weights.shape != (b, q)
+        or row_mask.shape != (b, c, q)
+        or good_edges.shape != (b, c, q, t)
+        or absent.shape != (b, c, q)
+        or target_mask.shape != (b, c, t)
+    ):
+        raise ValueError("matching supervision does not match similarity shape")
+    if not math.isfinite(margin) or margin <= 0:
+        raise ValueError("matching margin must be finite and positive")
+    if not math.isfinite(identity_threshold) or not -1 <= identity_threshold <= 1:
+        raise ValueError("matching identity threshold must be in [-1, 1]")
+
+    weight_cpu = weights.detach().float().cpu().numpy()
+    row_cpu = row_mask.detach().bool().cpu().numpy()
+    good_cpu = good_edges.detach().bool().cpu().numpy()
+    absent_cpu = absent.detach().bool().cpu().numpy()
+    target_cpu = target_mask.detach().bool().cpu().numpy()
+    if not np.isfinite(weight_cpu).all() or (weight_cpu < 0).any():
+        raise ValueError("matching row weights must be finite and nonnegative")
+    if (row_cpu & (weight_cpu[:, None] <= 0)).any():
+        raise ValueError("every supervised matching row requires positive weight")
+    live_mask = (
+        row_mask.to(similarity.device).bool()[..., None]
+        & target_mask.to(similarity.device).bool()[:, :, None]
+    )
+    # Padding may contain NaNs in caller fixtures; it is never evidence.
+    live_similarity = similarity.float().masked_fill(~live_mask, 0)
+    score_cpu = live_similarity.detach().cpu().numpy()
+    if not np.isfinite(score_cpu).all():
+        raise ValueError("matching loss requires finite eligible identity evidence")
+
+    bad_indices = np.full((b, c, q), -1, dtype=np.int64)
+    good_indices = np.full_like(bad_indices, -1)
+    penalties = np.zeros((b, c), dtype=np.float32)
+    normalizers = np.zeros((b, c), dtype=np.float32)
+    groups = np.full((b, c), -1, dtype=np.int64)
+    metrics = dict.fromkeys(
+        (
+            "matching_supervised_pairs",
+            "matching_supervised_rows",
+            "matching_trainable_rows",
+            "matching_present_rows",
+            "matching_present_correct",
+            "matching_present_false_null",
+            "matching_present_wrong_identity",
+            "matching_absent_rows",
+            "matching_absent_false_real",
+            "matching_absent_correct_null",
+            "matching_exact_pairs",
+        ),
+        0,
+    )
+
+    for n in range(b):
+        for candidate in range(c):
+            rows = np.flatnonzero(row_cpu[n, candidate])
+            columns = np.flatnonzero(target_cpu[n, candidate])
+            if not len(rows):
+                continue
+            importance = weight_cpu[n, rows]
+            is_absent = absent_cpu[n, candidate, rows]
+            correct = good_cpu[n, candidate][np.ix_(rows, columns)]
+            if (correct.any(1) != ~is_absent).any():
+                raise ValueError(
+                    "present matching rows need a surviving correct target; "
+                    "absent rows must have no real target label"
+                )
+            real = importance[:, None] * (
+                score_cpu[n, candidate][np.ix_(rows, columns)] - identity_threshold
+            )
+            count = len(rows)
+            null = np.full((count, count), -np.inf, dtype=np.float64)
+            np.fill_diagonal(null, 0)
+            utility = np.concatenate((real.astype(np.float64), null), axis=1)
+            acceptable = np.concatenate((correct, np.diag(is_absent)), axis=1)
+            cost = margin * importance[:, None] * ~acceptable
+            try:
+                _, truth = linear_sum_assignment(
+                    np.where(acceptable, utility, -np.inf), maximize=True
+                )
+            except ValueError as error:
+                raise ValueError(
+                    "matching teacher has no feasible assignment"
+                ) from error
+            _, violating = linear_sum_assignment(utility + cost, maximize=True)
+
+            for selected, destination in (
+                (truth, good_indices),
+                (violating, bad_indices),
+            ):
+                real_selected = selected < len(columns)
+                destination[n, candidate, rows[real_selected]] = columns[
+                    selected[real_selected]
+                ]
+            penalties[n, candidate] = cost[np.arange(count), violating].sum()
+            normalizers[n, candidate] = importance.sum()
+            groups[n, candidate] = 2 if is_absent.all() else 1 if is_absent.any() else 0
+
+            # Ordinary hard inference uses the baseline's tie-to-null policy.
+            predicted_utility = utility.copy()
+            predicted_utility[:, : len(columns)] = np.where(real > 0, real, -np.inf)
+            _, predicted = linear_sum_assignment(predicted_utility, maximize=True)
+            is_real = predicted < len(columns)
+            is_correct = acceptable[np.arange(count), predicted]
+            present = ~is_absent
+            metrics["matching_supervised_pairs"] += 1
+            metrics["matching_supervised_rows"] += count
+            if len(columns):
+                metrics["matching_trainable_rows"] += count
+            metrics["matching_present_rows"] += int(present.sum())
+            metrics["matching_present_correct"] += int((present & is_correct).sum())
+            metrics["matching_present_false_null"] += int((present & ~is_real).sum())
+            metrics["matching_present_wrong_identity"] += int(
+                (present & is_real & ~is_correct).sum()
+            )
+            metrics["matching_absent_rows"] += int(is_absent.sum())
+            metrics["matching_absent_false_real"] += int((is_absent & is_real).sum())
+            metrics["matching_absent_correct_null"] += int((is_absent & ~is_real).sum())
+            metrics["matching_exact_pairs"] += int(is_correct.all())
+
+    importance = weights.detach().to(similarity.device).float()[:, None, :, None]
+    utility = importance * (live_similarity - identity_threshold)
+
+    def gather(indices):
+        chosen = torch.from_numpy(indices).to(similarity.device)
+        if t == 0:
+            return live_similarity.sum(-1).sum(-1) * 0
+        values = utility.gather(-1, chosen.clamp_min(0)[..., None]).squeeze(-1)
+        return values.masked_fill(chosen < 0, 0).sum(-1)
+
+    penalty = torch.from_numpy(penalties).to(similarity.device)
+    denominator = torch.from_numpy(normalizers).to(similarity.device).clamp_min(1e-8)
+    per_pair = (gather(bad_indices) + penalty - gather(good_indices)) / denominator
+    # The maximization includes every valid GT assignment; tolerate roundoff.
+    per_pair = per_pair.clamp_min(0)
+    group_losses = []
+    for group in range(3):
+        selected = torch.from_numpy(groups == group).to(similarity.device)
+        count = int((groups == group).sum())
+        if count:
+            group_losses.append(per_pair.masked_fill(~selected, 0).sum() / count)
+    # Balance present-only, mixed, and absent-only image pairs. Assignment stays
+    # joint inside each pair, and empty supervision contributes a live zero.
+    loss = (
+        torch.stack(group_losses).mean() if group_losses else live_similarity.sum() * 0
+    )
+    return loss, metrics
 
 
 @dataclass

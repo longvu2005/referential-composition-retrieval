@@ -105,6 +105,9 @@ class TinyCache:
     def load_persons(self, indices):
         return self.persons[indices], self.mask[indices]
 
+    def load_person_geometry(self, indices):
+        return self.persons[indices], self.boxes[indices], self.mask[indices]
+
     def person_row(self, index):
         return self.persons[index, self.mask[index]]
 
@@ -210,7 +213,7 @@ def _fusion_example(source, context):
     source["coarse_rankings"] = source["coarse_topm"] = order
     source["rankings"] = order
     source["coarse_topm_scores"] = torch.tensor([[2.0, 1.0, 0.0]])
-    for mode in ("penalized", "matched_mean", "subject_mean"):
+    for mode in ("subject_mean",):
         source[f"binding_{mode}"] = torch.zeros(1, 3)
     source["fafa_binding"] = source[f"binding_{source['score_config']['pooling']}"]
     source["coverage"] = torch.ones(1, 3)

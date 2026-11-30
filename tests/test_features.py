@@ -231,6 +231,74 @@ def test_lora_text_keeps_native_padding_and_reuses_only_frozen_states(
         load_text_encoder_state(frozen, None, state)
 
 
+def test_frozen_lora_survives_matching_checkpoint_roundtrip(tmp_path):
+    from rcr.proposed.contracts import ARCHITECTURE_VERSION
+    from rcr.proposed.nn.model import RCRModel
+
+    torch.manual_seed(127)
+    backbone = CLIPTextModelWithProjection(
+        CLIPTextConfig(
+            vocab_size=32,
+            hidden_size=16,
+            intermediate_size=32,
+            projection_dim=8,
+            num_hidden_layers=3,
+            num_attention_heads=2,
+            max_position_embeddings=77,
+            eos_token_id=31,
+        )
+    )
+    lora = {"enabled": True, "rank": 4}
+    encoder = TextEncoder(copy.deepcopy(backbone), dim=8, lora=lora).eval()
+    with torch.no_grad():
+        for name, parameter in encoder.named_lora_parameters():
+            if name.endswith("lora_b"):
+                parameter.normal_(std=0.1)
+    encoder.requires_grad_(False)
+    ids = torch.tensor([[1, 4, 31], [1, 7, 31]])
+    mask = torch.ones_like(ids)
+    with torch.inference_mode():
+        expected_text = encoder(ids, mask)
+
+    model = RCRModel(dim=8, identity_dim=6, num_heads=2).eval()
+    model.requires_grad_(False)
+    model.matching_head.requires_grad_(True)
+    original_coarse = copy.deepcopy(model.identity_head.state_dict())
+    people = torch.randn(2, 3, 8)
+    optimizer = torch.optim.SGD(model.matching_head.parameters(), lr=0.1)
+    model.encode_matching(people)[..., 0].sum().backward()
+    optimizer.step()
+    assert any(
+        not torch.equal(value, original_coarse[key])
+        for key, value in model.matching_head.state_dict().items()
+    )
+    saved_text = text_encoder_state(encoder, None)
+    assert len(saved_text["lora"]["weights"]) == 8
+    path = tmp_path / "matching.pt"
+    torch.save(
+        {
+            "architecture_version": ARCHITECTURE_VERSION,
+            "model": model.state_dict(),
+            "text_encoder": saved_text,
+        },
+        path,
+    )
+    saved = torch.load(path, weights_only=True)
+    restored = RCRModel(dim=8, identity_dim=6, num_heads=2).eval()
+    restored.load_initial_weights(saved["model"], saved["architecture_version"])
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(restored.state_dict()[key], value, rtol=0, atol=0)
+    for frozen in (False, True):
+        restored_text = TextEncoder(copy.deepcopy(backbone), dim=8, lora=lora).eval()
+        if frozen:
+            restored_text.requires_grad_(False)
+        load_text_encoder_state(restored_text, None, saved["text_encoder"])
+        with torch.inference_mode():
+            actual_text = restored_text(ids, mask)
+        for actual, expected in zip(actual_text, expected_text, strict=True):
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("use_lora", [False, True])
 @pytest.mark.parametrize(
     "device",

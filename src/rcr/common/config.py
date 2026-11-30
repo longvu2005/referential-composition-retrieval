@@ -95,6 +95,19 @@ def validate_training_schedule(cfg: dict) -> None:
         value = cfg["train"][key]
         if type(value) is not int or value < 1:
             raise ValueError(f"train.{key} must be a positive integer")
+    matching_epochs = cfg["train"].get("matching_epochs", 5)
+    if type(matching_epochs) is not int or matching_epochs < 1:
+        raise ValueError("train.matching_epochs must be a positive integer")
+    margin = cfg["train"].get("matching_margin", 0.1)
+    if type(margin) not in (int, float) or not math.isfinite(margin) or margin <= 0:
+        raise ValueError("train.matching_margin must be finite and positive")
+    matching_lr = cfg.get("optimizer", {}).get("matching_lr", 1e-4)
+    if (
+        type(matching_lr) not in (int, float)
+        or not math.isfinite(matching_lr)
+        or matching_lr <= 0
+    ):
+        raise ValueError("optimizer.matching_lr must be finite and positive")
     seed = cfg["train"].get("seed")
     if type(seed) is not int or not 0 <= seed < 2**64:
         raise ValueError("train.seed must be an integer in [0, 2**64)")

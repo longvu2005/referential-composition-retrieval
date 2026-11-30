@@ -11,7 +11,12 @@ from rcr.common.tensor_checks import check_tensor, checked
 from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.cache.store import SceneTargetBatch
 from rcr.proposed.identity import select_identity_observations
-from rcr.proposed.matching import PersonMatching, gather_matched
+from rcr.proposed.matching import (
+    PersonMatching,
+    gather_matched,
+    structured_matching_loss,
+    unique_box_mask,
+)
 from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
@@ -40,6 +45,39 @@ FINE_COUNT_FIELDS = (
 )
 
 
+def compute_matching_loss(model: RCRModel, batch: dict, *, margin: float = 0.1):
+    """Refine only the dedicated fine matcher from train identity supervision.
+
+    The caller freezes the complete baseline and keeps it in eval mode. The
+    matching head sees frozen person features; no text, context, coarse score or
+    action/relation label can relabel a correspondence in this objective.
+    """
+    device = next(model.matching_head.parameters()).device
+    query_mask = batch["query_person_mask"].to(device).bool()
+    target_mask = batch["target_mask"].to(device).bool()
+    query = batch["query_persons"].to(device).masked_fill(~query_mask[..., None], 0)
+    target = batch["target_persons"].to(device).masked_fill(~target_mask[..., None], 0)
+    with torch.autocast(device.type, enabled=False):
+        query_embedding = model.encode_matching(query.float())
+        target_embedding = model.encode_matching(target.float())
+        similarity = torch.einsum("bqd,bctd->bcqt", query_embedding, target_embedding)
+        loss, metrics = structured_matching_loss(
+            similarity,
+            batch["matching_query_weights"],
+            batch["matching_row_mask"],
+            batch["matching_good_edges"],
+            batch["matching_absent"],
+            batch["matching_target_mask"],
+            identity_threshold=model.fine_matching["identity_threshold"],
+            margin=margin,
+        )
+    return loss, {
+        "matching": loss.detach(),
+        **metrics,
+        **batch.get("matching_supervision_counts", {}),
+    }
+
+
 def loss_settings(config: dict) -> dict:
     """Resolve one objective; reject stale keys and invalid weights before training."""
     defaults = {
@@ -47,11 +85,7 @@ def loss_settings(config: dict) -> dict:
         "identity_weight": 0.1,
         "coarse_weight": 1.0,
         "context_weight": 1.0,
-        "context_verify_members": False,
-        "context_recover_members": False,
         "context_rejection_weight": 0.0,
-        "rejection_loss_mode": "softplus",
-        "context_swap_weight": 0.0,
         "context_temperature": 0.1,
         "state_weight": 1.0,
         "identity_temperature": 0.1,
@@ -62,14 +96,6 @@ def loss_settings(config: dict) -> dict:
         raise ValueError(f"unknown loss settings: {', '.join(sorted(unknown))}")
     settings = {**defaults, **config}
     for key, value in settings.items():
-        if key in ("context_verify_members", "context_recover_members"):
-            if type(value) is not bool:
-                raise ValueError(f"loss.{key} must be a boolean")
-            continue
-        if key == "rejection_loss_mode":
-            if type(value) is not str or value not in ("softplus", "hinge"):
-                raise ValueError("loss.rejection_loss_mode must be softplus or hinge")
-            continue
         if (
             type(value) not in (int, float)
             or not math.isfinite(value)
@@ -79,15 +105,10 @@ def loss_settings(config: dict) -> dict:
                 f"invalid loss.{key}: weights must be nonnegative "
                 "and temperatures positive"
             )
-    if settings["context_recover_members"] and not settings["context_verify_members"]:
-        raise ValueError(
-            "loss config: context_recover_members requires context_verify_members"
-        )
     if not any(
         value
         for key, value in settings.items()
-        if key.endswith("weight")
-        and key not in ("context_rejection_weight", "context_swap_weight")
+        if key.endswith("weight") and key != "context_rejection_weight"
     ):
         raise ValueError("at least one loss weight must be positive")
     return settings
@@ -239,9 +260,7 @@ def _context_scores(
     batch_size,
     *,
     eligible=None,
-    target_identity=None,
     positions_cpu=None,
-    host_matching=None,
     assignments=None,
 ):
     """Score candidate rows on predicted or train-verified correspondences.
@@ -284,9 +303,6 @@ def _context_scores(
             if masks_cpu.shape[1]
             else torch.zeros(pairs, dtype=torch.long)
         )
-    identity = (
-        None if target_identity is None else target_identity.detach().flatten(0, 1)
-    )
     fixed_assignments = (
         None if assignments is None else assignments.detach().flatten(0, 1)
     )
@@ -329,17 +345,14 @@ def _context_scores(
         selected = query.index_select(indices)
         with torch.no_grad():
             if fixed_assignments is None:
-                projected = (
-                    model.encode_identity(persons.masked_fill(~mask[..., None], 0))
-                    if identity is None
-                    else identity[:, :width].index_select(0, rows)
+                projected = model.encode_matching(
+                    persons.masked_fill(~mask[..., None], 0)
                 )
                 matching = model.match_target(
                     selected,
                     projected,
                     boxes,
                     mask,
-                    **({"capture_context": True} if host_matching is not None else {}),
                 )
             else:
                 assigned = fixed_assignments.index_select(0, rows)
@@ -358,24 +371,6 @@ def _context_scores(
                     subject_coverage,
                     total_coverage,
                     fixed_cpu.index_select(0, cpu_rows),
-                )
-        if host_matching is not None:
-            if not host_matching:
-                host_matching["assignments"] = torch.full(
-                    (pairs, query.identity.shape[1]), -1, dtype=torch.long
-                )
-                host_matching["selected"] = torch.zeros(
-                    query.membership.shape, dtype=torch.bool
-                )
-            host_matching["assignments"].index_copy_(0, cpu_rows, matching.indices_cpu)
-            if matching.context_flags_cpu is not None:
-                end = query.reference.shape[1]
-                offset = end - query.membership.shape[1] * query.membership.shape[2]
-                selected_cpu = matching.context_flags_cpu[:, offset:end].unflatten(
-                    1, query.membership.shape[1:]
-                )
-                host_matching["selected"].index_copy_(
-                    0, cpu_rows // candidates, selected_cpu
                 )
         tokens = (
             model.load_context_tokens(
@@ -428,92 +423,6 @@ def _context_scores(
         scatter(binding),
         scatter(assignment_chunks, -1),
     )
-
-
-def _swap_loss(model, query, batch, patch_hw, context, assignments, host_matching=None):
-    """Rank a verified edited condition below the original on the same assignment."""
-    pair = batch.get("direction_swap")
-    zero = context.sum() * 0
-    if pair is None:
-        return zero, zero.detach()
-
-    rows, cols = pair["positions"].unbind(1)
-    host = (
-        host_matching
-        if host_matching and pair["positions"].device.type == "cpu"
-        else None
-    )
-    if host is not None:
-        indices = host["assignments"].unflatten(0, batch["positive_mask"].shape)[
-            rows, cols
-        ]
-        selected = host["selected"][rows]
-    else:
-        rows, cols = (value.to(query.reference.device) for value in (rows, cols))
-        indices = assignments[rows, cols]
-        selected = query.membership[rows] > 0
-    query_roles, target_roles = (
-        pair[key].to(indices.device) for key in ("query_roles", "target_roles")
-    )
-    assigned_role = target_roles.gather(
-        2, indices.clamp_min(0)[:, None].expand_as(query_roles)
-    )
-    correct = selected & (indices >= 0)[:, None] & query_roles & assigned_role
-    valid = correct.any(2).all(1)
-    if not valid.any():
-        return zero, zero.detach()
-
-    rows, cols, indices = rows[valid], cols[valid], indices[valid]
-    positions_cpu = (
-        rows * batch["positive_mask"].shape[1] + cols if host is not None else None
-    )
-    device = query.reference.device
-    rows, cols, indices = (
-        value.to(device, non_blocking=True) for value in (rows, cols, indices)
-    )
-    positions = valid.nonzero().flatten().to(device, non_blocking=True)
-    alternative = model.recondition_query(
-        query.index_select(rows),
-        batch["query_persons"][rows],
-        batch["query_person_mask"][rows],
-        **{
-            key: value.index_select(0, positions) for key, value in pair["text"].items()
-        },
-    )
-    persons = batch["target_persons"][rows, cols]
-    boxes = batch["target_boxes"][rows, cols]
-    padding = ~batch["target_mask"][rows, cols, :, None]
-    scene = batch["target_scene"]
-    if isinstance(scene, SceneTargetBatch):
-        positions = (
-            positions_cpu
-            if positions_cpu is not None
-            else (rows * batch["positive_mask"].shape[1] + cols).detach().cpu()
-        )
-        scene = scene.load(positions).to(persons.device, non_blocking=True).float()
-    else:
-        scene = scene[rows, cols]
-    native = batch["fafa_targets"]
-    if model.context_person_tokens:
-        flat_rows = rows * batch["positive_mask"].shape[1] + cols
-        native = (
-            native.select(flat_rows.detach().cpu(), persons.shape[1])
-            if isinstance(native, NativeTargetBatch)
-            else native[rows.to(native.device), cols.to(native.device)]
-        )
-        tokens = model.load_context_tokens(native, indices, device)
-    else:
-        tokens = None
-    wrong = model.score_aligned_context(
-        alternative,
-        scene,
-        model.encode_semantic(persons.masked_fill(padding, 0)),
-        boxes.masked_fill(padding, 0),
-        indices,
-        patch_hw,
-        **({"aligned_tokens": tokens} if tokens is not None else {}),
-    )
-    return F.softplus(wrong - context[rows, cols]).mean(), valid.sum() / len(context)
 
 
 @torch.no_grad()
@@ -585,7 +494,7 @@ def _verified_context_pairs(query, batch, assignments, valid, pairs):
 
 
 @torch.no_grad()
-def _recovered_context_members(query, batch):
+def _recovered_context_members(query, batch, *, duplicate_iou=0.9):
     """Recover complete train correspondences from conservative crop labels.
 
     The reference must contain every annotated member exactly once, with one
@@ -602,6 +511,7 @@ def _recovered_context_members(query, batch):
         "context_target_identity_labels",
         "context_target_multi_head_crops",
         "target_mask",
+        "target_boxes",
     }
     if missing := required - batch.keys():
         raise ValueError(
@@ -629,8 +539,15 @@ def _recovered_context_members(query, batch):
     complete_query = complete_subjects.all(-1) & subjects.any(-1)
     members &= complete_query[:, None, None]
     selected = members.any(1)
+    target_mask = batch["target_mask"].to(device).bool()
+    target_boxes = batch["target_boxes"].to(device)
+    retained = unique_box_mask(
+        target_boxes.flatten(0, 1),
+        target_mask.flatten(0, 1),
+        threshold=duplicate_iou,
+    ).unflatten(0, target_mask.shape[:2])
     target_safe = (
-        batch["target_mask"].to(device).bool()
+        retained
         & (target_labels >= 0)
         & ~batch["context_target_multi_head_crops"].to(device).bool()
     )
@@ -677,24 +594,16 @@ def compute_loss(
     coarse_temperature: float,
     state_temperature: float,
     context_rejection_weight: float = 0.0,
-    rejection_loss_mode: str = "softplus",
-    context_verify_members: bool = False,
-    context_recover_members: bool = False,
-    context_swap_weight: float = 0.0,
     context_temperature: float = 0.1,
     context_score_weight: float = DEFAULT_CONTEXT_WEIGHT,
     coverage_score_weight: float = DEFAULT_COVERAGE_WEIGHT,
     context_batch_size: int = 64,
 ):
-    """Train on predicted correspondences and optional verified recovery pairs.
+    """Train the base representation on verified and recovered correspondences.
 
     Grounding, identity objectives, rejection and inference keep their predicted
     route. Train-only labels may recover otherwise unavailable semantic pairs.
     """
-    if context_recover_members and not context_verify_members:
-        raise ValueError(
-            "loss config: context_recover_members requires context_verify_members"
-        )
     if (
         context_weight
         and not {"fafa_query", "fafa_targets", "fafa_pooling"} <= batch.keys()
@@ -704,7 +613,7 @@ def compute_loss(
             "build it with fafa_pooling"
         )
     audit_context = "context_target_identity_labels" in batch
-    if context_weight and context_verify_members and not audit_context:
+    if context_weight and not audit_context:
         raise ValueError("verified context requires context member annotations")
     if context_weight:
         query = model.encode_query(
@@ -744,8 +653,8 @@ def compute_loss(
     zero = query_identity.new_zeros(())
     ground, identity, coarse, context, state = [zero] * 5
     semantic_context_used = None
-    semantic = rejection = swap = zero
-    context_active = rejection_active = swap_active = fda_error = zero.detach()
+    semantic = rejection = zero
+    context_active = rejection_active = fda_error = zero.detach()
     fine_counts = None
     hard_count = random_count = 0
     target_identity = None
@@ -874,9 +783,6 @@ def compute_loss(
         eligible = identity_positive
         if context_rejection_weight:
             eligible = eligible | batch["hard_identity_negative_mask"]
-        host_matching = (
-            {} if context_swap_weight and "direction_swap" in batch else None
-        )
         raw_context, coverage, binding, assignments = _context_scores(
             model,
             query,
@@ -884,8 +790,6 @@ def compute_loss(
             patch_hw,
             context_batch_size,
             eligible=eligible,
-            target_identity=target_identity,
-            host_matching=host_matching,
             positions_cpu=(
                 batch["context_layout"][
                     "rejection_rows" if context_rejection_weight else "identity_rows"
@@ -910,9 +814,8 @@ def compute_loss(
             verified_pairs, fine_counts = _verified_context_pairs(
                 query, batch, assignments, valid, pairs
             )
-            if context_verify_members:
-                pairs = verified_pairs
-                pair_options["pair_mask"] = pairs
+            pairs = verified_pairs
+            pair_options["pair_mask"] = pairs
         # Train H against the binding and coverage margin of each verified pair.
         with torch.no_grad():
             base = binding_scale.float() * binding.float() + scores["coverage_bonus"]
@@ -925,82 +828,80 @@ def compute_loss(
         )
         fda_error = _fda_pair_error(binding, pairs)
         effective_pairs = pairs
-        if context_recover_members:
-            members, recovered_assignments, complete = _recovered_context_members(
-                query, batch
-            )
-            # Prediction coverage must not gate recovery: absent selected roles
-            # and all-null predicted matching are precisely the lost supervision.
-            recovered_pairs = (
-                _ranking_pairs(positive.bool(), identity_positive.bool())
-                & ~pairs
-                & complete[:, :, None]
-                & complete[:, None, :]
-            )
-            needed = recovered_pairs.any(1) | recovered_pairs.any(2)
-            recovered_rows = needed.detach().cpu().flatten().nonzero().flatten()
-            if len(recovered_rows):
-                recovered_query = model.reassign_query(
-                    query,
-                    batch["query_persons"],
-                    batch["query_person_mask"],
-                    members,
-                    **{
-                        key: batch.get(key)
-                        for key in (
-                            "change",
-                            "subject_pos",
-                            "change_mask",
-                            "subject_token_mask",
-                            "subject_ids",
-                        )
-                    },
-                )
-                recovered_h, recovered_c, recovered_b, _ = _context_scores(
-                    model,
-                    recovered_query,
-                    batch,
-                    patch_hw,
-                    context_batch_size,
-                    eligible=needed,
-                    positions_cpu=recovered_rows,
-                    assignments=recovered_assignments,
-                )
-                recovered_scores = linear_score_components(
-                    recovered_b,
-                    recovered_h,
-                    recovered_c,
-                    binding_scale,
-                    context_score_weight,
-                    coverage_score_weight,
-                )
-                with torch.no_grad():
-                    recovered_base = (
-                        binding_scale.float() * recovered_b.float()
-                        + recovered_scores["coverage_bonus"]
+        members, recovered_assignments, complete = _recovered_context_members(
+            query, batch, duplicate_iou=model.fine_matching["duplicate_iou"]
+        )
+        # Prediction coverage must not gate recovery: absent selected roles
+        # and all-null predicted matching are precisely the lost supervision.
+        recovered_pairs = (
+            _ranking_pairs(positive.bool(), identity_positive.bool())
+            & ~pairs
+            & complete[:, :, None]
+            & complete[:, None, :]
+        )
+        needed = recovered_pairs.any(1) | recovered_pairs.any(2)
+        recovered_rows = needed.detach().cpu().flatten().nonzero().flatten()
+        if len(recovered_rows):
+            recovered_query = model.reassign_query(
+                query,
+                batch["query_persons"],
+                batch["query_person_mask"],
+                members,
+                **{
+                    key: batch.get(key)
+                    for key in (
+                        "change",
+                        "subject_pos",
+                        "change_mask",
+                        "subject_token_mask",
+                        "subject_ids",
                     )
-                semantic = _routed_retrieval_loss(
-                    semantic_scores,
-                    pairs,
-                    (recovered_base + recovered_scores["context_contribution"])
-                    / context_temperature,
-                    recovered_pairs,
+                },
+            )
+            recovered_h, recovered_c, recovered_b, _ = _context_scores(
+                model,
+                recovered_query,
+                batch,
+                patch_hw,
+                context_batch_size,
+                eligible=needed,
+                positions_cpu=recovered_rows,
+                assignments=recovered_assignments,
+            )
+            recovered_scores = linear_score_components(
+                recovered_b,
+                recovered_h,
+                recovered_c,
+                binding_scale,
+                context_score_weight,
+                coverage_score_weight,
+            )
+            with torch.no_grad():
+                recovered_base = (
+                    binding_scale.float() * recovered_b.float()
+                    + recovered_scores["coverage_bonus"]
                 )
-                wrong = ((binding[:, None, :] >= binding[:, :, None]) & pairs).sum()
-                recovered_wrong = (
-                    (recovered_b[:, None, :] >= recovered_b[:, :, None])
-                    & recovered_pairs
-                ).sum()
-                fda_error = (
-                    (wrong + recovered_wrong)
-                    / (pairs.sum() + recovered_pairs.sum()).clamp_min(1)
-                ).detach()
-            effective_pairs = pairs | recovered_pairs
-            for name, values in (
-                ("fine_recovered_pairs", recovered_pairs.sum((1, 2))),
-                ("fine_recovered_queries", recovered_pairs.any((1, 2))),
-            ):
-                fine_counts[:, FINE_COUNT_FIELDS.index(name)] = values
+            semantic = _routed_retrieval_loss(
+                semantic_scores,
+                pairs,
+                (recovered_base + recovered_scores["context_contribution"])
+                / context_temperature,
+                recovered_pairs,
+            )
+            wrong = ((binding[:, None, :] >= binding[:, :, None]) & pairs).sum()
+            recovered_wrong = (
+                (recovered_b[:, None, :] >= recovered_b[:, :, None]) & recovered_pairs
+            ).sum()
+            fda_error = (
+                (wrong + recovered_wrong)
+                / (pairs.sum() + recovered_pairs.sum()).clamp_min(1)
+            ).detach()
+        effective_pairs = pairs | recovered_pairs
+        for name, values in (
+            ("fine_recovered_pairs", recovered_pairs.sum((1, 2))),
+            ("fine_recovered_queries", recovered_pairs.any((1, 2))),
+        ):
+            fine_counts[:, FINE_COUNT_FIELDS.index(name)] = values
         if fine_counts is not None:
             fine_counts[:, FINE_COUNT_FIELDS.index("fine_effective_pairs")] = (
                 effective_pairs.sum((1, 2))
@@ -1021,34 +922,19 @@ def compute_loss(
                 "rejection negatives must lack required identities",
             )
             rejection_valid = (positive | hard) & (coverage > 0)
-            if rejection_loss_mode == "softplus":
-                rejection = retrieval_loss(
-                    scores["fine_scores"] / context_temperature,
-                    positive,
-                    rejection_valid,
-                )
-            elif rejection_loss_mode == "hinge":
-                rejection = rejection_hinge_loss(
-                    base,
-                    scores["context_contribution"],
-                    positive,
-                    rejection_valid,
-                    context_temperature,
-                )
-            else:
-                raise ValueError("loss.rejection_loss_mode must be softplus or hinge")
+            rejection = rejection_hinge_loss(
+                base,
+                scores["context_contribution"],
+                positive,
+                rejection_valid,
+                context_temperature,
+            )
             rejection_active = (
                 ((positive & rejection_valid).any(1) & (hard & rejection_valid).any(1))
                 .float()
                 .mean()
             )
             context = semantic + context_rejection_weight * rejection
-
-        if context_swap_weight:
-            swap, swap_active = _swap_loss(
-                model, query, batch, patch_hw, raw_context, assignments, host_matching
-            )
-            context = context + context_swap_weight * swap
 
     if state_weight:
         text_state = model.encode_text_state(batch["change_global"])
@@ -1072,12 +958,10 @@ def compute_loss(
         "context": context.detach(),
         "context_semantic": semantic.detach(),
         "context_rejection": rejection.detach(),
-        "context_swap": swap.detach(),
         "context_fda_error": fda_error,
         "state": state.detach(),
         "context_active_fraction": context_active.detach(),
         "context_rejection_active_fraction": rejection_active.detach(),
-        "context_swap_active_fraction": swap_active.detach(),
         "identity_hard_crops": hard_count,
         "identity_random_crops": random_count,
         "identity_supplemental_crops": hard_count + random_count,

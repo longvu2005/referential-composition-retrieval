@@ -9,7 +9,7 @@ import torch
 
 from rcr.common.io import save_results, sha256_file
 from rcr.evaluation.provenance import digest_json, runtime_metadata
-from rcr.proposed.contracts import FIXED_FINE_KEYS, SELECTED_RETRIEVAL_KEYS
+from rcr.proposed.contracts import SELECTED_RETRIEVAL_KEYS
 from rcr.proposed.ranking import (
     SCORE_EPS,
     SCORE_SCHEMA_VERSION,
@@ -177,14 +177,16 @@ def replay_rankings(
     fine_coarse_weight: float | None = None,
     coarse_beta: float | None = None,
     top_m: int | None = None,
-    pooling: str | None = None,
+    pooling: str = "subject_mean",
 ) -> dict:
     """Recreate fine, fused and FAFA rankings of one Top-M artifact.
 
-    Linear coefficients and fusion weight are calibration parameters. Pooling
-    changes are diagnostic. Another coarse beta or Top-M requires new retrieval.
+    Linear coefficients and fusion weight are calibration parameters. The
+    Subject pooling is fixed. Another coarse beta or Top-M requires new retrieval.
     """
     validate_artifact(output)
+    if pooling != "subject_mean":
+        raise ValueError("the main architecture uses subject_mean pooling")
     recorded = output["score_config"]
     for key, value in (("coarse_beta", coarse_beta), ("top_m", top_m)):
         if value is not None and value != recorded[key]:
@@ -196,7 +198,6 @@ def replay_rankings(
         **{
             key: value
             for key, value in (
-                ("pooling", pooling),
                 ("context_weight", context_weight),
                 ("coverage_weight", coverage_weight),
                 ("fine_coarse_weight", fine_coarse_weight),
@@ -226,8 +227,6 @@ def replay_rankings(
         ]
     ).to(torch.int32)
     metadata = deepcopy(output["provenance"])
-    if any(config[key] != recorded[key] for key in FIXED_FINE_KEYS):
-        metadata["fine_score_ablation"] = True
     retrieval = {
         **metadata.get("retrieval", {}),
         **{key: config[key] for key in SELECTED_RETRIEVAL_KEYS},
@@ -284,7 +283,6 @@ def main(argv=None):
     parser.add_argument("--fine-coarse-weight", type=float)
     parser.add_argument("--coarse-beta", type=float)
     parser.add_argument("--top-m", type=int)
-    parser.add_argument("--pooling", choices=POOLING_MODES)
     args = parser.parse_args(argv)
     if args.output_dir.resolve() == args.rankings.parent.resolve():
         parser.error("use a separate output directory to retain the source artifact")
@@ -296,7 +294,6 @@ def main(argv=None):
             fine_coarse_weight=args.fine_coarse_weight,
             coarse_beta=args.coarse_beta,
             top_m=args.top_m,
-            pooling=args.pooling,
         )
     except ValueError as error:
         parser.error(str(error))

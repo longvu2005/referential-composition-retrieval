@@ -19,6 +19,10 @@ from tests.helpers import TextBackbone, TinyCache, Tokenizer, WandbRun, _sample
 
 def _workflow_config():
     cfg = yaml.safe_load(Path("configs/proposed.yaml").read_text(encoding="utf-8"))
+    # Controlled coefficients used by the numerical base-stage workflow fixtures.
+    cfg["retrieval"].update(
+        coverage_weight=0.04, context_weight=0.1, fine_coarse_weight=0.15
+    )
     cfg["evaluation"]["calibration"] = {"fine_coarse_weights": [0.15, 0.10, 0.20, 0.25]}
     return cfg
 
@@ -139,7 +143,7 @@ def objective_batch():
     cache = TinyCache()
 
     supervision = SimpleNamespace(
-        load_ids=lambda ids, width: [["p1"] * width for _ in ids]
+        load_ids=lambda ids, width=1, **kwargs: [["p1"] * width for _ in ids]
     )
     model = training.RCRModel(
         dim=8,
@@ -158,6 +162,7 @@ def objective_batch():
         supervision=supervision,
         identity_image_ids=[{"a", "n"}],
         fafa_pooling="subject_mean",
+        audit_context_members=True,
     )
     assert "fafa_query" in batch and "fafa_targets" in batch
     batch = {

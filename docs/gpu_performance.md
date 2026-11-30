@@ -77,7 +77,7 @@ scores are scattered back into the original Top-M order before fusion. The
 detached assignment determines which candidates can contribute context. Only
 candidates with a match load target scenes and native FAFA rows or enter the
 reasoner. An all-missing candidate has exact `H=0`, `C=0` and the configured
-negative missing penalty for every native pooling mode. This shortcut also
+negative missing penalty for subject-mean native pooling. This shortcut also
 applies during early validation when many predicted assignments are empty.
 For matched candidates, evaluation also removes masked reference keys and
 masked reasoner rows/keys before attention. Every selected GROUP member,
@@ -123,7 +123,7 @@ optimization; use a separate output directory:
 ```
 
 Serial and prefetched evaluation use the same checkpoint and score-artifact
-schema for v6, v5 and v4 inference.
+schema for the v7 matching architecture.
 
 CPU/GPU boundaries are intentional and bounded as follows:
 
@@ -131,11 +131,11 @@ CPU/GPU boundaries are intentional and bounded as follows:
 | --- | --- |
 | Query box suppression | One packed predicted confidence/geometry read for the CPU suppression workspace; zero/one-person tensors skip suppression/readback. |
 | Identity crop mining | Known annotation positions stay on CPU; only the model-dependent hardness vector is read when hard mining is active. |
-| Fine matching | One packed similarity/mask/geometry read per chunk for exact SciPy assignment; context/swap flags share that read. CPU assignments also drive native-token gathers. |
+| Fine matching | One packed similarity/mask/geometry read per chunk for exact SciPy assignment; context flags share that read. CPU assignments also drive native-token gathers. |
 | Train checks and metrics | One FP32 packet per step, validated before backward or optimizer updates. Nested losses add device predicates without Python truth-value checks. |
 | Gradient logging | Model/text norms share one read at the configured log interval. AMP optimizer overflow checks retain their framework behavior. |
 | Coarse retrieval/mining | Identity and state scores share one read per query batch; both use the same CPU shortlist/fusion convention. |
-| Fine retrieval/mining | H, C, all native poolings and pending numerical checks share one read per query. |
+| Fine retrieval/mining | H, C, subject-mean native pooling and pending numerical checks share one read per query. |
 | Gallery projection | Residency is decided from CPU masks and the VRAM budget before projection. Resident outputs stay on GPU; the fallback reads identity/state together per chunk. |
 | Frozen text cache | The frozen CLIP text layers encode each distinct uncached row at a fixed shape of one sequence by 77 positions, with autocast disabled. Training, mining and retrieval use this path even when the LRU is disabled. Misses share a batched transfer and hits upload unique cached rows together. |
 | Checkpoints | Commit the consumed training stream, without fencing the independent producer copy stream. Tensor serialization still performs its required state copies. |
@@ -261,8 +261,19 @@ should be guided by a trace on the actual RTX 5060 rather than utilization alone
 
 Regression coverage includes grouped checks/error propagation, fixed-shape
 identity loss and CPU layout invalidation, matching metadata piggybacking,
-direct gallery residency and coalesced score outputs, packed-vs-dense FDA and all pooling modes, null and
+direct gallery residency and coalesced score outputs, packed-vs-dense FDA and subject-mean pooling, null and
 duplicate assignments, lazy scene reads outside backward, packed identity loss
-and gradients under AMP/FP32, verified direction swaps, bounded prefetch/error
+and gradients under AMP/FP32, structured matching gradients, bounded prefetch/error
 cleanup, serial-vs-prefetched training state and interrupted resume. CUDA stream
 and numerical cases run when CUDA is available and skip on CPU-only hosts.
+
+## Matching refinement
+
+Refinement loads frozen pooled person features and geometry for train candidates.
+Only the 49,280-parameter matching head receives gradients; scene/text/native
+tokens are needed for validation but are not loaded by the matching loss. The
+structured objective solves detached small CPU assignment matrices and gathers
+live GPU scores for backward. This is a deliberate solver synchronization per
+supervised candidate, distinct from the optimized base/context training path.
+The matching objective uses FP32 and fixed seeded sampling. No CUDA performance
+claim is implied by CPU correctness tests.

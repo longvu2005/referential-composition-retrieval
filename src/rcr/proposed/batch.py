@@ -3,10 +3,11 @@
 import torch
 from torch import Tensor, nn
 
-from rcr.common.data import inference_sample, inference_samples, required_identity_ids
+from rcr.common.data import inference_samples, required_identity_ids
 from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.cache.store import GalleryCache, SceneTargetBatch
 from rcr.proposed.identity import IdentityLayout
+from rcr.proposed.matching import unique_box_mask
 from rcr.proposed.nn.encoders import QueryTextCache, encode_tokenized_text
 from rcr.proposed.prefetch import PackedPersons, StagedVisual
 from rcr.proposed.scores import POOLING_MODES
@@ -47,6 +48,113 @@ def build_supervision(identity_rows, subjects, vocabulary=None):
         len(identity_rows), len(subjects[0]), len(identity_rows[0])
     )
     return targets, labels
+
+
+def prepare_matching_batch(
+    samples: list[dict],
+    candidate_image_ids: list[list[str]],
+    cache: GalleryCache,
+    *,
+    supervision,
+    duplicate_iou: float = 0.9,
+) -> dict:
+    """Prepare train-only identity-or-null teachers without text/native tokens.
+
+    Trusted query anchors are supervised even if the current selector misses
+    them. Equal weights within each observed Subject define the teacher's
+    supervised subproblem. Unknown query identities, unknown target crops and
+    present identities without a reliable surviving crop are never negatives.
+    """
+    if not samples or len(samples) != len(candidate_image_ids):
+        raise ValueError("matching requires nonempty aligned query/candidate rows")
+    candidates = len(candidate_image_ids[0])
+    if candidates < 1 or any(
+        len(images) != candidates
+        or len(set(images)) != len(images)
+        or sample["query_image_id"] in images
+        for sample, images in zip(samples, candidate_image_ids, strict=True)
+    ):
+        raise ValueError(
+            "matching candidates must be unique, equal width, and non-self"
+        )
+    query_images = [sample["query_image_id"] for sample in samples]
+    target_images = [image for images in candidate_image_ids for image in images]
+    if not set(query_images + target_images) <= supervision.heads.keys():
+        raise ValueError("matching supervision may only read train images")
+    query_indices = torch.tensor([cache.by_id[image] for image in query_images])
+    target_indices = torch.tensor([cache.by_id[image] for image in target_images])
+    q_people, _, q_mask = cache.load_person_geometry(query_indices)
+    t_people, t_boxes, t_mask = cache.load_person_geometry(target_indices)
+    q_ids = supervision.load_ids(query_images, q_people.shape[1], supplemental=True)
+    t_ids = supervision.load_ids(target_images, t_people.shape[1], supplemental=True)
+    retained = unique_box_mask(t_boxes, t_mask, threshold=duplicate_iou)
+    vocabulary: dict[str, int] = {}
+    q_labels = _identity_labels(q_ids, vocabulary)
+    t_labels = _identity_labels(t_ids, vocabulary)
+    known_targets = retained & (t_labels >= 0)
+    b, q, t = len(samples), q_people.shape[1], t_people.shape[1]
+    weights = torch.zeros(b, q)
+    row_mask = torch.zeros(b, candidates, q, dtype=torch.bool)
+    absent = torch.zeros_like(row_mask)
+    good_edges = torch.zeros(b, candidates, q, t, dtype=torch.bool)
+    counts = {
+        "matching_unknown_query_identities": 0,
+        "matching_unverified_present_rows": 0,
+        "matching_unknown_target_crops": int((retained & ~known_targets).sum()),
+        "matching_suppressed_target_crops": int((t_mask & ~retained).sum()),
+    }
+    for n, (sample, images) in enumerate(
+        zip(samples, candidate_image_ids, strict=True)
+    ):
+        by_identity = {}
+        for person, identity in enumerate(q_ids[n]):
+            if identity is not None and q_mask[n, person]:
+                by_identity.setdefault(str(identity), []).append(person)
+        owners = {}
+        for subject, specification in enumerate(sample["subjects"]):
+            for identity in set(map(str, specification["identity_ids"])):
+                owners.setdefault(identity, []).append(subject)
+        anchors = []
+        for identity, roles in owners.items():
+            people = by_identity.get(identity, [])
+            if len(roles) != 1 or len(people) != 1:
+                counts["matching_unknown_query_identities"] += 1
+                continue
+            anchors.append((people[0], identity, roles[0]))
+        role_counts = {}
+        for _, _, subject in anchors:
+            role_counts[subject] = role_counts.get(subject, 0) + 1
+        for person, identity, subject in anchors:
+            weights[n, person] = 1 / role_counts[subject]
+            for candidate, image_id in enumerate(images):
+                index = n * candidates + candidate
+                present_ids = {
+                    str(head["identity_id"]) for head in supervision.heads[image_id]
+                }
+                if identity not in present_ids:
+                    row_mask[n, candidate, person] = True
+                    absent[n, candidate, person] = True
+                    continue
+                correct = known_targets[index] & (
+                    t_labels[index] == q_labels[n, person]
+                )
+                if not correct.any():
+                    counts["matching_unverified_present_rows"] += 1
+                    continue
+                row_mask[n, candidate, person] = True
+                good_edges[n, candidate, person] = correct
+    return {
+        "query_persons": q_people.float(),
+        "query_person_mask": q_mask,
+        "target_persons": t_people.float().unflatten(0, (b, candidates)),
+        "target_mask": t_mask.unflatten(0, (b, candidates)),
+        "matching_query_weights": weights,
+        "matching_row_mask": row_mask,
+        "matching_good_edges": good_edges,
+        "matching_absent": absent,
+        "matching_target_mask": known_targets.unflatten(0, (b, candidates)),
+        "matching_supervision_counts": counts,
+    }
 
 
 def _multi_head_crops(image_ids, canonical_rows, conservative_ids):
@@ -497,66 +605,6 @@ def prepare_visual_batch(
     return batch
 
 
-def _swap_batch(
-    samples, candidates, supervision, visual, text_cache, text_encoder, device
-):
-    """Pick at most one eligible Full Positive per query and encode its edited text."""
-    positions, variants, query_roles, target_roles = [], [], [], []
-    query_width = visual["query_persons"].shape[1]
-    target_width = visual["target_persons"].shape[2]
-    for row, (sample, images) in enumerate(zip(samples, candidates, strict=True)):
-        edit = supervision.direction_swaps.get(sample["sample_id"])
-        if edit is None:
-            continue
-        change, verified = edit
-        possible = [
-            (col, image) for col, image in enumerate(images) if image in verified
-        ]
-        if not possible:
-            continue
-        subjects = sample["subjects"]
-        query_ids = supervision.load_ids(
-            [sample["query_image_id"]], query_width, supplemental=True
-        )
-        query_mask = build_supervision(query_ids, [subjects])[0][0].bool()
-        if not query_mask.any(1).all():
-            continue
-        ids = supervision.load_ids(
-            [image for _, image in possible], target_width, supplemental=True
-        )
-        masks = build_supervision(ids, [subjects] * len(ids))[0].bool()
-        for (col, _), mask in zip(possible, masks, strict=True):
-            if mask.any(1).all():
-                positions.append((row, col))
-                variant = inference_sample(sample)
-                variant["final_change"] = change
-                variant.pop("final_instruction", None)
-                variants.append(variant)
-                query_roles.append(query_mask)
-                target_roles.append(mask)
-                break
-    if not positions:
-        return None
-
-    tokens = text_cache.batch(variants)
-    change, mask, _ = text_encoder(tokens["change_ids"], tokens["change_mask"])
-    return {
-        # Annotation routing stays on CPU. The same detached matching workspace
-        # decides eligibility before any alternative neural forward is launched.
-        "positions": torch.tensor(positions),
-        "query_roles": torch.stack(query_roles),
-        "target_roles": torch.stack(target_roles),
-        "text": {
-            "change": change,
-            "change_mask": mask,
-            **{
-                key: tokens[key].to(device)
-                for key in ("subject_pos", "subject_token_mask", "subject_ids")
-            },
-        },
-    }
-
-
 def build_batch(
     samples: list[dict],
     candidate_image_ids: list[list[str]],
@@ -572,7 +620,6 @@ def build_batch(
     hard_identity_image_ids=None,
     text_cache: QueryTextCache | None = None,
     fafa_pooling: str | None = None,
-    include_direction_swaps: bool = False,
     defer_native_targets: bool = False,
     load_target_context: bool = True,
     audit_context_members: bool = False,
@@ -617,16 +664,4 @@ def build_batch(
     visual = {key: transfer(value) for key, value in visual.items()}
     visual["identity_layout"].bind(visual)
     text = encode_tokenized_text(text_cache.batch(samples), text_encoder, device)
-    if include_direction_swaps:
-        swap = _swap_batch(
-            samples,
-            candidate_image_ids,
-            supervision,
-            visual,
-            text_cache,
-            text_encoder,
-            device,
-        )
-        if swap is not None:
-            visual["direction_swap"] = swap
     return {**visual, **text}

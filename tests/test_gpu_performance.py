@@ -369,7 +369,6 @@ def test_lazy_scenes_load_only_eligible_pairs_once_outside_checkpoint(
     settings = losses.loss_settings(
         {
             "context_rejection_weight": 0.5 if enabled else 0.0,
-            "rejection_loss_mode": rejection if enabled else "softplus",
         }
     )
     expected, _ = losses.compute_loss(reference, expected_batch, (2, 2), **settings)
@@ -1052,6 +1051,7 @@ def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
     query = QueryEncoding(
         torch.zeros_like(membership),
         model.identity_head(semantic),
+        model.matching_head(semantic),
         reference,
         mask,
         prior,

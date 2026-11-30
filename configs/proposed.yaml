@@ -53,7 +53,9 @@ model:
     missing_penalty: 1.1
     duplicate_iou: 0.9
 train:
-  epochs: 25
+  epochs: 25  # Base representation training when no initial checkpoint is supplied.
+  matching_epochs: 5
+  matching_margin: 0.1
   context_warmup_epochs: 4  # Train the base and text LoRA before enabling context.
   batch_size: 24
   candidates: 32
@@ -82,6 +84,7 @@ train:
     rejection_mining_context_weight: 0.005
 optimizer:
   lr: 0.0001
+  matching_lr: 0.0001
   text_lr: 1.0e-05
   text_lora_lr: 0.0001
   min_lr_ratio: 0.1
@@ -93,12 +96,8 @@ loss:
   coarse_weight: 1.0
   coarse_temperature: 0.1
   context_weight: 1.0
-  context_verify_members: true
-  context_recover_members: true
   context_temperature: 0.1
   context_rejection_weight: 0.5
-  rejection_loss_mode: hinge
-  context_swap_weight: 0.0
   state_weight: 1.0
   state_temperature: 0.1
 retrieval:
@@ -121,10 +120,11 @@ evaluation:
   enabled: true
   every_epochs: 2
   calibration:
-    # First tuple is the reference from the previous top-two, pool-128 checkpoint.
-    coverage_weights: [0.045, 0.0, 0.02, 0.04, 0.06, 0.08, 0.09, 0.12]
-    context_weights: [0.02375, 0.0, 0.0025, 0.005, 0.01, 0.0125, 0.015, 0.02, 0.04, 0.1]
-    fine_coarse_weights: [0.10625, 0.0875, 0.1, 0.125, 0.1375, 0.15, 0.175]
+    # One validation tuple from the historical best; base loss/mining keep
+    # their original retrieval coefficients above. Refinement inherits best_*.
+    coverage_weights: [0.06]
+    context_weights: [0.015]
+    fine_coarse_weights: [0.125]
 wandb:
   enabled: true
   project: referential-composition-retrieval

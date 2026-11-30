@@ -45,24 +45,44 @@ bash scripts/methods/proposed.bash test
 Continue an interrupted training run with its saved configuration:
 
 ```bash
-.venv-proposed/bin/python tools/run.py train --config runs/proposed/config.yaml --resume
+.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml --resume
 ```
 
-Outputs are written under `output.dir`. `best.pt` and `selected.yaml` describe
-the validation-selected model; `last.pt` supports training resume.
-The supplied RCR configuration starts CLIP text LoRA in the base warmup and
-trains context on the fine-score margin of verified Subject-member pairs.
-Rejected pairs can be recovered during training when the existing detections
-unambiguously cover every annotated member in the reference and both targets.
-Binding, coverage and context use the same assignment within each loss pair.
-Binding and coverage are detached in this loss. It uses hinge
-rejection and writes the `proposed` experiment to `runs/proposed`.
-The `fafa-aligned-pair-cls-v6` architecture shares one binding during warmup,
-then clones its warmed weights for independent target reasoning before the
-first joint epoch. Train this schedule in a fresh run directory.
-Retrieval also supports v5 pooled-person and v4 shared-binding checkpoints.
-See the [run guide](docs/proposed_runs.md) for stages, outputs and the
-comparison of Subject owner rules.
+Outputs are written under `output.dir`. Fresh training first writes the base
+stage to `output.dir/base`, then initializes matching refinement from its selected
+`best.pt`. The final `best.pt` and `selected.yaml` live directly in `output.dir`;
+`last.pt` saves the current refinement optimizer, RNG and progress.
+
+To start directly from an existing trained v6/v7 checkpoint, retain its sibling
+`tokenizer` directory and use a new output directory:
+
+```bash
+.venv-proposed/bin/python tools/run.py train \
+  --config configs/proposed.yaml \
+  --init-checkpoint runs/baseline/best.pt \
+  --set output.dir=runs/proposed-matching
+```
+
+There is one main architecture, `fafa-aligned-pair-cls-v7`: native person context
+tokens, crop-normalized Subject ownership, `subject_mean` FAFA pooling, and an
+independent fine matching head. The original identity head supplies coarse
+retrieval. During base training the matching head follows the original head;
+during refinement only the matching head learns, while all baseline modules
+remain frozen in evaluation mode.
+
+Refinement uses supervised one-to-one identity-or-null assignments with a
+structured margin. Full positives and same-ID retrieval negatives both supply
+correct identity correspondences. Only confirmed identity absence is a null
+label; ambiguous crops and missing detections are excluded. Inference keeps one
+Hungarian assignment shared by FAFA binding, coverage and context. The source
+checkpoint's validation-selected score coefficients stay fixed in refinement,
+and its zero-update model remains eligible as the best checkpoint.
+
+Base training retains grounding, identity, coarse, state, semantic-context and
+hinge rejection objectives. The unused direction-swap loss and alternate owner,
+pooling, legacy retrieval architecture and rejection-loss branches are removed.
+V6 weights are accepted only through the explicit initialization path. See the
+[run guide](docs/proposed_runs.md) for complete commands and resume behavior.
 
 ## Documentation
 

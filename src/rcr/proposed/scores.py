@@ -18,7 +18,7 @@ from rcr.proposed.matching import (
 if TYPE_CHECKING:
     from rcr.proposed.cache.native import NativeTargetBatch
 
-POOLING_MODES = ("penalized", "matched_mean", "subject_mean")
+POOLING_MODES = ("subject_mean",)
 DEFAULT_CONTEXT_WEIGHT = 0.1
 DEFAULT_COVERAGE_WEIGHT = 0.04
 MINING_CONTEXT_WEIGHT = 0.0
@@ -75,7 +75,7 @@ def linear_score_components(
 def pool_fafa_scores(
     fda: Tensor, matching: PersonMatching, missing_penalty: float = 1.1
 ) -> dict[str, Tensor]:
-    """Pool matched FDA evidence with confidence weights and active Subject masks."""
+    """Average matched FDA within each Subject, retaining every active role."""
     member = matching.membership.float()
     active = matching.subjects.bool()
     subject_count = active.sum(-1).clamp_min(1)
@@ -83,24 +83,11 @@ def pool_fafa_scores(
     denominator = member.sum(-1)
     weights = member / denominator[..., None].clamp_min(1e-6)
 
-    # Unmatched members retain their weight in the penalized mean.
-    value = fda.masked_fill(~matching.matched[:, None], -missing_penalty)
-    per_subject = (value * weights).sum(-1)
-    per_subject = per_subject.masked_fill(denominator == 0, -missing_penalty)
-    per_subject = per_subject.masked_fill(~active, 0)
-    penalized = per_subject.sum(-1) / subject_count
-    penalized = penalized.masked_fill(empty, -missing_penalty)
-
     matched = matching.matched[:, None] & (member > 0) & active[..., None]
     matched_weights = weights.masked_fill(~matched, 0)
     evidence = fda.masked_fill(~matched, 0)
     numerator = (evidence * matched_weights).sum(-1)
     mass = matched_weights.sum(-1)
-
-    # Global normalization gives more weight to Subjects with more matched mass.
-    total_mass = mass.sum(-1)
-    matched_mean = numerator.sum(-1) / total_mass.clamp_min(1e-6)
-    matched_mean = matched_mean.masked_fill(total_mass == 0, -missing_penalty)
 
     # Subject normalization keeps every active role, including an empty role.
     subject_values = numerator / mass.clamp_min(1e-6)
@@ -108,11 +95,7 @@ def pool_fafa_scores(
     subject_values = subject_values.masked_fill(~active, 0)
     subject_mean = subject_values.sum(-1) / subject_count
     subject_mean = subject_mean.masked_fill(empty, -missing_penalty)
-    return {
-        "penalized": penalized,
-        "matched_mean": matched_mean,
-        "subject_mean": subject_mean,
-    }
+    return {"subject_mean": subject_mean}
 
 
 def identity_scores(
@@ -256,7 +239,7 @@ def fafa_binding_scores(
     matching: PersonMatching,
     k: int = 6,
     missing_penalty: float = 1.1,
-    pooling: str = "penalized",
+    pooling: str = "subject_mean",
     return_poolings: bool = False,
     aligned_targets: Tensor | None = None,
 ) -> Tensor | dict[str, Tensor]:
