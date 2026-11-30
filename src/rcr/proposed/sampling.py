@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import torch
 
 from rcr.common.data import required_identity_ids
+from rcr.proposed.supervision import head_identity
 
 
 def training_batches(samples, batch_size, generator, *, case_balanced=True):
@@ -51,8 +52,9 @@ def annotation_candidate_pools(data, samples, gallery_ids, *, include_partial=Tr
     by_image = {}
     for image_id in gallery_ids:
         identities = {
-            str(box["identity_id"])
+            identity
             for box in data.gt_head_boxes_by_image.get(image_id, [])
+            if (identity := head_identity(box)) is not None
         }
         by_image[image_id] = identities
         for identity in identities:

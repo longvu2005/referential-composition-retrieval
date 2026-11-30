@@ -11,6 +11,7 @@ from rcr.proposed.matching import unique_box_mask
 from rcr.proposed.nn.encoders import QueryTextCache, encode_tokenized_text
 from rcr.proposed.prefetch import PackedPersons, StagedVisual
 from rcr.proposed.scores import POOLING_MODES
+from rcr.proposed.supervision import head_identity
 
 
 def _identity_labels(rows, vocabulary: dict[str, int]) -> Tensor:
@@ -85,9 +86,13 @@ def prepare_matching_batch(
     target_indices = torch.tensor([cache.by_id[image] for image in target_images])
     q_people, _, q_mask = cache.load_person_geometry(query_indices)
     t_people, t_boxes, t_mask = cache.load_person_geometry(target_indices)
-    q_ids = supervision.load_ids(query_images, q_people.shape[1], supplemental=True)
-    t_ids = supervision.load_ids(target_images, t_people.shape[1], supplemental=True)
     retained = unique_box_mask(t_boxes, t_mask, threshold=duplicate_iou)
+    q_ids = supervision.matching_ids(query_images, q_mask, q_mask)
+    t_ids = supervision.matching_ids(target_images, t_mask, retained)
+    annotated_ids = {
+        image: {head_identity(head) for head in supervision.heads[image]}
+        for image in set(target_images)
+    }
     vocabulary: dict[str, int] = {}
     q_labels = _identity_labels(q_ids, vocabulary)
     t_labels = _identity_labels(t_ids, vocabulary)
@@ -100,6 +105,7 @@ def prepare_matching_batch(
     counts = {
         "matching_unknown_query_identities": 0,
         "matching_unverified_present_rows": 0,
+        "matching_unverified_absent_rows": 0,
         "matching_unknown_target_crops": int((retained & ~known_targets).sum()),
         "matching_suppressed_target_crops": int((t_mask & ~retained).sum()),
     }
@@ -128,10 +134,11 @@ def prepare_matching_batch(
             weights[n, person] = 1 / role_counts[subject]
             for candidate, image_id in enumerate(images):
                 index = n * candidates + candidate
-                present_ids = {
-                    str(head["identity_id"]) for head in supervision.heads[image_id]
-                }
+                present_ids = annotated_ids[image_id]
                 if identity not in present_ids:
+                    if not present_ids or None in present_ids:
+                        counts["matching_unverified_absent_rows"] += 1
+                        continue
                     row_mask[n, candidate, person] = True
                     absent[n, candidate, person] = True
                     continue
