@@ -76,7 +76,7 @@ class FrozenTargets:
 
 def _inputs(cfg, queries, candidates, people, device):
     """Mirror cached CLIP/FAFA shapes; annotations only determine loss masks."""
-    scene_dim, person_dim, global_dim, native_dim = 768, 768, 512, 256
+    scene_dim, person_dim, global_dim, native_dim = 768, 1537, 512, 256
     tokens, patches, subjects, length = 32, 49, 2, 16
     query = torch.randn(queries, people, person_dim)
     target = torch.randn(queries, candidates, people, person_dim)
@@ -84,6 +84,8 @@ def _inputs(cfg, queries, candidates, people, device):
     target[:, :same_count] = (
         query[:, None] + torch.randn_like(target[:, :same_count]) * 0.02
     )
+    query[..., -1] = 1
+    target[..., -1] = 1
     positive = torch.zeros(queries, candidates, dtype=torch.bool)
     positive[:, : min(2, same_count - 1)] = True
     same = torch.zeros_like(positive)
@@ -209,20 +211,24 @@ def main(argv=None):
             cfg["model"],
             input_dim=batch["query_scene"].shape[-1],
             person_input_dim=batch["query_persons"].shape[-1],
+            body_head=True,
             native_input_dim=batch["fafa_query"].shape[-1],
             global_dim=global_dim,
         )
         .to(device)
         .train()
     )
-    projection = nn.Linear(global_dim, cfg["model"]["dim"]).to(device)
+    model.freeze_matching_base()
+    model.grounding.eval()
+    projection = (
+        nn.Linear(global_dim, cfg["model"]["dim"]).to(device).requires_grad_(False)
+    )
     optimizer = torch.optim.AdamW(
         [
             {
                 "params": [p for p in model.parameters() if p.requires_grad],
                 "lr": cfg["optimizer"]["lr"],
             },
-            {"params": projection.parameters(), "lr": cfg["optimizer"]["text_lr"]},
         ],
         weight_decay=cfg["optimizer"]["weight_decay"],
     )
@@ -233,6 +239,9 @@ def main(argv=None):
         else torch.cuda.amp.GradScaler(enabled=amp)
     )
     settings = loss_settings(cfg["loss"])
+    settings.update(
+        grounding_weight=0, identity_weight=0, coarse_weight=0, state_weight=0
+    )
 
     def synchronize():
         if device.type == "cuda":
@@ -240,7 +249,7 @@ def main(argv=None):
 
     def step():
         optimizer.zero_grad(set_to_none=True)
-        # Match training: the learned text projection is outside visual AMP.
+        # The frozen text projection runs outside visual AMP during context training.
         batch["selections"], batch["change"] = (projection(value) for value in text)
         dtype = torch.float16 if device.type == "cuda" else torch.bfloat16
         with TensorChecks() as checks:

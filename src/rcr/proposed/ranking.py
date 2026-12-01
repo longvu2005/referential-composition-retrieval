@@ -43,6 +43,8 @@ def _coarse_scores_chunked(
     query_mask: Tensor,
     gallery_batches: list[tuple[Tensor, Tensor]],
     batch_size: int,
+    *,
+    body_head=False,
 ) -> Tensor:
     """Score the entire gallery with bounded accelerator working memory."""
 
@@ -67,6 +69,7 @@ def _coarse_scores_chunked(
                 identity,
                 mask,
                 query_mask=query_mask,
+                body_head=body_head,
             )
             del identity, mask
         offset += len(identity_cpu)
@@ -83,7 +86,7 @@ def _gallery_output_device(
     size = 0
     for part in mask.split(batch_size):
         columns = int(part.any(0).sum())
-        size += len(part) * columns * (4 * model.identity_head.proj.out_features + 1)
+        size += len(part) * columns * (4 * model.identity_width + 1)
     if state:
         size += len(image_indices) * model.state_image_proj.out_features * 4
     free, _ = torch.cuda.mem_get_info(device)
@@ -527,14 +530,16 @@ def _score_packed_targets(
         raise ValueError("fine retrieval requires native FAFA query features")
     packed, boxes, mask = prepared
     positions = packed.positions.to(device, non_blocking=True)
-    values = model.encode_semantic(packed.values.to(device, non_blocking=True).float())
+    values, identities = model.encode_persons(
+        packed.values.to(device, non_blocking=True).float()
+    )
 
     def unpack(values):
         output = values.new_zeros((mask.numel(), values.shape[-1]))
         return output.index_copy_(0, positions, values).unflatten(0, mask.shape)
 
     semantic = unpack(values)
-    target_identity = unpack(model.identity_head(values))
+    target_identity = unpack(identities)
     boxes = boxes.to(device, non_blocking=True)
     mask_device = mask.to(device, non_blocking=True)
     query = query.repeat_candidates(len(targets))
@@ -754,6 +759,7 @@ def retrieve_rankings(
                 q_mask,
                 gallery_batches,
                 coarse_batch_size,
+                body_head=model.body_head,
             ).float()
             state = None
             if need_state:
@@ -1000,6 +1006,7 @@ def mine_hard_negatives(
                                 people_cpu[j:stop].to(device),
                                 mask_cpu[j:stop].to(device),
                                 query_mask=mask,
+                                body_head=model.body_head,
                             )
                         )
                     offset += len(people_cpu)

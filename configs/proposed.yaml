@@ -3,14 +3,18 @@ split: val
 data:
   final_dir: dataset/data/final
   image_root: dataset/data/raw/images
-  detection_cache: cache/detections
-  fafa_image_cache: cache/person-images
-  fafa_query_cache: cache/person-queries
+  detection_cache: cache/detections-bpjdet-s
+  fafa_image_cache: cache/person-images-bpjdet-s
+  fafa_query_cache: cache/person-queries-bpjdet-s
   scene_cache: cache/scene
 detector:
-  model: IDEA-Research/grounding-dino-tiny
-  threshold: 0.3
-  text_threshold: 0.25
+  model: BPJDet-S-CrowdHuman-head
+  image_size: 1536
+  body_threshold: 0.30
+  head_threshold: 0.10
+  body_iou: 0.60
+  head_iou: 0.30
+  head_inside: 0.60
 image_encoder:
   model: openai/clip-vit-base-patch32
   revision: 3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268
@@ -51,7 +55,7 @@ model:
     selection_threshold: 0.5
     identity_threshold: 0.2
     missing_penalty: 1.1
-    duplicate_iou: 0.9
+    duplicate_iou: 1.0  # Slots are already deduplicated using body and head evidence.
 train:
   epochs: 25
   context_warmup_epochs: 4  # Enable context after four epochs with text adaptation.

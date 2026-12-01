@@ -118,7 +118,7 @@ class _Extractor:
             self.dim = model.vision_proj.out_features
             self.tokens = model.query_tokens.shape[1]
 
-    def crops(self, image_id):
+    def crops(self, image_id, *, heads=False):
         i = self.source.by_id[image_id]
         count = int(self.source.mask[i].sum())
         if count == 0:
@@ -128,16 +128,20 @@ class _Extractor:
             image = image_file.convert("RGB")
             if image.size != item["image_size"]:
                 raise ValueError("raw image dimensions differ from detection cache")
-            boxes = item["boxes_pixel"]
-            for start in range(0, count, self.batch_size):
+            boxes = item["head_boxes_pixel"] if heads else item["boxes_pixel"]
+            indices = (
+                item["head_valid"].nonzero().flatten() if heads else torch.arange(count)
+            )
+            for start in range(0, len(indices), self.batch_size):
+                slots = indices[start : start + self.batch_size]
                 pixels = torch.stack(
                     [
                         self.preprocess(image.crop(tuple(box.tolist())))
-                        for box in boxes[start : start + self.batch_size]
+                        for box in boxes[slots]
                     ]
                 ).to(self.device)
                 yield (
-                    start,
+                    slots if heads else start,
                     pixels.half() if self.device.type == "cuda" else pixels.float(),
                 )
 
@@ -154,10 +158,11 @@ def _build_images(cfg, root, extractor):
     extractor.load()
     source = extractor.source
     hidden_dim, dim, tokens = extractor.hidden_dim, extractor.dim, extractor.tokens
+    person_width = 2 * hidden_dim + 1  # body, head, observed-head bit
     counts = source.mask.sum(dim=1)
     offsets = torch.cat((torch.zeros(1, dtype=torch.int64), counts.cumsum(0)))
     total = int(offsets[-1])
-    pooled_bytes = total * hidden_dim * dtype.itemsize
+    pooled_bytes = total * person_width * dtype.itemsize
     target_bytes = total * tokens * dim * dtype.itemsize
     # The compact index coexists with resumable pooled shards until publication.
     # The scene cache owns the global scene features; no second copy is written here.
@@ -177,18 +182,18 @@ def _build_images(cfg, root, extractor):
             root / group / f"{i}.pt" for group in (".persons", "targets")
         )
         if _ready(
-            person_path, cache_id, image_id, (count, hidden_dim), dtype
+            person_path, cache_id, image_id, (count, person_width), dtype
         ) and _ready(target_path, cache_id, image_id, (count, tokens, dim), dtype):
             complete.add(i)
             # Only valid reusable shards count toward the reservation. Cap the
             # credit so oversized storages/stale files cannot bypass the guard.
             saved_bytes += min(
-                person_path.stat().st_size, count * hidden_dim * dtype.itemsize + 4096
+                person_path.stat().st_size, count * person_width * dtype.itemsize + 4096
             ) + min(
                 target_path.stat().st_size,
                 count * tokens * dim * dtype.itemsize + 4096,
             )
-    padded_bytes = source.mask.numel() * hidden_dim * dtype.itemsize
+    padded_bytes = source.mask.numel() * person_width * dtype.itemsize
     print(
         f"FAFA images: {len(complete)}/{len(source.image_ids)} ready, {total} persons; "
         f"person index {padded_bytes / 1024**3:.2f} -> "
@@ -205,7 +210,7 @@ def _build_images(cfg, root, extractor):
         person_path, target_path = (
             root / group / f"{i}.pt" for group in (".persons", "targets")
         )
-        persons = torch.empty(count, hidden_dim, dtype=dtype)
+        persons = torch.zeros(count, person_width, dtype=dtype)
         targets = torch.empty(count, tokens, dim, dtype=dtype)
         for start, pixels in extractor.crops(image_id):
             value = extractor.model.extract_features({"image": pixels}, mode="image")
@@ -215,11 +220,19 @@ def _build_images(cfg, root, extractor):
             if projected.shape != (len(pixels), tokens, dim):
                 raise ValueError("FAFA projected tokens must be [N,L,D_fafa]")
             stop = start + len(pixels)
-            persons[start:stop] = hidden.float().mean(1).cpu().to(dtype)
+            persons[start:stop, :hidden_dim] = hidden.float().mean(1).cpu().to(dtype)
             targets[start:stop] = projected.float().cpu().to(dtype)
+        for slots, pixels in extractor.crops(image_id, heads=True):
+            hidden = extractor.model.extract_features(
+                {"image": pixels}, mode="image"
+            ).image_embeds
+            if hidden.shape != (len(pixels), tokens, hidden_dim):
+                raise ValueError("FAFA head image_embeds must be [N,L,hidden_dim]")
+            persons[slots, hidden_dim:-1] = hidden.float().mean(1).cpu().to(dtype)
+            persons[slots, -1] = 1
         _write(person_path, cache_id, image_id, persons)
         _write(target_path, cache_id, image_id, targets)
-    persons_index = torch.empty(total, hidden_dim, dtype=dtype)
+    persons_index = torch.empty(total, person_width, dtype=dtype)
     for i in range(len(source.image_ids)):
         item = torch.load(
             str(root / ".persons" / f"{i}.pt"),
@@ -231,7 +244,7 @@ def _build_images(cfg, root, extractor):
     _publish(
         root,
         {
-            "format_version": 7,
+            "format_version": 8,
             "layout": "fafa",
             "cache_id": cache_id,
             "detection_cache_id": source.cache_id,
@@ -382,6 +395,8 @@ def finish_fafa_cache(cfg: dict, *, stage: str = "fafa") -> None:
     detection_root, _, image_root, query_root = cache_paths(cfg)
     source = DetectionCache(detection_root)
     source.check_config(cfg["detector"])
+    if not source.body_head:
+        raise ValueError("new FAFA extraction requires BPJDet-S body/head detections")
     data = load_rcr_inputs(cfg["data"]["final_dir"], cfg["data"]["image_root"])
     source.validate_gallery(data.gallery_ids)
     image = existing_cache(cfg, image_root, detection_root=detection_root)

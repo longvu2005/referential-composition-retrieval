@@ -9,6 +9,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from rcr.proposed.contracts import DEFAULT_OWNER_MODE, OWNER_MODES
+from rcr.proposed.identity import identity_similarity
 
 
 def _validate_owner_mode(owner_mode: str) -> None:
@@ -186,6 +187,7 @@ def partial_identity_matching(
     *,
     identity_threshold: float = 0.2,
     duplicate_iou: float = 0.9,
+    body_head: bool = False,
     context_flags: Tensor | None = None,
 ) -> PersonMatching:
     """Globally maximize confidence-weighted identity utility with private nulls.
@@ -224,8 +226,8 @@ def partial_identity_matching(
         target = target_identity.detach().float().masked_fill(~valid[..., None], 0)
         # Rounding an FP32 cosine back to AMP precision can flip match/null.
         with torch.autocast(query.device.type, enabled=False):
-            similarity = torch.einsum(
-                "bqd,btd->bqt", F.normalize(query, dim=-1), F.normalize(target, dim=-1)
+            similarity = identity_similarity(
+                "bqd,btd->bqt", query, target, body_head=body_head, normalize=True
             )
         # Assignment and box suppression share one device-to-host transfer.
         parts = [similarity.float().flatten(1), importance, confidence, valid.float()]

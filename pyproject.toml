@@ -24,6 +24,13 @@ proposed = [
     "scipy>=1.11,<2",  # Fine partial one-to-one identity assignment.
     "transformers>=4.56,<5",
     "torchvision>=0.17,<1",
+    # Imports used by the pinned BPJDet YOLO modules.
+    "opencv-python-headless>=4.8,<4.12",
+    "pandas>=2,<3",
+    "matplotlib>=3.7,<4",
+    "seaborn>=0.12,<1",
+    "setuptools>=69,<81",
+    "huggingface-hub>=0.34,<1",
     "wandb>=0.18,<1",
     "ftfy>=6.1,<7",  # Official CLIP text normalization.
 ]

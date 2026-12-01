@@ -10,7 +10,7 @@ and cache metadata identify the encoders and preprocessing used by each run.
 | --- | --- |
 | CLIP image encoder | Scene patches and global image embeddings |
 | CLIP text encoder with LoRA | Token and global text embeddings |
-| FAFA image encoder | Pooled person features and native target tokens |
+| FAFA image encoder | Pooled body and observed-head features, plus native body target tokens |
 | FAFA multimodal encoder | Text-conditioned query person features |
 
 Scene geometry and person boxes must use compatible image transforms. CLIP and
@@ -29,10 +29,11 @@ Visual caches contain label-free features. Train annotation alignment is stored
 separately and used for supervised learning. Completed compatible caches support
 training and retrieval without loading the native FAFA model.
 
-The context token reader reuses the existing FAFA target-token cache; it does
-not change cache formats or require re-extraction. The scene remains the same
-224 by 224 CLIP ViT-B/32 input and 49 patches. Frozen pooled hidden features and
-projected native tokens are separate representations with separate dimensions.
+FAFA image format 8 stores pooled body and head features followed by one head-valid
+bit per detection. Missing head features are zero. The detection and image
+caches must agree on slot order and head validity. The native context token
+reader uses the same body tokens as FDA. The scene remains a 224 by 224
+CLIP ViT-B/32 input with 49 patches.
 
 See the [cache guide](detection_cache.md) for construction and reuse.
 
@@ -48,12 +49,13 @@ enabled it also records the adapter settings and weights. Retrieval uses the
 checkpoint's text settings, pinned CLIP base weights and sibling `tokenizer/`
 files.
 
-The current checkpoint architecture version is `fafa-aligned-pair-cls-v8`. It
-stores one identity head for coarse retrieval and fine assignment, plus the
-native input dimension for person context tokens. Retrieval checks dimensions
+The current checkpoint architecture version is `fafa-aligned-pair-cls-v9`. It
+records the person view layout, one identity head shared by body and head, and
+the native input dimension for person context tokens. Retrieval checks dimensions
 and cache identities before loading the model weights.
 
-Existing v8 checkpoints without text adapters load as frozen-text models. V6
+Existing v8 body-only checkpoints use their original detections and FAFA features.
+Those without text adapters load as frozen-text models. V6
 checkpoints require explicit `crop_log_softmax` ownership and `subject_mean`
 pooling. V7 checkpoints require exact equality between the saved fine matching
 and identity heads. Compatible v6 and v7 checkpoints can restore saved LoRA

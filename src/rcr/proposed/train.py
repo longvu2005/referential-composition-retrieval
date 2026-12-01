@@ -285,7 +285,11 @@ def _evaluate(
             {"checkpoint_sha256": checkpoint_sha256, "rankings": rankings}, pending
         )
         print("RCR_VALIDATION_CACHE " + str(pending), flush=True)
-    selection = calibrate_rankings(rankings, data, samples, cfg)
+    # An untrained H must never choose the base checkpoint.
+    grid = (
+        {"context_weights": [0.0]} if model.body_head and model.binding_shared else {}
+    )
+    selection = calibrate_rankings(rankings, data, samples, cfg, **grid)
     selection.output["provenance"]["elapsed_seconds"] = perf_counter() - started
     write_json(
         directory / "val_metrics.json",
@@ -337,6 +341,7 @@ def _make_checkpoint(
         "detection_cache_id": cache.detection_cache_id,
         "native_cache": cache.native.metadata,
         "architecture_version": model.architecture_version,
+        "person_views": "body_head" if model.body_head else "body",
         "binding_shared": model.binding_shared,
         "representation": "shared_person",
         "best_epoch": best["epoch"],
@@ -571,11 +576,21 @@ def _train(cfg, output, resumed):
     )
     cfg = {**cfg, "clip_text_stats": dict(text_cache.stats)}
     print(f"CLIP text policy (77 tokens): {text_cache.stats}", flush=True)
+    if getattr(cache, "body_head", False):
+        if context_enabled and not 0 < warmup_epochs < cfg["train"]["epochs"]:
+            raise ValueError(
+                "body/head training requires warmup followed by context epochs"
+            )
+        if matching_settings(model_cfg.get("fine_matching"))["duplicate_iou"] != 1:
+            raise ValueError(
+                "BPJDet slots were already deduplicated; use duplicate_iou=1"
+            )
     model = RCRModel.from_config(
         model_cfg,
         input_dim=scene_dim,
         global_dim=cache.global_dim,
         person_input_dim=person_dim,
+        body_head=getattr(cache, "body_head", False),
         native_input_dim=(
             cache.native.dim if model_cfg.get("context_person_tokens", False) else None
         ),
@@ -687,8 +702,27 @@ def _train(cfg, output, resumed):
         first_epoch = progress.epoch + (progress.phase == "epoch_end")
 
         for epoch in range(first_epoch, epochs + 1):
+            context_only = model.body_head and context_enabled and epoch > warmup_epochs
+            if (
+                context_only
+                and model.binding_shared
+                and progress.best["epoch"] is not None
+            ):
+                # Only the first transition reads the validated base. A resumed
+                # split checkpoint already contains that exact base and its reasoner.
+                base = torch.load(
+                    output / "best.pt", map_location="cpu", weights_only=True
+                )
+                model.load_state_dict(base["model"])
+                load_text_encoder_state(text_encoder, tokenizer, base["text_encoder"])
+                progress.state_pairs_seen = base["state_supervised_pairs"]
+                del base
             if epoch > warmup_epochs:
                 split_reasoning_binding(model, optimizer)
+            if context_only:
+                model.freeze_matching_base()
+                text_encoder.requires_grad_(False)
+
             resuming_epoch = progress.epoch == epoch and progress.phase != "epoch_end"
             if not resuming_epoch:
                 progress.epoch, progress.phase, progress.next_batch = epoch, "train", 0
@@ -708,7 +742,7 @@ def _train(cfg, output, resumed):
             if use_text_lora:
                 learning_rates["text_lora_lr"] = optimizer.param_groups[2]["lr"]
             in_warmup = epoch <= warmup_epochs and cfg["loss"]["context_weight"] > 0
-            phase = "warmup" if in_warmup else "joint"
+            phase = "warmup" if in_warmup else ("context" if context_only else "joint")
             epoch_loss = {
                 **cfg["loss"],
                 "context_weight": 0.0 if in_warmup else cfg["loss"]["context_weight"],
@@ -718,6 +752,14 @@ def _train(cfg, output, resumed):
                     else 0.0
                 ),
             }
+            if context_only:
+                for objective in (
+                    "grounding_weight",
+                    "identity_weight",
+                    "coarse_weight",
+                    "state_weight",
+                ):
+                    epoch_loss[objective] = 0.0
             # Warmup skips context and its native tokens.
             fafa_pooling = (
                 cfg["retrieval"]["pooling"]
@@ -730,6 +772,7 @@ def _train(cfg, output, resumed):
             epoch_index = epoch - 1
             crop_mining = (
                 use_extra_identities
+                and not context_only
                 and identity_settings["hard_negative_fraction"] > 0
                 and epoch_index >= sampling["warmup_epochs"]
             )
@@ -818,7 +861,11 @@ def _train(cfg, output, resumed):
                     [row["sample_id"] for row in batch] for batch in batches
                 ]
             model.train()
-            text_encoder.train()
+            text_encoder.train(not context_only)
+            if context_only:
+                # model.train() recursively enables dropout; the owner scores
+                # must use exactly the same frozen grounding as retrieval.
+                model.grounding.eval()
             totals = dict.fromkeys(
                 (
                     "loss",
@@ -847,7 +894,7 @@ def _train(cfg, output, resumed):
                 torch.tensor(
                     progress.state_pairs_epoch, dtype=torch.long, device=device
                 )
-                if cfg["loss"]["state_weight"]
+                if epoch_loss["state_weight"]
                 else None
             )
             candidate_totals = {
@@ -901,6 +948,7 @@ def _train(cfg, output, resumed):
                 index_rows,
                 sampling_worker=sampling_worker,
                 identity_worker=identity_worker,
+                active_identity_sampler=None if context_only else identity_sampler,
                 visual_options=visual_options,
                 hard_pools=progress.hard_pools,
                 rejection_enabled=bool(epoch_loss["context_rejection_weight"]),
@@ -924,8 +972,10 @@ def _train(cfg, output, resumed):
                     rejection_mining_context_weight=rejection_mining_weight,
                 )
                 identity_crops = (
-                    identity_sampler.sample(rows, sampled.images, identity_worker)
-                    if identity_sampler is not None
+                    active_identity_sampler.sample(
+                        rows, sampled.images, identity_worker
+                    )
+                    if active_identity_sampler is not None
                     else []
                 )
                 visual = prepare_visual_batch(
@@ -1161,7 +1211,9 @@ def _train(cfg, output, resumed):
             is_best = False
             validation = None
             should_evaluate = evaluation.get("enabled", False) and (
-                epoch % evaluation["every_epochs"] == 0 or epoch == epochs
+                epoch % evaluation["every_epochs"] == 0
+                or epoch == epochs
+                or (model.body_head and epoch == warmup_epochs)
             )
             if should_evaluate:
                 validation = _evaluate(
@@ -1205,6 +1257,7 @@ def _train(cfg, output, resumed):
                 )
                 if (
                     progress.best["score"] is None
+                    or (context_only and progress.best["epoch"] <= warmup_epochs)
                     or metrics["checkpoint_score"] > progress.best["score"]
                 ):
                     progress.best = {

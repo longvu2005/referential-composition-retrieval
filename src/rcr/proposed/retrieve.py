@@ -193,6 +193,11 @@ def retrieve(
         samples = samples[:max_queries]
     cache = GalleryCache(**gallery_cache_options(cfg))
     check_cache_config(cache, cfg)
+    body_head = getattr(cache, "body_head", False)
+    if body_head != (checkpoint.get("person_views", "body") == "body_head") or (
+        body_head and architecture != ARCHITECTURE_VERSION
+    ):
+        raise ValueError("checkpoint and FAFA cache person views differ")
     cache.validate_gallery(data.gallery_ids)
     cache.validate_samples(samples)
     check_query_text_config(cache, cfg)
@@ -243,6 +248,7 @@ def retrieve(
         input_dim=checkpoint.get("input_dim", dim),
         global_dim=checkpoint["global_dim"],
         person_input_dim=checkpoint["person_input_dim"],
+        body_head=body_head,
         native_input_dim=checkpoint.get("native_input_dim"),
         max_subjects=max_subjects,
         shared_binding=checkpoint.get("binding_shared", False),

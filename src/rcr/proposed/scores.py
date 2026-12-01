@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from rcr.common.tensor_checks import check_tensor, checked
+from rcr.proposed.identity import identity_similarity
 from rcr.proposed.matching import (
     PersonMatching,
     gather_matched,
@@ -106,6 +107,8 @@ def identity_scores(
     query_mask: Tensor | None = None,
     subject_mask: Tensor | None = None,
     eps: float = 1e-6,
+    *,
+    body_head=False,
 ) -> Tensor:
     """Score gallery images from soft query-person membership and identity similarity.
 
@@ -123,6 +126,7 @@ def identity_scores(
         None if query_mask is None else query_mask[None],
         None if subject_mask is None else subject_mask[None],
         eps,
+        body_head=body_head,
     )[0]
 
 
@@ -134,9 +138,13 @@ def identity_scores_batched(
     query_mask: Tensor | None = None,
     subject_mask: Tensor | None = None,
     eps: float = 1e-6,
+    *,
+    body_head=False,
 ) -> Tensor:
     """Score [B,Kq,D] queries against one [G,Kt,D] gallery chunk, returning [B,G]."""
-    similarity = torch.einsum("bqd,gkd->bgqk", query_identity, gallery_identity)
+    similarity = identity_similarity(
+        "bqd,gkd->bgqk", query_identity, gallery_identity, body_head=body_head
+    )
     return _pool_identity_similarity(
         similarity,
         grounding_logits,
@@ -155,9 +163,13 @@ def identity_scores_paired(
     query_mask: Tensor | None = None,
     subject_mask: Tensor | None = None,
     eps: float = 1e-6,
+    *,
+    body_head=False,
 ) -> Tensor:
     """Score each query's own [B,C,Kt,D] candidates without a Python batch loop."""
-    similarity = torch.einsum("bqd,bckd->bcqk", query_identity, target_identity)
+    similarity = identity_similarity(
+        "bqd,bckd->bcqk", query_identity, target_identity, body_head=body_head
+    )
     return _pool_identity_similarity(
         similarity, grounding_logits, target_mask, query_mask, subject_mask, eps
     )

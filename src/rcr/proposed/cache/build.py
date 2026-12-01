@@ -21,7 +21,7 @@ def load_fafa_config(cfg: dict) -> dict:
     return load_config(path)
 
 
-def fafa_spec(cfg: dict) -> dict:
+def fafa_spec(cfg: dict, *, body_head: bool = True) -> dict:
     """Frozen encoder provenance for person image and query features."""
     return {
         "source_commit": cfg["source"]["commit"],
@@ -30,7 +30,11 @@ def fafa_spec(cfg: dict) -> dict:
         "model_type": cfg["checkpoint"]["model_type"],
         "image_size": cfg["checkpoint"]["image_size"],
         "test_resize_hw": cfg["checkpoint"]["test_resize_hw"],
-        "feature": "pooled_image+projected_tokens+multimodal-v1",
+        "feature": (
+            "body-head-pooled+body-tokens+multimodal-v2"
+            if body_head
+            else "pooled_image+projected_tokens+multimodal-v1"
+        ),
     }
 
 
@@ -64,7 +68,7 @@ def check_cache_config(
         return
     if cache._scene_cache is not None:
         check_cache_config(cache._scene_cache, cfg, person_backend="clip")
-    if cache.format_version != 7 or cache.detections is None:
+    if cache.format_version not in (7, 8) or cache.detections is None:
         raise ValueError("build a FAFA image cache bound to data.detection_cache")
     cache.detections.check_config(cfg["detector"])
     actual = cache.encoder_metadata["person_encoder"] or {}
@@ -79,7 +83,7 @@ def check_cache_config(
         if native_path is None or not Path(native_path).is_file():
             return  # Cache-only train/retrieve uses the recorded native provenance.
         native_cfg = load_fafa_config(cfg)
-        if actual.get("spec") != fafa_spec(native_cfg):
+        if actual.get("spec") != fafa_spec(native_cfg, body_head=cache.body_head):
             raise ValueError("cache FAFA checkpoint/source/preprocessing spec differs")
         checkpoint = Path(native_cfg["checkpoint"]["path"])
         if checkpoint.is_file() and actual.get("checkpoint_sha256") != sha256_file(

@@ -76,8 +76,8 @@ def match_heads_to_persons(heads: Tensor, persons: Tensor) -> Tensor:
     if not len(remaining_heads):
         return match.to(device)
     remaining_persons = (
-        (match < 0) & inside[remaining_heads].any(0)
-    ).nonzero().flatten()
+        ((match < 0) & inside[remaining_heads].any(0)).nonzero().flatten()
+    )
     real_cost = cost[remaining_heads][:, remaining_persons]
 
     from scipy.optimize import linear_sum_assignment
@@ -100,12 +100,55 @@ def head_identity(head):
     return str(value) if value is not None and str(value).strip() else None
 
 
+def _observed_head_ids(item, heads):
+    """Verify a predicted owner by a unique GT-head IoU match on train only."""
+    persons = item["boxes_pixel"]
+    predicted = item["head_boxes_pixel"].double()
+    observed = item["head_valid"]
+    truth = _head_boxes(heads)
+    inside = _head_centers_inside(truth, persons).T
+    intersection = (
+        (
+            torch.minimum(predicted[:, None, 2:], truth[:, 2:])
+            - torch.maximum(predicted[:, None, :2], truth[:, :2])
+        )
+        .clamp_min(0)
+        .prod(-1)
+    )
+    area = (predicted[:, 2:] - predicted[:, :2]).prod(-1)
+    gt_area = (truth[:, 2:] - truth[:, :2]).prod(-1)
+    union = area[:, None] + gt_area - intersection
+    overlaps = (intersection >= 0.5 * union) & observed[:, None]
+    # Competing heads or GT outside this body contradict a reliable owner.
+    eligible = (
+        overlaps
+        & inside
+        & (overlaps.sum(1, keepdim=True) == 1)
+        & (overlaps.sum(0, keepdim=True) == 1)
+    )
+    labels = [None] * len(persons)
+    for slot, gt in eligible.nonzero().tolist():
+        labels[slot] = head_identity(heads[gt])
+
+    # Only headless slots with exactly one annotated head may use geometry.
+    # Reserve every competing observed claim, including ambiguous ones.
+    fallback = ((~observed) & (inside.sum(1) == 1)).nonzero().flatten()
+    for index, gt in enumerate(
+        match_heads_to_persons(truth, persons[fallback]).tolist()
+    ):
+        if gt >= 0 and not overlaps[:, gt].any():
+            labels[fallback[index].item()] = head_identity(heads[gt])
+    return labels
+
+
 def align_identities(item, heads):
     """Label existing detections; never create, remove or move a person box."""
     persons = item["boxes_pixel"]
     labels = [None] * len(persons)
     if not len(persons) or not heads:
         return labels
+    if "head_valid" in item:
+        return _observed_head_ids(item, heads)
     for person, head in enumerate(
         match_heads_to_persons(_head_boxes(heads), persons).tolist()
     ):
@@ -152,7 +195,7 @@ class TrainSupervision:
         if not detection_id:
             raise ValueError("persistent supervision requires a detection cache ID")
         signature = {
-            "version": "train-head-alignment-v4",
+            "version": "train-head-alignment-v5",
             "detection_cache_id": detection_id,
             "images": [
                 [i, data.images_by_id[i]["path"], self.heads[i]] for i in allowed

@@ -10,7 +10,7 @@ from torch.utils.checkpoint import checkpoint
 from rcr.common.tensor_checks import check_tensor, checked
 from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.cache.store import SceneTargetBatch
-from rcr.proposed.identity import select_identity_observations
+from rcr.proposed.identity import identity_similarity, select_identity_observations
 from rcr.proposed.matching import (
     PersonMatching,
     gather_matched,
@@ -100,16 +100,23 @@ def grounding_loss(logits: Tensor, targets: Tensor, mask: Tensor) -> Tensor:
     return per_query.sum() / valid_subject.any(-1).sum().clamp_min(1)
 
 
-def identity_loss(identity: Tensor, labels: Tensor, temperature=0.1) -> Tensor:
+def identity_loss(
+    identity: Tensor, labels: Tensor, temperature=0.1, *, body_head=False
+) -> Tensor:
     """Supervised contrastive loss; anchors without a positive are ignored."""
     keep = labels != -1
     # Keep a fixed tensor shape. Boolean indexing CUDA tensors would first
     # synchronize to discover the number of known observations.
-    identity = F.normalize(identity.float().masked_fill(~keep[..., None], 0), dim=-1)
+    identity = identity.float().masked_fill(~keep[..., None], 0)
     if len(identity) < 2:
         return identity.sum() * 0
 
-    similarity = identity @ identity.T / temperature
+    similarity = (
+        identity_similarity(
+            "ad,td->at", identity, identity, body_head=body_head, normalize=True
+        )
+        / temperature
+    )
     diagonal = torch.eye(len(identity), device=identity.device, dtype=torch.bool)
     valid = keep[:, None] & keep[None] & ~diagonal
     positive = labels[:, None].eq(labels[None]) & valid
@@ -695,7 +702,11 @@ def compute_loss(
         )
         if "identity_sampling" in batch:
             hard, extra = select_identity_observations(
-                query_identity, target_identity, batch, batch["identity_sampling"]
+                query_identity,
+                target_identity,
+                batch,
+                batch["identity_sampling"],
+                body_head=model.body_head,
             )
             target_flat = target_identity.flatten(0, 2)
             # Index selection is detached; these gathers preserve head/projection
@@ -730,6 +741,7 @@ def compute_loss(
             torch.cat(features),
             torch.cat(labels).to(query_identity.device, non_blocking=True),
             identity_temperature,
+            body_head=model.body_head,
         )
 
     if coarse_weight:
@@ -741,6 +753,7 @@ def compute_loss(
                 logits.float(),
                 target_identity,
                 batch["target_mask"],
+                body_head=model.body_head,
                 query_mask=batch["query_person_mask"],
                 subject_mask=batch.get("subject_mask"),
             )

@@ -4,15 +4,16 @@
 
 The proposed model uses native FAFA person tokens, `crop_log_softmax` ownership,
 partial one-to-one Hungarian assignment, `subject_mean` FDA pooling and linear
-B/C/H scoring. The same normalized identity head serves coarse retrieval and
+B/C/H scoring. The same body/head identity metric serves coarse retrieval and
 fine assignment. The CLIP base weights are frozen. LoRA adapts query and value
 projections in the last two text blocks with rank 8 and alpha 16.
 
 The default schedule is 25 epochs. Grounding, identity, coarse ranking and
-state warm up with text adaptation for the first four epochs. At epoch 5 the
-warmed binding is copied for target-side reasoning and context supervision
-begins. Validation selects the best checkpoint across all evaluated epochs,
-including warmup.
+state warm up with text adaptation for the first four epochs. Warmup validation selects the matching base with the context coefficient
+fixed at zero. Epoch 5 restores that base, copies its binding for target-side
+reasoning and freezes the matching and text modules. The remaining epochs train
+composition and context. Validation selects the final checkpoint among these
+context epochs.
 
 The adapter group uses `optimizer.text_lora_lr=0.0001`. The text token projection
 uses `optimizer.text_lr=0.00001`. Both follow the model's cosine schedule. Set
@@ -75,10 +76,11 @@ See the [cache guide](detection_cache.md) for independent builds.
 ```
 
 Training writes directly to `output.dir`. Use a fresh output directory for a
-new run. Validation runs every `evaluation.every_epochs` and at the final epoch.
-The supplied cadence is every two epochs. Each evaluation searches the configured
-grid of 8 coverage weights, 10 context weights and 7 fine/coarse weights.
-The first triple `(0.045, 0.02375, 0.10625)` is the logged reference. Ties retain
+new run. Validation runs every `evaluation.every_epochs`, at the end of warmup,
+and at the final epoch. The supplied cadence is every two epochs. During warmup
+validation searches 8 coverage and 7 fine/coarse weights with context fixed at
+zero. During context training it also searches 10 context weights. The first
+triple `(0.045, 0.02375, 0.10625)` is the logged reference for that phase. Ties retain
 the first triple in configured order. The checkpoint score averages overall and
 macro-case Full-mAP. Calibration shares the selected coefficients with test via
 `best.pt`, `selection.json` and `selected.yaml`. Training and mining read their
@@ -124,7 +126,7 @@ Mining reserves `semantic_top_quota=2` top eligible same-ID negatives and
 draws the remaining mined slots from the ranked window. The configured
 `semantic_context_quota=2` can replace random mined slots using raw H.
 When active, wrong-ID rejection mining uses `rejection_mining_context_weight=0.005`.
-Training scores use `b_train=0.05` and validation calibrates its own coefficient.
+Training scores use `b_train=0.025` and validation calibrates its own coefficient.
 Mid-epoch resume restores saved pools and consumed generator state without
 refreshing the current epoch's pools. `hard_negatives.json` records the pools
 and mining coefficient.
@@ -193,6 +195,17 @@ Replay compatible saved coefficients without weights or feature caches:
 .venv-proposed/bin/python -m rcr.proposed.replay \
   runs/proposed/selected/val/rankings.pt --output-dir runs/replayed/val
 ```
+
+To measure the context contribution, keep the selected coverage and coarse
+coefficients and replay the same split with a zero context coefficient:
+
+```bash
+.venv-proposed/bin/python -m rcr.proposed.replay \
+  runs/proposed/selected/val/rankings.pt --context-weight 0 --output-dir runs/replayed/val-no-context
+```
+
+Use the selected test ranking for the final paired comparison. Both scores use
+the same checkpoint, shortlist, assignments, FDA binding and coverage.
 
 Compatible schema-4 and schema-5 `subject_mean` artifacts retain their original
 provenance and assignments in replay. Changing an assignment, query, gallery

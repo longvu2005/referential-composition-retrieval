@@ -100,7 +100,9 @@ def identity_sampling_settings(config):
 
 
 @torch.no_grad()
-def select_identity_observations(query_identity, target_identity, batch, settings):
+def select_identity_observations(
+    query_identity, target_identity, batch, settings, *, body_head=False
+):
     """Return indices only; callers gather the original tensors for SupCon.
 
     Preserve the sampler's cross-image positive quota before allocating hard
@@ -110,7 +112,9 @@ def select_identity_observations(query_identity, target_identity, batch, setting
     """
     layout = batch.get("identity_layout")
     if layout is not None and layout.current(batch):
-        return _select_identity_cpu(query_identity, target_identity, layout, settings)
+        return _select_identity_cpu(
+            query_identity, target_identity, layout, settings, body_head=body_head
+        )
     limit = settings["max_crops"]
     positive = batch["extra_identity_positive_mask"].nonzero(as_tuple=True)[0][:limit]
     remaining = max(0, limit - positive.numel())
@@ -121,8 +125,8 @@ def select_identity_observations(query_identity, target_identity, batch, setting
     if quota and len(anchors) and len(candidates):
         with torch.autocast(query_identity.device.type, enabled=False):
             target = target_identity.detach().flatten(0, 2)[candidates].float()
-            similarity = (
-                F.normalize(anchors.float(), dim=-1) @ F.normalize(target, dim=-1).T
+            similarity = identity_similarity(
+                "ad,td->at", anchors, target, body_head=body_head, normalize=True
             )
         labels = batch["query_identity_labels"][batch["identity_anchor_mask"]]
         different = labels[:, None] != batch["supplemental_target_labels"][None]
@@ -141,7 +145,9 @@ def select_identity_observations(query_identity, target_identity, batch, setting
     return hard, torch.cat((positive, random))
 
 
-def _select_identity_cpu(query_identity, target_identity, layout, settings):
+def _select_identity_cpu(
+    query_identity, target_identity, layout, settings, *, body_head=False
+):
     """Only the model-dependent hardness vector crosses back to CPU."""
     host, positions = layout.host, layout.positions
     positive = positions["extra_positive"][: settings["max_crops"]]
@@ -165,7 +171,9 @@ def _select_identity_cpu(query_identity, target_identity, layout, settings):
                 .index_select(0, candidates.to(device))
                 .float()
             )
-            similarity = F.normalize(source, dim=-1) @ F.normalize(target, dim=-1).T
+            similarity = identity_similarity(
+                "ad,td->at", source, target, body_head=body_head, normalize=True
+            )
         labels = host["query_identity_labels"].flatten()[anchors]
         different = labels[:, None] != host["supplemental_target_labels"][None]
         reserved = host["extra_identity_target_indices"][positive]
@@ -242,3 +250,21 @@ class IdentityCropSampler:
                     ]
                     result.append((image_id, person, identity))
         return result
+
+
+def identity_similarity(equation, left, right, *, body_head, normalize=False):
+    """Compare aligned views. A missing head on either side selects body cosine."""
+    with torch.autocast(left.device.type, enabled=False):
+        left, right = left.float(), right.float()
+        if not body_head:
+            if normalize:
+                left, right = F.normalize(left, dim=-1), F.normalize(right, dim=-1)
+            return torch.einsum(equation, left, right)
+        width = (left.shape[-1] - 1) // 2
+        lb, lh, lv = left.split((width, width, 1), -1)
+        rb, rh, rv = right.split((width, width, 1), -1)
+        # IdentityHead already returns normalized vectors for each real view.
+        body = torch.einsum(equation, lb, rb)
+        head = torch.einsum(equation, lh, rh)
+        both = torch.einsum(equation, lv, rv).bool()
+        return torch.where(both, (body + head) * 0.5, body)

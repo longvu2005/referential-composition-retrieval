@@ -1,5 +1,6 @@
 """Shared, immutable pixel boxes; no scene encoder, text, or training labels."""
 
+import fcntl
 import gc
 import hashlib
 import json
@@ -12,31 +13,12 @@ import torch
 from PIL import Image
 from tqdm import tqdm
 
+from rcr.common import bpjdet
 from rcr.common.runtime import numerical_runtime
 from rcr.common.torch_io import save_torch
 
 DETECTION_LAYOUT = "person-detections-v1"
-GROUNDING_DINO_REVISION = "a2bb814dd30d776dcf7e30523b00659f4f141c71"
-
-
-@torch.inference_mode()
-def detect_persons(model, processor, image, device, threshold, text_threshold):
-    """Return Grounding DINO's person boxes in their original order."""
-    inputs = processor(images=image, text=[["person"]], return_tensors="pt").to(device)
-    result = processor.post_process_grounded_object_detection(
-        model(**inputs),
-        input_ids=inputs.input_ids,
-        threshold=threshold,
-        text_threshold=text_threshold,
-        target_sizes=[(image.height, image.width)],
-    )[0]
-    boxes = result["boxes"]
-    keep = torch.tensor(
-        [label == "person" for label in result["text_labels"]],
-        device=boxes.device,
-        dtype=torch.bool,
-    )
-    return boxes[keep]
+HEAD_LAYOUT = "bpjdet-body-head-v2"
 
 
 def _validate_boxes(boxes):
@@ -60,11 +42,33 @@ def _cache_id(index):
             separators=(",", ":"),
         ).encode()
     )
-    for key in ("image_sizes", "offsets", "boxes_pixel"):
+    keys = ["image_sizes", "offsets", "boxes_pixel"]
+    if index["layout"] == HEAD_LAYOUT:
+        keys.extend(("head_boxes_pixel", "head_valid"))
+        digest.update(json.dumps(index["source"], sort_keys=True).encode())
+    for key in keys:
         value = index[key].contiguous()
         digest.update(str(tuple(value.shape)).encode())
         digest.update(value.numpy().tobytes())
     return digest.hexdigest()
+
+
+def _source():
+    return {"commit": bpjdet.REVISION, "weights_sha256": bpjdet.SHA256}
+
+
+def _validate_heads(boxes, heads, valid):
+    if (
+        not isinstance(heads, torch.Tensor)
+        or heads.shape != boxes.shape
+        or heads.dtype != torch.float32
+        or not isinstance(valid, torch.Tensor)
+        or valid.shape != (len(boxes),)
+        or valid.dtype != torch.bool
+        or heads[~valid].ne(0).any()
+    ):
+        raise ValueError("invalid detection head boxes/mask")
+    _validate_boxes(heads[valid])
 
 
 class DetectionCache:
@@ -87,7 +91,10 @@ class DetectionCache:
             weights_only=True,
             mmap=True,
         )
-        if index.get("layout") != DETECTION_LAYOUT or index.get("prompt") != "person":
+        if (
+            index.get("layout") not in (DETECTION_LAYOUT, HEAD_LAYOUT)
+            or index.get("prompt") != "person"
+        ):
             raise ValueError("unsupported detection cache layout; rebuild detections")
         self.image_ids = index["image_ids"]
         self.by_id = {name: i for i, name in enumerate(self.image_ids)}
@@ -96,6 +103,13 @@ class DetectionCache:
         self.image_sizes = index["image_sizes"]
         self.offsets = index["offsets"]
         self.boxes = index["boxes_pixel"]
+        self.body_head = index["layout"] == HEAD_LAYOUT
+        self.head_boxes = index.get("head_boxes_pixel")
+        self.head_valid = index.get("head_valid")
+        if self.body_head:
+            if index.get("source") != _source():
+                raise ValueError("unexpected BPJDet source or weights")
+            _validate_heads(self.boxes, self.head_boxes, self.head_valid)
         self.cache_id = index["cache_id"]
         count = len(self.image_ids)
         if (
@@ -133,6 +147,14 @@ class DetectionCache:
     def load_geometry(self, index):
         start, stop = self.offsets[index : index + 2].tolist()
         return {
+            **(
+                {
+                    "head_boxes_pixel": self.head_boxes[start:stop],
+                    "head_valid": self.head_valid[start:stop],
+                }
+                if self.body_head
+                else {}
+            ),
             "boxes_pixel": self.boxes[start:stop],
             "image_size": tuple(self.image_sizes[index].tolist()),
         }
@@ -145,17 +167,26 @@ def build_detection_cache(
     detector_config,
     *,
     model=None,
-    processor=None,
     device="cpu",
 ):
     """Resume per-image shards, then publish only validated boxes and image sizes."""
     root = Path(root)
-    if (root / "index.pt").is_file() and not (root / ".building").exists():
-        cache = DetectionCache(root)
-        cache.validate_gallery(image_ids)
-        cache.check_config(detector_config)
-        print(f"Using existing detection cache: {root}", flush=True)
-        return
+    index, building = root / "index.pt", root / ".building"
+    if not index.is_file() or building.exists():
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / ".detection.lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not index.is_file() or building.exists():
+                return _build(
+                    image_ids, image_paths, root, detector_config, model, device
+                )
+    cache = DetectionCache(root)
+    cache.validate_gallery(image_ids)
+    cache.check_config(detector_config)
+    print(f"Using existing detection cache: {root}", flush=True)
+
+
+def _build(image_ids, image_paths, root, detector_config, model, device):
     signature = {
         "image_ids": image_ids,
         "image_paths": [str(Path(p).resolve()) for p in image_paths],
@@ -163,16 +194,8 @@ def build_detection_cache(
         "prompt": "person",
         "runtime": numerical_runtime(device),
     }
-    revision = detector_config.get("revision")
-    if model is None:
-        if (
-            revision is None
-            and detector_config["model"] == "IDEA-Research/grounding-dino-tiny"
-        ):
-            revision = GROUNDING_DINO_REVISION
-        if revision is not None:
-            signature["model_revision"] = revision
-    root.mkdir(parents=True, exist_ok=True)
+    bpjdet.validate_config(detector_config)
+    signature.update(layout=HEAD_LAYOUT, source=_source())
     manifest_path = root / ".build.pt"
     if manifest_path.is_file():
         manifest = torch.load(manifest_path, map_location="cpu", weights_only=True)
@@ -187,15 +210,9 @@ def build_detection_cache(
     shards = root / "features"
     shards.mkdir(exist_ok=True)
     if model is None:
-        from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
-
-        kwargs = {"revision": revision} if revision is not None else {}
-        processor = AutoProcessor.from_pretrained(detector_config["model"], **kwargs)
-        model = AutoModelForZeroShotObjectDetection.from_pretrained(
-            detector_config["model"], **kwargs
-        ).to(device)
+        model = bpjdet.load_model(device)
     model.eval()
-    rows, sizes = [], []
+    rows, head_rows, head_masks, sizes = [], [], [], []
     for i, (image_id, path) in enumerate(
         tqdm(
             zip(image_ids, image_paths, strict=True),
@@ -216,40 +233,40 @@ def build_detection_cache(
             and saved.get("image_id") == image_id
         ):
             boxes, size = saved["boxes_pixel"], saved["image_size"]
+            heads, valid = saved["head_boxes_pixel"], saved["head_valid"]
         else:
             with Image.open(path) as source:
                 size = source.size
-                boxes = (
-                    detect_persons(
-                        model,
-                        processor,
-                        source.convert("RGB"),
-                        device,
-                        detector_config["threshold"],
-                        detector_config["text_threshold"],
-                    )
-                    .detach()
-                    .to("cpu", torch.float32)
-                    .clone()
+                boxes, heads, valid = bpjdet.detect_persons(
+                    model, source.convert("RGB"), device, detector_config
                 )
             _validate_boxes(boxes)
+            _validate_heads(boxes, heads, valid)
             save_torch(
                 {
                     "build_id": manifest["build_id"],
                     "image_id": image_id,
                     "boxes_pixel": boxes,
+                    "head_boxes_pixel": heads,
+                    "head_valid": valid,
                     "image_size": size,
                 },
                 shard,
             )
         _validate_boxes(boxes)
+        _validate_heads(boxes, heads, valid)
+        head_rows.append(heads)
+        head_masks.append(valid)
         rows.append(boxes)
         sizes.append(size)
     if not rows:
         raise ValueError("detection gallery is empty")
     counts = torch.tensor([len(row) for row in rows], dtype=torch.int64)
     index = {
-        "layout": DETECTION_LAYOUT,
+        "layout": HEAD_LAYOUT,
+        "source": _source(),
+        "head_boxes_pixel": torch.cat(head_rows),
+        "head_valid": torch.cat(head_masks),
         "image_ids": image_ids,
         "detector": detector_config,
         "prompt": "person",
@@ -257,8 +274,6 @@ def build_detection_cache(
         "offsets": torch.cat((torch.zeros(1, dtype=torch.int64), counts.cumsum(0))),
         "boxes_pixel": torch.cat(rows),
     }
-    if "model_revision" in signature:
-        index["model_revision"] = revision
     index["cache_id"] = _cache_id(index)
     save_torch(index, root / "index.pt")
     (root / ".building").unlink()

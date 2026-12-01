@@ -455,7 +455,15 @@ def inputs(tmp_path):
 def detect_inputs(cfg, data, monkeypatch):
     boxes = torch.tensor([[7.25, 3.5, 58.75, 47.5], [15.0, 9.0, 80.0, 45.0]])
     values = iter([boxes, torch.empty(0, 4)])
-    monkeypatch.setattr(detection, "detect_persons", lambda *a: next(values))
+
+    def detect(*args):
+        body = next(values)
+        head = torch.zeros_like(body)
+        head[:1] = body[:1]
+        valid = torch.arange(len(body)) == 0
+        return body, head, valid
+
+    monkeypatch.setattr(detection.bpjdet, "detect_persons", detect)
     build_detection_cache(
         data.gallery_ids,
         [data.image_path(i) for i in data.gallery_ids],
@@ -507,38 +515,16 @@ def test_frozen_detector_and_scene_start_from_independent_seeds(inputs, monkeypa
     assert torch.equal(draws[0], draws[1]) and torch.equal(draws[1], draws[2])
 
 
-@pytest.mark.parametrize("revision", [None, "explicit-snapshot"])
-def test_detector_pins_weights_and_processor(inputs, monkeypatch, revision):
+def test_detector_binds_observed_heads_to_cache_identity(inputs, monkeypatch):
     cfg, data = inputs
-    spec = dict(cfg["detector"])
-    if revision is not None:
-        spec["revision"] = revision
-    observed = []
-
-    def load(name, *, revision):
-        observed.append((name, revision))
-        return nn.Identity()
-
-    factory = SimpleNamespace(from_pretrained=load)
-    monkeypatch.setitem(
-        sys.modules,
-        "transformers",
-        SimpleNamespace(
-            AutoModelForZeroShotObjectDetection=factory,
-            AutoProcessor=factory,
-        ),
-    )
-    monkeypatch.setattr(detection, "detect_persons", lambda *args: torch.empty(0, 4))
-    root = Path(cfg["data"]["detection_cache"])
-    build_detection_cache(
-        data.gallery_ids, [data.image_path(i) for i in data.gallery_ids], root, spec
-    )
-    expected = revision or detection.GROUNDING_DINO_REVISION
-    assert observed == [(spec["model"], expected)] * 2
-    assert (
-        torch.load(root / "index.pt", weights_only=True)["model_revision"] == expected
-    )
-    DetectionCache(root).check_config(spec)
+    cache = detect_inputs(cfg, data, monkeypatch)
+    index = torch.load(cache.root / "index.pt", weights_only=True)
+    assert index["source"]["weights_sha256"] == detection.bpjdet.SHA256
+    assert cache.load_geometry(0)["head_valid"].tolist() == [True, False]
+    index["head_boxes_pixel"][0, 0] += 1
+    torch.save(index, cache.root / "index.pt")
+    with pytest.raises(ValueError, match="cache_id"):
+        DetectionCache(cache.root)
 
 
 def test_loading_frozen_clip_preserves_learned_initialization(monkeypatch):
@@ -667,7 +653,9 @@ def test_fafa_and_queries_are_independent_of_scene_but_bind_exact_detections(
     gallery.load_person_geometry(torch.tensor([1, 0]))
     assert geometry_reads == [0, 1]  # Scene loads reuse the matching geometry.
     assert gallery._bytes <= 1024**2
-    assert patches.shape == (2, 2, 4) and people.shape == (2, 2, 3)
+    assert patches.shape == (2, 2, 4) and people.shape == (2, 2, 7)
+    assert people[0, :, -1].tolist() == [1, 0]
+    assert people[0, 1, 3:6].count_nonzero() == 0
     assert mask.tolist() == [[True, True], [False, False]]
     torch.testing.assert_close(
         boxes[0],
@@ -702,7 +690,15 @@ def test_fafa_and_queries_are_independent_of_scene_but_bind_exact_detections(
 
     bad = tmp_path / "changed-detections"
     values = iter([source.load_geometry(0)["boxes_pixel"].flip(0), torch.empty(0, 4)])
-    monkeypatch.setattr(detection, "detect_persons", lambda *a: next(values))
+
+    def detect(*args):
+        body = next(values)
+        head = torch.zeros_like(body)
+        head[:1] = body[:1]
+        valid = torch.arange(len(body)) == 0
+        return body, head, valid
+
+    monkeypatch.setattr(detection.bpjdet, "detect_persons", detect)
     build_detection_cache(
         data.gallery_ids,
         [data.image_path(i) for i in data.gallery_ids],

@@ -218,7 +218,7 @@ Measure the actual joint-training kernels on the CUDA machine:
   --output-dir runs/gpu-profile
 ```
 
-This runs the production model, joint loss, packed target identity projection,
+This profiles the context training phase with frozen matching, packed body/head features,
 matching, assigned-token transfer, activation checkpointing and optimizer on
 synthetic frozen features. Warmup is excluded from timings. `profile.json`
 records synchronized step times, throughput, transferred native person rows,

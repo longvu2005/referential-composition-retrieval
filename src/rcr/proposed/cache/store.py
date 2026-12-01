@@ -98,7 +98,10 @@ class GalleryCache:
 
         self._scene_cache = None
         self.detections = None
-        separated = index.get("layout") == "fafa" and index.get("format_version") == 7
+        separated = index.get("layout") == "fafa" and index.get("format_version") in (
+            7,
+            8,
+        )
         if separated:
             if {
                 "image_encoder",
@@ -109,7 +112,7 @@ class GalleryCache:
                 "source_cache_id",
             } & index.keys():
                 raise ValueError(
-                    "format-7 FAFA features must be independent of scene metadata"
+                    "packed FAFA features must be independent of scene metadata"
                 )
             if detection_root is None:
                 raise ValueError("FAFA person cache requires data.detection_cache")
@@ -204,13 +207,13 @@ class GalleryCache:
             raise ValueError("cache index persons/mask/gallery shape mismatch")
         if self.person_offsets is None:
             if (
-                self.format_version in (6, 7)
+                self.format_version in (6, 7, 8)
                 or self.persons.ndim != 3
                 or self.persons.shape[:2] != self.mask.shape
             ):
                 raise ValueError("cache index persons/mask/gallery shape mismatch")
         elif (
-            self.format_version not in (6, 7)
+            self.format_version not in (6, 7, 8)
             or index.get("layout") != "fafa"
             or self.persons.ndim != 2
             or not isinstance(self.person_offsets, Tensor)
@@ -221,6 +224,18 @@ class GalleryCache:
             or not torch.equal(self.person_offsets.diff(), self.mask.sum(dim=1))
         ):
             raise ValueError("invalid packed person index offsets/mask")
+        self.body_head = self.format_version == 8
+        if separated and self.detections.body_head != self.body_head:
+            raise ValueError("body/head FAFA and detection layouts differ")
+        if self.body_head:
+            hidden = index["person_encoder"]["hidden_dim"]
+            observed = self.persons[:, -1]
+            if self.person_dim != 2 * hidden + 1 or not torch.equal(
+                observed, self.detections.head_valid.to(observed.dtype)
+            ):
+                raise ValueError(
+                    "pooled body/head features differ from detection geometry"
+                )
         if index.get("layout") == "fafa":
             # Reconstruct one canonical signature for every supported FAFA index.
             person = self.encoder_metadata["person_encoder"]

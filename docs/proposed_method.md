@@ -6,9 +6,19 @@ images.
 
 ## Features
 
-Grounding DINO provides person detections. Frozen CLIP image features represent
-the scene as 49 patches from 224 by 224 CLIP ViT-B/32 inputs. Frozen FAFA encodes
-person crops, Q-Former target tokens and text-conditioned query person features.
+Frozen BPJDet-S (CrowdHuman Body–Head) supplies person boxes and optional head
+boxes in both reference and gallery images. Each observed head proposes the body
+whose regressed head center is nearest. The association requires enough head area
+inside that body and an offset within one head width and height. Competing eligible
+heads for a single proposal leave its head unknown. Body NMS prioritizes slots
+with an observed head and preserves overlapping bodies with distinct observed heads.
+
+Frozen FAFA encodes each body and its observed head with the same image encoder.
+A shared projection maps the two pooled views into the model space. Grounding
+and context use their arithmetic mean when the head exists and the body alone
+otherwise. Native target tokens and text-conditioned query tokens for FDA come
+from the full body crop. Geometry throughout reasoning uses the body box. Frozen
+CLIP ViT-B/32 represents the scene with 49 patches from a 224 by 224 input.
 
 The CLIP text tower applies LoRA to the query and value projections of its last
 two attention blocks. Each adapted projection adds `(alpha/r) B(Ax)` to the
@@ -29,7 +39,7 @@ the coarse identity loss uses their sigmoid values to weight query detections.
 For each valid crop, a softmax across active Subjects and background sets its
 confidence `1 - P(background)`. Selection requires confidence at least
 `selection_threshold` and an active Subject with a raw logit strictly above
-`background_logit`. Duplicate-box suppression uses the same confidence. The
+`background_logit`. BPJDet has already suppressed duplicate slots. The
 winning Subject receives that crop's full confidence as detached membership.
 
 The fixed `crop_log_softmax` owner rule uses
@@ -38,9 +48,8 @@ The fixed `crop_log_softmax` owner rule uses
 owner_score(s, i) = logit(s, i) - logsumexp_j(logit(s, j))
 ```
 
-The sum runs over all valid crops `j` in the same query image before selection
-and duplicate-box suppression. The winner maximizes this score among active
-Subjects whose raw logit for `i` exceeds `background_logit`. Ties use the
+The sum runs over all valid crops `j` in the same query image before selection.
+The winner maximizes this score among active Subjects whose raw logit for `i` exceeds `background_logit`. Ties use the
 higher raw logit, then the existing Subject order. With a single valid crop,
 the rule uses the raw-logit tie break. Each selected crop has one owner and each
 Subject may contain several people. Composition combines these memberships
@@ -51,47 +60,29 @@ truth annotations provide training supervision and evaluation labels.
 
 ### Annotation alignment
 
-Training and diagnostics attach annotated head IDs to existing person detections.
-Both inputs must contain finite `xyxy` coordinates with positive width and height.
-A head is eligible for a crop only when its center lies inside that crop. A clean
-candidate contains exactly one annotated head center, counting all heads in the
-image. Alignment preserves every detector box and its original slot.
+Training verifies the predicted head against annotated heads. A canonical ID
+requires head IoU of at least 0.5, a unique match in both directions, and the
+annotated head center inside the associated body. A body containing multiple
+people can receive a canonical ID when its predicted head verifies the owner.
+A slot with an observed but unverified head remains unknown. A headless slot
+can receive a geometric match only if it contains exactly one annotated head
+center and no observed head has claimed that annotation. Competing headless
+slots share the one-to-one assignment.
 
-The partial one-to-one assignment optimizes three priorities in order: maximize
-clean matches, maximize all matches, then minimize their total geometric cost:
-
-```text
-cost(head, crop) = ((head_cx - crop_cx) / crop_width)^2
-                + ((head_cy - crop_y1) / crop_height)^2
-```
-
-First, each head with clean candidates takes its lowest-cost clean crop. These
-choices cannot compete across heads because each clean crop contains only one
-head center. Second, a minimum-cost assignment handles the remaining heads and
-crops, with a private null for each remaining head. Its null cost makes an extra
-valid match preferable to any possible reduction in total geometric cost. This
-gives the stated priorities without allowing a multi-head crop to displace an
-available clean crop. Geometry ranks eligible crops; it does not impose a head
-coverage threshold or require the smallest crop.
-
-Canonical labels retain multi-head fallback matches when no clean candidate is
-available. Grounding and base identity supervision still use these canonical
-labels. Supplemental labels retain only canonical matches containing exactly
-one annotated head center; context verification and conservative identity mining
-use this restriction. Unmatched and unused duplicate crops remain unknown and
-are excluded from supervised grounding and identity losses.
-
-Clean here describes the available head annotations. An unannotated person can
-still appear inside such a crop. This alignment improves annotation placement;
-predicted ownership, identity matching and duplicate suppression at inference
-remain separate operations.
+Grounding and base identity learning use canonical IDs. Context verification
+and conservative mining further require exactly one annotated head center
+inside the body. Unknown slots are excluded from supervised identity and
+grounding labels. At retrieval time all boxes, head validity, membership and
+cross-image assignments come from model predictions.
 
 ## Retrieval and reasoning
 
 Coarse retrieval combines identity similarity with global image-text state
-similarity. A normalized linear identity head maps each shared person feature
-to a 128-dimensional embedding in the supplied configuration. Coarse retrieval
-and fine reranking use these same embeddings.
+similarity. A shared identity head maps each projected view to a normalized
+128-dimensional embedding. For a query/target pair, identity similarity is
+the mean of the body cosine and the head cosine when both heads are observed.
+With either head missing it is the body cosine. The same metric serves identity
+training, mining, coarse retrieval and fine assignment.
 
 The fine score combines native FAFA evidence, identity coverage and a single
 context score read from CLS after joint reasoning. Person tokens keep their
@@ -101,15 +92,15 @@ Subject roles and individual GROUP members throughout the context path.
 
 For selected reference crop `i`, let `w_i` be its membership confidence divided
 by the total confidence of its Subject. A target crop `j` is eligible when the
-cosine between its identity embedding and the reference embedding is strictly
+pairwise identity similarity defined above is strictly
 greater than `identity_threshold`. Its utility is
 
 ```text
-U[i,j] = w_i * (cos(z_query[i], z_target[j]) - identity_threshold)
+U[i,j] = w_i * (identity_similarity(i,j) - identity_threshold)
 U[i,private_null(i)] = 0
 ```
 
-After target duplicate suppression, the Hungarian algorithm maximizes total
+The Hungarian algorithm maximizes total
 utility over the selected reference crops across all Subjects. Each real target
 can be used once, and every reference crop has its own null column. Cosine scores
 are computed in FP32 and the assignment is detached. FAFA binding, coverage and
@@ -154,13 +145,14 @@ The same per-Subject read supports one-Subject queries and individual GROUP
 members.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
-`reasoning_binding` refer to the same `EvidenceBinding` instance. Scheduled
-validation in warmup uses the warmed binding directly. At the start of the
-next epoch, before mining or training, the model copies its parameters and
-buffers into an independent `reasoning_binding`. Grounding retains its
-optimizer moments and step counters. Reasoning begins with fresh optimizer
-state and learns independently from context supervision. With zero warmup
-epochs, this split happens before epoch 1.
+`reasoning_binding` refer to the same `EvidenceBinding` instance. Warmup validation selects the best base with the context coefficient fixed
+at zero. At the start of the first context epoch the model restores that base,
+copies the warmed binding to an independent `reasoning_binding`, and freezes
+grounding, shared visual/person projections, the identity head, global state
+projections and the entire text encoder. Without validation the transition
+uses the last warmup state. Only context-side modules and composition update
+in the second phase. With validation the final checkpoint is selected among
+evaluated context epochs.
 
 `TargetPersonBuilder` projects evidence and center/size geometry and normalizes
 their sum. `n_miss` is one
@@ -293,12 +285,11 @@ score differences. A batch without valid pairs returns a differentiable zero.
 `context_rejection_weight` multiplies the reduced rejection loss.
 Membership, assignment, `B` and `C` are detached in the context loss.
 After the split, gradients through `H` reach the reasoner, composition,
-target-side binding and shared feature projections. Grounding and coarse
-supervision continue to train the query-side binding.
+target-side binding and context-specific projections. The matching base stays fixed.
 
 The supplied configuration uses context weight 1.0 and temperature 0.1. Its
-context rejection weight is 0.0. Training reads `a_train=0.06` and
-`b_train=0.05` from the retrieval configuration. Validation searches the `(a,b,eta)`
+context rejection weight is 0.0. Training reads `a_train=0.04` and
+`b_train=0.025` from the retrieval configuration. Validation searches the `(a,b,eta)`
 grid of 560 combinations independently of these training coefficients.
 Epochs 1–4 train grounding, identity, coarse ranking and state with text
 adaptation. Context starts at epoch 5. The sampling warmup controls when

@@ -1,6 +1,7 @@
 """Checkpoint names and validation selection fields; no model runtime imports."""
 
-ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v8"
+ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v9"
+BODY_ONLY_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v8"
 BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
 LEGACY_MATCHING_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v7"
 
@@ -36,6 +37,7 @@ def validate_checkpoint_contract(checkpoint: dict) -> str:
     architecture = checkpoint.get("architecture_version")
     if architecture not in (
         ARCHITECTURE_VERSION,
+        BODY_ONLY_ARCHITECTURE_VERSION,
         BASELINE_ARCHITECTURE_VERSION,
         LEGACY_MATCHING_ARCHITECTURE_VERSION,
     ):

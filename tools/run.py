@@ -83,8 +83,10 @@ def main(argv=None):
         except (KeyError, ValueError) as error:
             parser.error(str(error))
     if command == "prepare":
+        from rcr.common import bpjdet
         from rcr.proposed.cache.build import run_person_worker
 
+        bpjdet.prepare()
         return run_person_worker(cfg, prepare=True)
     if command == "build-cache":
         from rcr.proposed.cache.build import prepare_cache

@@ -101,6 +101,7 @@ class RCRModel(nn.Module):
         global_dim: int | None = None,
         max_subjects: int = len(SUBJECT_MARKERS),
         shared_binding: bool = False,
+        body_head: bool = False,
     ) -> "RCRModel":
         """Create the model from the single YAML model section."""
         if config.get("context_person_tokens") is not True:
@@ -116,6 +117,7 @@ class RCRModel(nn.Module):
             global_dim=global_dim,
             max_subjects=max_subjects,
             shared_binding=shared_binding,
+            body_head=body_head,
             **{
                 key: value
                 for key, value in config.items()
@@ -142,10 +144,17 @@ class RCRModel(nn.Module):
         shared_binding: bool = False,
         context_person_tokens: bool = False,
         native_input_dim: int | None = None,
+        body_head: bool = False,
     ) -> None:
         super().__init__()
         input_dim = dim if input_dim is None else input_dim
         person_input_dim = input_dim if person_input_dim is None else person_input_dim
+        self.body_head = body_head
+        if body_head:
+            if person_input_dim < 3 or person_input_dim % 2 == 0:
+                raise ValueError("expected packed body, head and head-valid feature")
+            person_input_dim = (person_input_dim - 1) // 2
+        self.identity_width = 2 * identity_dim + 1 if body_head else identity_dim
         self.global_dim = dim if global_dim is None else global_dim
         state_dim = self.global_dim if state_dim is None else state_dim
         if state_dim < 1 or not math.isfinite(coarse_beta) or coarse_beta < 0:
@@ -219,12 +228,46 @@ class RCRModel(nn.Module):
         self.reasoning_binding.zero_grad(set_to_none=True)
         return True
 
+    def freeze_matching_base(self):
+        """Freeze all parameters that determine grounding, ID and coarse scores."""
+        if self.binding_shared:
+            raise RuntimeError("split the target binding before freezing the base")
+        for module in (
+            self.grounding,
+            self.person_proj,
+            self.visual_proj,
+            self.identity_head,
+            self.state_text_proj,
+            self.state_image_proj,
+        ):
+            module.requires_grad_(False)
+
+    def encode_persons(self, persons: Tensor):
+        """Shared view projection for grounding, context and cross-image identity."""
+        if not self.body_head:
+            semantic = self.person_proj(persons)
+            return semantic, self.identity_head(semantic)
+        body, head, valid = self._project_views(persons)
+        identity = torch.cat(
+            (self.identity_head(body), self.identity_head(head), valid), -1
+        )
+        return torch.where(valid.bool(), (body + head) * 0.5, body), identity
+
+    def _project_views(self, persons):
+        width = self.person_proj[0].in_features
+        body, head, valid = persons.split((width, width, 1), -1)
+        views = self.person_proj(torch.stack((body, head), -2))
+        return views[..., 0, :], views[..., 1, :], valid
+
     def encode_identity(self, persons: Tensor) -> Tensor:
         """Encode the shared identity metric for coarse retrieval and fine matching."""
-        return self.identity_head(self.person_proj(persons))
+        return self.encode_persons(persons)[1]
 
     def encode_semantic(self, persons: Tensor) -> Tensor:
         # Shared person tokens for grounding/composition/context, not FDA scoring.
+        if self.body_head:
+            body, head, valid = self._project_views(persons)
+            return torch.where(valid.bool(), (body + head) * 0.5, body)
         return self.person_proj(persons)
 
     def encode_text_state(self, global_features: Tensor) -> Tensor:
@@ -315,8 +358,7 @@ class RCRModel(nn.Module):
         if query_person_mask is not None:
             query_persons = query_persons.masked_fill(~query_person_mask[..., None], 0)
             query_boxes = query_boxes.masked_fill(~query_person_mask[..., None], 0)
-        semantic = self.encode_semantic(query_persons)
-        identity = self.identity_head(semantic)
+        semantic, identity = self.encode_persons(query_persons)
         logits = self.grounding(
             self.visual_proj(query_scene),
             semantic,
@@ -463,7 +505,7 @@ class RCRModel(nn.Module):
         selection_mask: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Encode the coarse identity branch without fine composition."""
-        semantic = self.encode_semantic(persons)
+        semantic, identity = self.encode_persons(persons)
         logits = self.grounding(
             self.visual_proj(scene),
             semantic,
@@ -472,7 +514,7 @@ class RCRModel(nn.Module):
             patch_hw,
             selection_mask,
         )
-        return logits, self.identity_head(semantic)
+        return logits, identity
 
     def score_context(
         self,
@@ -515,10 +557,7 @@ class RCRModel(nn.Module):
         if person_mask is not None:
             persons = persons.masked_fill(~person_mask[..., None], 0)
             boxes = boxes.masked_fill(~person_mask[..., None], 0)
-        semantic = self.encode_semantic(persons)
-        # Hard assignment is detached. Gathered semantic evidence keeps gradients.
-        with torch.no_grad():
-            target_identity = self.identity_head(semantic)
+        semantic, target_identity = self.encode_persons(persons)
         matching = self.match_target(query, target_identity, boxes, person_mask)
         return semantic, boxes, matching
 
@@ -592,6 +631,7 @@ class RCRModel(nn.Module):
             query.subjects,
             person_mask,
             boxes,
+            body_head=self.body_head,
             identity_threshold=self.fine_matching["identity_threshold"],
             duplicate_iou=self.fine_matching["duplicate_iou"],
             context_flags=context_flags(query) if capture_context else None,

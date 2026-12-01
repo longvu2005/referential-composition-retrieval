@@ -5,9 +5,9 @@ Set their paths in [configs/proposed.yaml](../configs/proposed.yaml).
 
 | Config key | Contents |
 | --- | --- |
-| `data.detection_cache` | Ordered person boxes and image sizes |
+| `data.detection_cache` | Ordered body boxes, associated head boxes, head-valid mask and image sizes |
 | `data.scene_cache` | Scene and global image features |
-| `data.fafa_image_cache` | Person features and native target tokens |
+| `data.fafa_image_cache` | FAFA pooled body/head features, head-valid bit and native body tokens |
 | `data.fafa_query_cache` | Text-conditioned query features |
 | `cache.supervision_cache` | Separate train annotation alignment |
 
@@ -49,10 +49,10 @@ Visual extraction and train annotation alignment remain separate.
 
 ### Train annotation alignment
 
-The supervision cache uses `train-head-alignment-v4`, which prioritizes crops
-containing one annotated head before assigning any multi-head fallback. See the
-[method](proposed_method.md#annotation-alignment) for its assignment objective and
-the distinction between canonical and supplemental labels.
+The supervision cache uses `train-head-alignment-v5`. It verifies observed
+head boxes against train annotations, permits a single-head fallback for
+headless bodies and stores stricter labels for context supervision. See the
+[method](proposed_method.md#annotation-alignment).
 
 The cache key includes the alignment version, detection identity and train head
 annotations. Training automatically recomputes labels when this key changes;
@@ -71,7 +71,11 @@ does not update weights in an existing checkpoint.
 
 ## Supported detection inputs
 
-The pipeline uses the independent pixel-box detection cache. Older combined
-formats may require conversion with their original implementation or rebuilding.
-Checkpoint and feature compatibility are described in the
-[feature contracts](feature_contracts.md).
+BPJDet detections use layout `bpjdet-body-head-v2`. The cache identity includes
+all body and head coordinates, the head mask, detector settings and pinned model
+source/weights. The FAFA image and query caches both bind this identity.
+Switching from Grounding DINO requires new detection, FAFA image and FAFA query
+caches. The supplied configuration uses fresh paths for these three stages.
+A compatible scene cache can be reused. Choose a fresh `output.dir` if the
+previous run is still present. See the [feature contracts](feature_contracts.md)
+for retrieval with an older checkpoint and its original caches.
