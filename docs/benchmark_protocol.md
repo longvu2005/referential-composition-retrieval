@@ -41,7 +41,7 @@ model and settings frozen.
 
 Scheduled validation calibrates the configured coverage, context and fusion
 coefficients. The default checkpoint score averages overall Full-mAP and
-macro-case Full-mAP. Calibration keeps the trained matching, pooling and coarse
+macro-case Full-mAP. Calibration keeps the identity assignment, pooling and coarse
 shortlist fixed. Offline comparison may also select among saved validation
 shortlists. `selected.yaml` binds the winning settings to the checkpoint and
 validation fingerprints.

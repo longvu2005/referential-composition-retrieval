@@ -30,6 +30,7 @@ from rcr.proposed.contracts import (
     BASELINE_ARCHITECTURE_VERSION,
     DEFAULT_OWNER_MODE,
     FIXED_FINE_KEYS,
+    LEGACY_MATCHING_ARCHITECTURE_VERSION,
     SELECTED_RETRIEVAL_KEYS,
     validate_checkpoint_contract,
 )
@@ -38,7 +39,6 @@ from rcr.proposed.nn.encoders import (
     check_clip_config,
     load_text_encoder_state,
     load_text_modules,
-    text_lora_settings,
 )
 from rcr.proposed.nn.model import DEFAULT_COARSE_BETA, RCRModel
 from rcr.proposed.ranking import (
@@ -46,6 +46,40 @@ from rcr.proposed.ranking import (
     retrieve_rankings,
 )
 from rcr.proposed.scores import FINE_SCORE_MODE
+
+
+def _checkpoint_model_state(checkpoint: dict) -> dict:
+    """Discard a legacy copy of the identity head only when it is redundant."""
+    state = checkpoint["model"]
+    if checkpoint["architecture_version"] != LEGACY_MATCHING_ARCHITECTURE_VERSION:
+        return state
+    matching = {
+        key.removeprefix("matching_head."): value
+        for key, value in state.items()
+        if key.startswith("matching_head.")
+    }
+    identity = {
+        key.removeprefix("identity_head."): value
+        for key, value in state.items()
+        if key.startswith("identity_head.")
+    }
+    if (
+        not matching
+        or matching.keys() != identity.keys()
+        or any(
+            value.dtype != identity[key].dtype or not torch.equal(value, identity[key])
+            for key, value in matching.items()
+        )
+    ):
+        raise ValueError(
+            "v7 checkpoint requires a separate matching head. Use the original "
+            "code to reproduce its rankings or train a new checkpoint."
+        )
+    return {
+        key: value
+        for key, value in state.items()
+        if not key.startswith("matching_head.")
+    }
 
 
 def retrieve(
@@ -80,11 +114,10 @@ def retrieve(
         raise ValueError("checkpoint uses an obsolete fine scorer; train a new run")
     # Architecture settings are checkpoint-authoritative for regular retrieval.
     # A retrieval YAML cannot silently change query encoding after val selection.
-    model_cfg = {
-        **train_cfg["model"],
-        "fine_matching": matching_settings(train_cfg["model"].get("fine_matching")),
-    }
-    lora = text_lora_settings(model_cfg.get("text_lora"))
+    model_cfg = dict(train_cfg["model"])
+    model_cfg.pop("text_lora", None)
+    model_cfg["fine_matching"] = matching_settings(model_cfg.get("fine_matching"))
+    model_state = _checkpoint_model_state(checkpoint)
     background = model_cfg["fine_matching"]["background_logit"]
     trained_owner_mode = model_cfg["fine_matching"]["owner_mode"]
     settings = retrieval_settings(
@@ -197,11 +230,10 @@ def retrieve(
         tokenizer_source=tokenizer_path,
         revision=checkpoint.get("text_model_revision"),
         cache_mib=cfg.get("cache", {}).get("text_lru_mib", 0),
-        lora=lora,
     )
     load_text_encoder_state(text_encoder, tokenizer, checkpoint["text_encoder"])
 
-    max_subjects = checkpoint["model"]["composition.role.weight"].shape[0]
+    max_subjects = model_state["composition.role.weight"].shape[0]
     model = RCRModel.from_config(
         model_cfg,
         input_dim=checkpoint.get("input_dim", dim),
@@ -211,7 +243,7 @@ def retrieve(
         max_subjects=max_subjects,
         shared_binding=checkpoint.get("binding_shared", False),
     ).to(device)
-    model.load_initial_weights(checkpoint["model"], architecture)
+    model.load_state_dict(model_state)
 
     output = retrieve_rankings(
         samples,
@@ -234,10 +266,9 @@ def retrieve(
         device=device,
         elapsed_seconds=perf_counter() - started,
     )
-    if architecture == BASELINE_ARCHITECTURE_VERSION:
-        # Retain the original checkpoint identity and record the exact import.
+    if architecture != ARCHITECTURE_VERSION:
+        # Retain the original checkpoint identity and record the inference model.
         metadata["inference_architecture_version"] = ARCHITECTURE_VERSION
-        metadata["matching_initialization"] = "copied_v6_identity_head"
     # rankings.pt remains sufficient when copied without sibling logs/configs.
     output["provenance"] = metadata
     directory = output_directory(cfg)

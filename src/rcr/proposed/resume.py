@@ -21,11 +21,15 @@ from rcr.common.runtime import numerical_runtime
 from rcr.evaluation.provenance import digest_json
 from rcr.proposed.contracts import ARCHITECTURE_VERSION, CALIBRATED_RETRIEVAL_KEYS
 
-RESUME_VERSION = 2
+RESUME_VERSION = 3
 
 
 def require_new_run(output: Path) -> None:
-    if any((output / name).exists() for name in ("config.yaml", "best.pt", "last.pt")):
+    if any(
+        (directory / name).exists()
+        for directory in (output, output / "base")
+        for name in ("config.yaml", "best.pt", "last.pt")
+    ):
         raise FileExistsError(
             f"training run already exists at {output}; use --resume or a new output.dir"
         )
@@ -53,7 +57,6 @@ class TrainingProgress:
             **dict.fromkeys(CALIBRATED_RETRIEVAL_KEYS),
         }
     )
-    matching_seed: dict | None = None
     hard_pools: dict | None = None
     history: list = field(default_factory=list)
     batches: list = field(default_factory=list)
@@ -148,12 +151,12 @@ def load_resume(path: Path, output: Path) -> dict:
             "checkpoint has no complete optimizer/scaler/RNG training state; "
             "inference-only and legacy checkpoints cannot resume exactly"
         )
-    if state["version"] != RESUME_VERSION:
-        raise ValueError("unsupported training checkpoint version")
     if checkpoint.get("architecture_version") != ARCHITECTURE_VERSION:
         raise ValueError(
             "resume requires the same architecture; train in a new output.dir"
         )
+    if state["version"] != RESUME_VERSION:
+        raise ValueError("unsupported training checkpoint version")
     if (
         not isinstance(state["optimizer"], dict)
         or {"state", "param_groups"} - state["optimizer"].keys()
@@ -169,19 +172,15 @@ def load_resume(path: Path, output: Path) -> dict:
             "resume from last.pt in output.dir; keep the complete run directory"
         )
     progress = TrainingProgress(**state["progress"])
-    stage = checkpoint["config"]["train"].get("stage", "base")
-    if stage not in ("base", "matching"):
-        raise ValueError("checkpoint has an unknown training stage")
-    expected_shared = stage == "base" and progress.epoch <= checkpoint["config"][
-        "train"
-    ].get("context_warmup_epochs", 0)
+    train_cfg = checkpoint["config"]["train"]
+    expected_shared = progress.epoch <= train_cfg.get("context_warmup_epochs", 0)
     if (
         type(checkpoint.get("binding_shared")) is not bool
         or checkpoint["binding_shared"] != expected_shared
     ):
         raise ValueError("checkpoint binding phase disagrees with training progress")
     if (
-        not 0 <= progress.epoch <= checkpoint["config"]["train"]["epochs"]
+        not 0 <= progress.epoch <= train_cfg["epochs"]
         or progress.global_step < 0
         or progress.phase not in ("train", "validation", "epoch_end")
         or not 0 <= progress.next_batch <= len(progress.batches)
@@ -191,10 +190,7 @@ def load_resume(path: Path, output: Path) -> dict:
                 progress.epoch < 1
                 or not progress.batches
                 or not isinstance(progress.sampling_rng, torch.Tensor)
-                or (
-                    stage == "base"
-                    and not isinstance(progress.identity_rng, torch.Tensor)
-                )
+                or not isinstance(progress.identity_rng, torch.Tensor)
             )
         )
         or (
@@ -213,8 +209,7 @@ def verify_resume(checkpoint: dict, signature: dict) -> TrainingProgress:
     changed = [key for key in signature if saved.get(key) != signature[key]]
     if changed:
         detail = (
-            "; exact resume requires the original code and settings; to start a new "
-            "refinement use --init-checkpoint with a new output.dir"
+            ". Exact resume requires the original code and settings."
             if "source_sha256" in changed
             else ""
         )
@@ -249,32 +244,6 @@ def verify_best(output: Path, progress: TrainingProgress) -> None:
         )
     ):
         raise ValueError("best checkpoint disagrees with resumed validation progress")
-
-
-def verify_matching_seed(output: Path, progress: TrainingProgress) -> None:
-    """Verify the separately selected post-warmup seed at committed boundaries."""
-    if progress.matching_seed is None or progress.phase == "validation":
-        return
-    path = output / "matching_seed.pt"
-    manifest = output / "matching_seed.json"
-    if not path.is_file() or not manifest.is_file():
-        raise ValueError("resume requires the base matching_seed.pt and its manifest")
-    selected = json.loads(manifest.read_text(encoding="utf-8"))
-    if selected.get("checkpoint_sha256") != sha256_file(path):
-        raise ValueError("matching_seed.pt changed since its validation selection")
-    if any(selected.get(key) != value for key, value in progress.matching_seed.items()):
-        raise ValueError("matching seed disagrees with resumed validation progress")
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if (
-        checkpoint.get("binding_shared") is not False
-        or checkpoint.get("epoch") != progress.matching_seed["epoch"]
-        or checkpoint.get("best_score") != progress.matching_seed["score"]
-        or any(
-            checkpoint.get(f"best_{key}") != progress.matching_seed[key]
-            for key in CALIBRATED_RETRIEVAL_KEYS
-        )
-    ):
-        raise ValueError("matching seed checkpoint disagrees with validation progress")
 
 
 @contextmanager
@@ -315,11 +284,6 @@ def restore_history(output: Path, progress: TrainingProgress) -> None:
 
 def cleanup_validation_caches(output: Path, progress: TrainingProgress) -> None:
     """Drop transient rankings only for epochs committed in the training checkpoint."""
-    if progress.best["epoch"] is not None:
-        # Matching epoch zero is a selected baseline, not a training-history row.
-        (output / "evaluation" / "epoch_000" / "pending_validation.pt").unlink(
-            missing_ok=True
-        )
     for row in progress.history:
         path = (
             output

@@ -30,11 +30,6 @@ cache:
   text_lru_mib: 768
 model:
   text_model: openai/clip-vit-base-patch32
-  text_lora:
-    enabled: true
-    last_layers: 2
-    rank: 8
-    alpha: 16
   dim: 384
   dropout: 0.1
   identity_dim: 128
@@ -53,10 +48,8 @@ model:
     missing_penalty: 1.1
     duplicate_iou: 0.9
 train:
-  epochs: 25  # Base representation training when no initial checkpoint is supplied.
-  matching_epochs: 5
-  matching_margin: 0.1
-  context_warmup_epochs: 4  # Train the base and text LoRA before enabling context.
+  epochs: 25
+  context_warmup_epochs: 4  # Warm up grounding, identity, coarse retrieval and state.
   batch_size: 24
   candidates: 32
   context_batch_size: 64
@@ -84,9 +77,7 @@ train:
     rejection_mining_context_weight: 0.005
 optimizer:
   lr: 0.0001
-  matching_lr: 0.0001
   text_lr: 1.0e-05
-  text_lora_lr: 0.0001
   min_lr_ratio: 0.1
   weight_decay: 0.01
 loss:
@@ -120,7 +111,6 @@ evaluation:
   enabled: true
   every_epochs: 2
   calibration:
-    # Same validation search for the base, matching epoch zero and refinement.
     # Grid order breaks ties; selection never changes training/mining weights.
     coverage_weights: [0.045, 0.0, 0.02, 0.04, 0.06, 0.08, 0.09, 0.12]
     context_weights: [0.02375, 0.0, 0.0025, 0.005, 0.01, 0.0125, 0.015, 0.02, 0.04, 0.1]

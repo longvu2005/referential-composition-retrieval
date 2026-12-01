@@ -98,7 +98,6 @@ class TrainSupervision:
         self.heads = {i: data.gt_head_boxes_by_image.get(i, []) for i in allowed}
         self._ids = {}
         self._supplemental_ids = {}
-        self._retained_ids = {}
         self._saved_count = (0, 0)
         self._prepared = False
         self.cache_file = Path(cache_file) if cache_file is not None else None
@@ -237,36 +236,6 @@ class TrainSupervision:
             padding = 0 if max_people is None else max_people - len(ids)
             result.append([*ids, *([None] * padding)])
         return result
-
-    def matching_ids(self, image_ids, mask, retained):
-        """Align only surviving detections, then put IDs in their visual slots."""
-        rows = []
-        for image_id, valid, keep in zip(
-            image_ids, mask.tolist(), retained.tolist(), strict=True
-        ):
-            ids = self._load_image_ids(image_id, supplemental=True)
-            slots = [slot for slot, used in enumerate(valid) if used]
-            if len(ids) != len(slots):
-                raise ValueError(
-                    "supervision crop count differs from matching features"
-                )
-            ordinals = tuple(i for i, slot in enumerate(slots) if keep[slot])
-            if len(ordinals) != len(slots):
-                key = (image_id, ordinals)
-                if key not in self._retained_ids:
-                    item = self.cache.load_geometry(self.cache.by_id[image_id])
-                    surviving = {"boxes_pixel": item["boxes_pixel"][list(ordinals)]}
-                    heads = self.heads[image_id]
-                    canonical = align_identities(surviving, heads)
-                    self._retained_ids[key] = supplemental_identities(
-                        surviving, heads, canonical
-                    )
-                ids = self._retained_ids[key]
-            row = [None] * len(valid)
-            for ordinal, identity in zip(ordinals, ids, strict=True):
-                row[slots[ordinal]] = identity
-            rows.append(row)
-        return rows
 
 
 def prepare_train_supervision(cfg):

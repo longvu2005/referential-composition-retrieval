@@ -30,13 +30,7 @@ def main(argv=None):
     ):
         command = commands.add_parser(name, parents=[shared])
         if name == "train":
-            initialization = command.add_mutually_exclusive_group()
-            initialization.add_argument(
-                "--init-checkpoint",
-                type=Path,
-                help="Initialize matching refinement from a trained v6/v7 best.pt",
-            )
-            initialization.add_argument(
+            command.add_argument(
                 "--resume",
                 nargs="?",
                 const="auto",
@@ -103,7 +97,7 @@ def main(argv=None):
     if command == "train":
         from rcr.proposed.train import train
 
-        return train(cfg, resume=args.resume, init_checkpoint=args.init_checkpoint)
+        return train(cfg, resume=args.resume)
     if command == "run":
         from rcr.proposed.runner import run_experiment
 

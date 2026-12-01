@@ -29,11 +29,7 @@ from rcr.common.torch_io import save_torch
 from rcr.dataset.audit import negative_exclusions
 from rcr.evaluation.evaluate import selection_metrics
 from rcr.evaluation.provenance import retrieval_metadata
-from rcr.proposed.batch import (
-    build_batch,
-    prepare_matching_batch,
-    prepare_visual_batch,
-)
+from rcr.proposed.batch import build_batch, prepare_visual_batch
 from rcr.proposed.cache.build import (
     cache_paths,
     check_cache_config,
@@ -45,18 +41,9 @@ from rcr.proposed.calibration import (
     save_selection,
     write_calibration,
 )
-from rcr.proposed.contracts import (
-    CALIBRATED_RETRIEVAL_KEYS,
-    SELECTED_RETRIEVAL_KEYS,
-    validate_checkpoint_contract,
-)
+from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS
 from rcr.proposed.identity import IdentityCropSampler, identity_sampling_settings
-from rcr.proposed.losses import (
-    FINE_COUNT_FIELDS,
-    compute_loss,
-    compute_matching_loss,
-    loss_settings,
-)
+from rcr.proposed.losses import FINE_COUNT_FIELDS, compute_loss, loss_settings
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
     QueryTextCache,
@@ -64,7 +51,6 @@ from rcr.proposed.nn.encoders import (
     load_text_encoder_state,
     load_text_modules,
     text_encoder_state,
-    text_lora_settings,
 )
 from rcr.proposed.nn.model import DEFAULT_COARSE_BETA, RCRModel
 from rcr.proposed.prefetch import OrderedPrefetch, VisualStager
@@ -86,7 +72,6 @@ from rcr.proposed.resume import (
     training_lock,
     training_state,
     verify_best,
-    verify_matching_seed,
     verify_resume,
 )
 from rcr.proposed.sampling import (
@@ -98,8 +83,6 @@ from rcr.proposed.sampling import (
 )
 from rcr.proposed.scores import MINING_CONTEXT_WEIGHT
 from rcr.proposed.supervision import TrainSupervision
-
-DEFAULT_TEXT_LORA_LR = 1e-4
 
 
 def _grad_scaler(enabled):
@@ -199,7 +182,7 @@ def _gradient_norm(*modules):
 
 
 def build_optimizer(model, text_encoder, config):
-    """Keep distinct rates for the model, text projection and text adapters."""
+    """Keep distinct learning rates for the model and text projection."""
     groups = [
         {
             "params": [p for p in model.parameters() if p.requires_grad],
@@ -207,18 +190,6 @@ def build_optimizer(model, text_encoder, config):
         },
         {"params": text_encoder.proj.parameters(), "lr": config["text_lr"]},
     ]
-    lora_params = [
-        param
-        for _, param in text_encoder.named_lora_parameters()
-        if param.requires_grad
-    ]
-    if lora_params:
-        groups.append(
-            {
-                "params": lora_params,
-                "lr": config.get("text_lora_lr", DEFAULT_TEXT_LORA_LR),
-            }
-        )
     return torch.optim.AdamW(groups, weight_decay=config["weight_decay"])
 
 
@@ -367,21 +338,12 @@ def _make_checkpoint(
 
 def _training_config(cfg):
     check_clip_config(cfg)
-    lora = text_lora_settings(cfg["model"].get("text_lora"))
-    optimizer = cfg["optimizer"]
-    if lora["enabled"]:
-        lr = optimizer.get("text_lora_lr", DEFAULT_TEXT_LORA_LR)
-        if type(lr) not in (int, float) or not math.isfinite(lr) or lr <= 0:
-            raise ValueError("optimizer.text_lora_lr must be finite and positive")
-        optimizer = {**optimizer, "text_lora_lr": lr}
     cfg = {
         **cfg,
         "loss": loss_settings(cfg["loss"]),
-        "optimizer": optimizer,
         "checkpointing": checkpoint_settings(cfg.get("checkpointing", {})),
         "model": {
             **cfg["model"],
-            "text_lora": lora,
             "fine_matching": matching_settings(cfg["model"].get("fine_matching")),
         },
         "train": {
@@ -432,556 +394,10 @@ def _training_config(cfg):
     return cfg
 
 
-def train(
-    cfg: dict,
-    *,
-    resume: str | Path | None = None,
-    init_checkpoint: str | Path | None = None,
-) -> Path:
-    """Train the single architecture, then refine its identity-or-null matcher.
-
-    A fresh run first learns the base in ``output.dir/base``. Refinement starts
-    from its best post-warmup checkpoint, while ``base/best.pt`` retains the
-    global validation winner. With evaluation disabled, completed ``last.pt``
-    checkpoints pass between stages without claiming validation selection.
-    Each stage has its own optimizer and exact-resume state.
-    """
-    if resume is not None and init_checkpoint is not None:
-        raise ValueError("--resume and --init-checkpoint are mutually exclusive")
-    validate_training_schedule(cfg)
-    cfg = _training_config(deepcopy(cfg))
-    output = Path(cfg["output"]["dir"])
-    with training_lock(output):
-        resumed = None
-        if resume is not None and (output / "last.pt").is_file():
-            path = output / "last.pt" if resume == "auto" else Path(resume)
-            resumed = load_resume(path, output)
-            if resumed["config"]["train"].get("stage") != "matching":
-                raise ValueError("the main run must contain matching-stage progress")
-            initial = resumed
-            initial_path = path
-        else:
-            require_new_run(output)
-            if init_checkpoint is not None:
-                initial_path = Path(init_checkpoint)
-            else:
-                base_cfg = deepcopy(cfg)
-                base_cfg["output"]["dir"] = str(output / "base")
-                base_cfg["train"]["stage"] = "base"
-                base_resume = resume
-                if resume is not None and resume != "auto":
-                    expected = output / "base" / "last.pt"
-                    if Path(resume).resolve() != expected.resolve():
-                        raise ValueError("resume requires the base or matching last.pt")
-                initial_path = _train_base(base_cfg, resume=base_resume)
-                status_path = output / "base" / "training_status.json"
-                status = json.loads(status_path.read_text(encoding="utf-8"))
-                if not status["complete"] or status["reason"] == "interrupted":
-                    return initial_path
-                if cfg.get("evaluation", {}).get("enabled", False):
-                    initial_path = output / "base" / "matching_seed.pt"
-                    if not initial_path.is_file():
-                        raise RuntimeError(
-                            "base training did not produce a post-warmup matching seed"
-                        )
-            initial = torch.load(initial_path, map_location="cpu", weights_only=True)
-        matching_cfg = _matching_config(
-            cfg,
-            initial,
-            initial_path,
-            resuming=resumed is not None,
-            allow_unselected=init_checkpoint is not None
-            or not cfg.get("evaluation", {}).get("enabled", False),
-        )
-        return _train_matching(matching_cfg, output, resumed, initial, initial_path)
-
-
-def _matching_config(
-    cfg, initial, initial_path, resuming=False, *, allow_unselected=False
-):
-    """Inherit the source model/scoring contract; retain the current data paths."""
-    architecture = validate_checkpoint_contract(initial)
-    if initial.get("binding_shared") is not False:
-        raise ValueError("matching initialization requires a base after context warmup")
-    source = initial["config"]
-    check_clip_config(source)
-    if source["image_encoder"]["revision"] != cfg["image_encoder"]["revision"]:
-        raise ValueError("initial checkpoint and configured CLIP revisions differ")
-    result = deepcopy(cfg)
-    result["model"] = deepcopy(source["model"])
-    result["model"]["fine_matching"] = matching_settings(
-        source["model"].get("fine_matching")
-    )
-    if result["model"].get("context_person_tokens") is not True:
-        raise ValueError(
-            "matching initialization requires native person context tokens"
-        )
-    source_retrieval = retrieval_settings(
-        source["retrieval"], source["model"].get("coarse_beta", DEFAULT_COARSE_BETA)
-    )
-    for key in SELECTED_RETRIEVAL_KEYS:
-        result["retrieval"][key] = source_retrieval[key]
-    # Training config keeps the source coefficients; calibration never feeds back
-    # into training. Only use best_* when they describe these exact initial weights.
-    # A matching resume already stores its initial reference in its config.
-    if not resuming:
-        selected = initial.get("best_epoch") == initial.get("epoch") and all(
-            initial.get(f"best_{key}") is not None for key in CALIBRATED_RETRIEVAL_KEYS
-        )
-        if selected:
-            for key in CALIBRATED_RETRIEVAL_KEYS:
-                result["retrieval"][key] = initial[f"best_{key}"]
-        elif not allow_unselected:
-            raise ValueError("initial checkpoint lacks selection for its own epoch")
-    result["retrieval"] = retrieval_settings(
-        result["retrieval"], result["model"].get("coarse_beta", DEFAULT_COARSE_BETA)
-    )
-    if (
-        initial.get("state_supervised_pairs", 0) <= 0
-        and result["retrieval"]["coarse_beta"] != 0
-    ):
-        raise ValueError("initial checkpoint has no supervised state branch")
-    result["train"].update(
-        stage="matching",
-        epochs=result["train"].get("matching_epochs", 5),
-        context_warmup_epochs=0,
-        amp=False,
-    )
-    # Keep the user's validation cadence and full grid for epoch zero and every
-    # evaluated matching epoch. Coefficients and model weights are selected jointly.
-    result["matching_initialization"] = (
-        deepcopy(source["matching_initialization"])
-        if resuming
-        else {
-            "checkpoint": str(initial_path.resolve()),
-            "sha256": sha256_file(initial_path),
-            "architecture_version": architecture,
-            "epoch": initial["epoch"],
-        }
-    )
-    validate_training_schedule(result)
-    return result
-
-
-def _check_initial_cache(initial, cache):
-    """Reject shape/provenance drift before a warm-start can update weights."""
-    from rcr.proposed.cache.native import checkpoint_native_metadata
-
-    for key in ("cache_id", "scene_cache_id", "detection_cache_id"):
-        if initial.get(key) != getattr(cache, key):
-            raise ValueError(f"initial checkpoint {key} differs from the current cache")
-    if cache.encoder_metadata != initial.get("encoder_metadata"):
-        raise ValueError("initial checkpoint encoder metadata differs from the cache")
-    if cache.native.metadata != checkpoint_native_metadata(initial.get("native_cache")):
-        raise ValueError("initial checkpoint native FAFA cache differs")
-    expected = (
-        initial["input_dim"],
-        initial["person_input_dim"],
-        initial["global_dim"],
-        initial["native_input_dim"],
-    )
-    actual = (cache.scene_dim, cache.person_dim, cache.global_dim, cache.native.dim)
-    if actual != expected:
-        raise ValueError("initial checkpoint feature dimensions differ from the cache")
-
-
-def _train_matching(cfg, output, resumed, initial, initial_path):
-    """Optimize only the copied matcher, keeping every baseline module fixed."""
-    seed = cfg["train"]["seed"]
-    seed_everything(seed, deterministic=cfg["runtime"].get("deterministic", True))
-    device = resolve_device(cfg)
-    cache_paths(cfg)
-    data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
-    train_samples, val_samples = (
-        split_samples(data, "train"),
-        split_samples(data, "val"),
-    )
-    evaluation = cfg.get("evaluation", {"enabled": False})
-    evaluate = evaluation.get("enabled", False)
-    if not train_samples or (evaluate and not val_samples):
-        raise ValueError(
-            "matching requires a nonempty train split and, when enabled, val split"
-        )
-    cache = GalleryCache(**gallery_cache_options(cfg))
-    check_cache_config(cache, cfg)
-    cache.validate_gallery(data.gallery_ids)
-    if evaluate:
-        cache.validate_samples(inference_samples(val_samples))
-    check_query_text_config(cache, cfg)
-    _check_initial_cache(initial, cache)
-    signature = resume_signature(cfg, data, cache, device, False)
-    progress = TrainingProgress(state_pairs_seen=initial["state_supervised_pairs"])
-    if resumed is not None:
-        progress = verify_resume(resumed, signature)
-        verify_best(output, progress)
-        cleanup_validation_caches(output, progress)
-        if progress.phase == "epoch_end" and progress.epoch == cfg["train"]["epochs"]:
-            restore_rng(resumed["training_state"]["rng"])
-            write_json(
-                output / "training_status.json",
-                {
-                    "stage": "matching",
-                    "epoch": progress.epoch,
-                    "phase": progress.phase,
-                    "next_batch": progress.next_batch,
-                    "global_step": progress.global_step,
-                    "complete": True,
-                    "reason": "completed",
-                },
-            )
-            return output / (
-                "best.pt" if progress.best["epoch"] is not None else "last.pt"
-            )
-
-    model_cfg, cache_cfg = cfg["model"], cfg.get("cache", {})
-    tokenizer_source = (
-        output / "tokenizer"
-        if resumed is not None
-        else initial_path.parent / "tokenizer"
-    )
-    tokenizer, text_encoder = load_text_modules(
-        model_cfg["text_model"],
-        initial["dim"],
-        device,
-        revision=initial.get("text_model_revision"),
-        tokenizer_source=tokenizer_source,
-        cache_mib=cache_cfg.get("text_lru_mib", 0),
-        lora=text_lora_settings(model_cfg.get("text_lora")),
-        train_amp=False,
-    )
-    load_text_encoder_state(text_encoder, tokenizer, initial["text_encoder"])
-    if text_encoder.global_dim != cache.global_dim:
-        raise ValueError("CLIP image/text global dimensions differ")
-    model = RCRModel.from_config(
-        model_cfg,
-        input_dim=initial["input_dim"],
-        person_input_dim=initial["person_input_dim"],
-        native_input_dim=initial["native_input_dim"],
-        global_dim=initial["global_dim"],
-        max_subjects=initial["model"]["composition.role.weight"].shape[0],
-        shared_binding=False,
-    ).to(device)
-    model.load_initial_weights(initial["model"], initial["architecture_version"])
-    model.requires_grad_(False).eval()
-    model.matching_head.requires_grad_(True).train()
-    text_encoder.requires_grad_(False).eval()
-    text_cache = QueryTextCache(tokenizer)
-    text_cache.prepare(val_samples if evaluate else [])
-    cfg = {**cfg, "clip_text_stats": dict(text_cache.stats)}
-    optimizer = torch.optim.AdamW(
-        model.matching_head.parameters(),
-        lr=cfg["optimizer"].get("matching_lr", 1e-4),
-        weight_decay=cfg["optimizer"]["weight_decay"],
-    )
-    scaler = _grad_scaler(False)
-    if resumed is not None:
-        optimizer.load_state_dict(resumed["training_state"]["optimizer"])
-        scaler.load_state_dict(resumed["training_state"]["scaler"])
-    else:
-        atomic_write_text(output / "history.jsonl", "")
-        tokenizer.save_pretrained(output / "tokenizer")
-    write_json(
-        output / "runtime.json",
-        {**signature["runtime"], "seed": seed, "stage": "matching"},
-    )
-    supervision = TrainSupervision(
-        data, cache, cache_file=cache_cfg.get("supervision_cache")
-    )
-    supervision.prepare(train_samples, all_train=True, supplemental=True)
-    sampling = cfg["train"]["sampling"]
-    gallery = split_image_ids(data, "train")
-    identity_pools, partial_pools = annotation_candidate_pools(
-        data, train_samples, gallery, include_partial=True
-    )
-    candidate_index = CandidateIndex(
-        train_samples,
-        gallery,
-        identity_pools,
-        negative_exclusions(train_samples),
-        partial_pools=partial_pools,
-    )
-    write_json(
-        output / "training_data.json",
-        {
-            "stage": "matching",
-            "queries": len(train_samples),
-            "gallery": len(gallery),
-            "sampling": {
-                key: sampling[key]
-                for key in (
-                    "positives_per_query",
-                    "identity_fraction",
-                    "partial_id_quota",
-                )
-            },
-            "mining": "none; train-only annotation pools for identity correspondence",
-            "supervision": "train-only conservative identity-or-null correspondence",
-            "initialization": cfg["matching_initialization"],
-        },
-    )
-    run = _wandb_run(cfg, output, cache, len(train_samples), len(val_samples), progress)
-    epochs = cfg["train"]["epochs"]
-    every_steps = cfg["checkpointing"]["every_steps"]
-    base_lr = cfg["optimizer"].get("matching_lr", 1e-4)
-    minimum = cfg["optimizer"].get("min_lr_ratio", 0.1)
-
-    def checkpoint(validation=None):
-        return _make_checkpoint(
-            epoch=progress.epoch,
-            model=model,
-            text_encoder=text_encoder,
-            tokenizer=tokenizer,
-            cfg=cfg,
-            cache=cache,
-            dim=initial["dim"],
-            scene_dim=cache.scene_dim,
-            person_dim=cache.person_dim,
-            best=progress.best,
-            state_pairs=progress.state_pairs_seen,
-            validation=validation,
-        )
-
-    def save_last(*, reason="running"):
-        saved = checkpoint()
-        saved["training_state"] = training_state(progress, optimizer, scaler, signature)
-        save_torch(saved, output / "last.pt")
-        status = {
-            "stage": "matching",
-            "epoch": progress.epoch,
-            "phase": progress.phase,
-            "next_batch": progress.next_batch,
-            "global_step": progress.global_step,
-            "complete": progress.phase == "epoch_end" and progress.epoch == epochs,
-            "reason": reason,
-        }
-        write_json(output / "training_status.json", status)
-        print("RCR_CHECKPOINT " + json.dumps(status), flush=True)
-
-    def evaluate_and_select():
-        selection = _evaluate(
-            val_samples,
-            data,
-            cache,
-            tokenizer,
-            text_encoder,
-            text_cache,
-            model,
-            device,
-            cfg,
-            progress.epoch,
-            output,
-            state_trained=bool(progress.state_pairs_seen),
-        )
-        metrics = {
-            **selection_metrics(selection.metrics),
-            **{key: selection.best[key] for key in CALIBRATED_RETRIEVAL_KEYS},
-            "calibration_reference_score": selection.rows[0]["checkpoint_score"],
-            "calibration_candidates": len(selection.rows),
-            "id_map": float(selection.metrics["overall"]["id_map"]),
-            **{
-                f"full_map_{case.lower()}": float(row["full_map"])
-                for case, row in selection.metrics["by_case"].items()
-                if row["num_queries"]
-            },
-        }
-        if (
-            progress.best["score"] is None
-            or metrics["checkpoint_score"] > progress.best["score"]
-        ):
-            progress.best = {
-                "epoch": progress.epoch,
-                "full_map": metrics["full_map"],
-                "macro_full_map": metrics["macro_full_map"],
-                "score": metrics["checkpoint_score"],
-                **{key: selection.best[key] for key in CALIBRATED_RETRIEVAL_KEYS},
-            }
-            saved = checkpoint(selection.best)
-            best_path = output / "best.pt"
-            save_torch(saved, best_path)
-            selected_cfg = {
-                **cfg,
-                "split": "val",
-                "retrieval": {
-                    **cfg["retrieval"],
-                    **{key: selection.best[key] for key in CALIBRATED_RETRIEVAL_KEYS},
-                },
-            }
-            selection.output["provenance"] = retrieval_metadata(
-                data,
-                selected_cfg,
-                selection.output,
-                saved,
-                checkpoint_sha256=sha256_file(best_path),
-                device=device,
-                elapsed_seconds=selection.output["provenance"]["elapsed_seconds"],
-            )
-            save_selection(output, selection, selected_cfg, epoch=progress.epoch)
-        return metrics
-
-    with TrainingControl(run) as control:
-        if resumed is not None:
-            restore_history(output, progress)
-            restore_rng(resumed["training_state"]["rng"])
-        else:
-            save_last()
-        save_config(output / "config.yaml", cfg)
-        # Keep epoch zero eligible: refinement never silently replaces a better
-        # source model with a worse trained matcher on the current validation set.
-        if evaluate and progress.best["epoch"] is None:
-            baseline = evaluate_and_select()
-            write_json(output / "matching_baseline.json", baseline)
-            save_last()
-            (output / "evaluation" / "epoch_000" / "pending_validation.pt").unlink(
-                missing_ok=True
-            )
-        first_epoch = progress.epoch + (progress.phase == "epoch_end")
-        for epoch in range(first_epoch, epochs + 1):
-            resuming_epoch = progress.epoch == epoch and progress.phase != "epoch_end"
-            generator = derived_generator(seed, "matching_sampling", epoch)
-            batches = training_batches(
-                train_samples,
-                cfg["train"]["batch_size"],
-                generator,
-                case_balanced=cfg["train"].get("case_balanced", True),
-            )
-            plan = [[row["sample_id"] for row in rows] for rows in batches]
-            if resuming_epoch:
-                if progress.batches != plan:
-                    raise ValueError("matching resume batch plan differs")
-                generator.set_state(progress.sampling_rng)
-            else:
-                progress.epoch, progress.phase, progress.next_batch = epoch, "train", 0
-                progress.batches, progress.totals = plan, {}
-                progress.sampling_rng = generator.get_state()
-            fraction = (epoch - 1) / max(1, epochs - 1)
-            optimizer.param_groups[0]["lr"] = base_lr * (
-                minimum + (1 - minimum) * (1 + math.cos(math.pi * fraction)) / 2
-            )
-            # eval() is essential: frozen grounding/context dropout must stay off.
-            model.eval()
-            model.matching_head.train()
-            text_encoder.eval()
-            if control.stopping:
-                save_last(reason="interrupted")
-                return output / (
-                    "best.pt" if progress.best["epoch"] is not None else "last.pt"
-                )
-            for batch_index in tqdm(
-                range(progress.next_batch, len(batches)),
-                desc=f"matching {epoch}/{epochs}",
-            ):
-                rows = batches[batch_index]
-                sampled = sample_candidates(
-                    rows,
-                    cfg["train"]["candidates"],
-                    generator,
-                    index=candidate_index,
-                    positives_per_query=sampling["positives_per_query"],
-                    identity_fraction=sampling["identity_fraction"],
-                    partial_id_quota=sampling["partial_id_quota"],
-                )
-                batch = prepare_matching_batch(
-                    rows,
-                    sampled.images,
-                    cache,
-                    supervision=supervision,
-                    duplicate_iou=model.fine_matching["duplicate_iou"],
-                )
-                optimizer.zero_grad(set_to_none=True)
-                loss, parts = compute_matching_loss(
-                    model, batch, margin=cfg["train"].get("matching_margin", 0.1)
-                )
-                if not torch.isfinite(loss).item():
-                    raise FloatingPointError("non-finite matching loss")
-                values = {
-                    key: float(value.detach().cpu())
-                    if isinstance(value, torch.Tensor)
-                    else float(value)
-                    for key, value in parts.items()
-                }
-                if values["matching_trainable_rows"] > 0:
-                    loss.backward()
-                    if any(
-                        parameter.grad is not None
-                        and not torch.isfinite(parameter.grad).all().item()
-                        for parameter in model.matching_head.parameters()
-                    ):
-                        raise FloatingPointError("non-finite matching gradient")
-                    optimizer.step()
-                    progress.global_step += 1
-                for key, value in values.items():
-                    increment = value * len(rows) if key == "matching" else value
-                    progress.totals[key] = progress.totals.get(key, 0.0) + increment
-                progress.next_batch = batch_index + 1
-                progress.sampling_rng = generator.get_state()
-                last_batch = progress.next_batch == len(batches)
-                if last_batch:
-                    progress.phase = "validation"
-                if (
-                    last_batch
-                    or progress.next_batch % every_steps == 0
-                    or control.stopping
-                ):
-                    save_last(reason="interrupted" if control.stopping else "running")
-                if control.stopping:
-                    return output / (
-                        "best.pt" if progress.best["epoch"] is not None else "last.pt"
-                    )
-            if progress.totals.get("matching_trainable_rows", 0) == 0:
-                raise RuntimeError(
-                    "no trainable matching rows; inspect crop supervision"
-                )
-            should_evaluate = evaluate and (
-                epoch % evaluation["every_epochs"] == 0 or epoch == epochs
-            )
-            metrics = evaluate_and_select() if should_evaluate else {}
-            epoch_log = {
-                "epoch": epoch,
-                "phase": "matching",
-                "matching_lr": optimizer.param_groups[0]["lr"],
-                **{
-                    f"train_{key}": value / len(train_samples)
-                    if key == "matching"
-                    else value
-                    for key, value in progress.totals.items()
-                },
-                **{f"val_{key}": value for key, value in metrics.items()},
-            }
-            progress.history.append(epoch_log)
-            progress.phase = "epoch_end"
-            restore_history(output, progress)
-            if run is not None:
-                run.log(
-                    {
-                        "epoch": epoch,
-                        "global_step": progress.global_step,
-                        **{
-                            f"epoch/{key}": value
-                            for key, value in epoch_log.items()
-                            if key != "phase"
-                        },
-                    }
-                )
-                if progress.best["epoch"] is not None:
-                    run.summary["best_epoch"] = progress.best["epoch"]
-                    run.summary["best_val_full_map"] = progress.best["full_map"]
-                    run.summary["best_val_macro_full_map"] = progress.best[
-                        "macro_full_map"
-                    ]
-                    run.summary["best_val_checkpoint_score"] = progress.best["score"]
-                    for key in CALIBRATED_RETRIEVAL_KEYS:
-                        run.summary[f"best_{key}"] = progress.best[key]
-            save_last(reason="interrupted" if control.stopping else "running")
-            cleanup_validation_caches(output, progress)
-            if control.stopping:
-                break
-    return output / ("best.pt" if progress.best["epoch"] is not None else "last.pt")
-
-
-def _train_base(cfg: dict, *, resume: str | Path | None = None) -> Path:
+def train(cfg: dict, *, resume: str | Path | None = None) -> Path:
     """Train on ``train`` and select ``best.pt`` by calibrated validation mAP."""
     validate_training_schedule(cfg)
-    cfg = _training_config(cfg)
+    cfg = _training_config(deepcopy(cfg))
     output = Path(cfg["output"]["dir"])
     checkpoint = None
     if resume is not None:
@@ -1042,14 +458,12 @@ def _train(cfg, output, resumed):
     if resumed is not None:
         progress = verify_resume(resumed, signature)
         verify_best(output, progress)
-        verify_matching_seed(output, progress)
         cleanup_validation_caches(output, progress)
         if progress.phase == "epoch_end" and progress.epoch == cfg["train"]["epochs"]:
             restore_rng(resumed["training_state"]["rng"])
             write_json(
                 output / "training_status.json",
                 {
-                    "stage": "base",
                     "epoch": progress.epoch,
                     "phase": progress.phase,
                     "next_batch": progress.next_batch,
@@ -1115,7 +529,6 @@ def _train(cfg, output, resumed):
     scene, people, *_ = cache.load(torch.tensor([0]))
     scene_dim, person_dim = scene.shape[-1], people.shape[-1]
     model_cfg = cfg["model"]
-    use_text_lora = model_cfg["text_lora"]["enabled"]
     dim = model_cfg.get("dim", scene_dim)
     tokenizer, text_encoder = load_text_modules(
         model_cfg["text_model"],
@@ -1123,8 +536,6 @@ def _train(cfg, output, resumed):
         device,
         revision=cfg["image_encoder"]["revision"],
         cache_mib=cache_cfg.get("text_lru_mib", 0),
-        lora=model_cfg["text_lora"],
-        train_amp=amp,
         **({"tokenizer_source": output / "tokenizer"} if resumed is not None else {}),
     )
     if text_encoder.global_dim != cache.global_dim:
@@ -1198,7 +609,7 @@ def _train(cfg, output, resumed):
     every_steps = cfg["checkpointing"]["every_steps"]
     prefetch = bool(cfg["train"].get("prefetch_batches", 0))
 
-    def make_checkpoint(validation=None, *, best=None):
+    def make_checkpoint(validation=None):
         return _make_checkpoint(
             epoch=progress.epoch,
             model=model,
@@ -1209,7 +620,7 @@ def _train(cfg, output, resumed):
             dim=dim,
             scene_dim=scene_dim,
             person_dim=person_dim,
-            best=progress.best if best is None else best,
+            best=progress.best,
             state_pairs=progress.state_pairs_seen + progress.state_pairs_epoch,
             validation=validation,
         )
@@ -1639,17 +1050,12 @@ def _train(cfg, output, resumed):
                         "model": _gradient_norm(model),
                         "text": _gradient_norm(text_encoder.proj),
                     }
-                    if use_text_lora:
-                        norms["text_lora"] = _gradient_norm(text_encoder.backbone)
                     gradient_norms = {
                         key: value.item()
                         for key, value in checks.cpu_values(norms).items()
                     }
                 scaler.step(optimizer)
                 scaler.update()
-                # Base training preserves the original identity matching exactly.
-                # The independent head is optimized only in the refinement stage.
-                model.initialize_matching_head()
 
                 if fine_counts is not None:
                     _record_fine_counts(progress.fine_case_totals, rows, fine_counts)
@@ -1672,11 +1078,6 @@ def _train(cfg, output, resumed):
                             },
                             "train/model_lr": optimizer.param_groups[0]["lr"],
                             "train/text_lr": optimizer.param_groups[1]["lr"],
-                            **(
-                                {"train/text_lora_lr": optimizer.param_groups[2]["lr"]}
-                                if use_text_lora
-                                else {}
-                            ),
                             "train/context_weight": epoch_loss["context_weight"],
                             "train/context_rejection_weight": epoch_loss[
                                 "context_rejection_weight"
@@ -1715,11 +1116,6 @@ def _train(cfg, output, resumed):
                 "context_rejection_weight": epoch_loss["context_rejection_weight"],
                 "model_lr": optimizer.param_groups[0]["lr"],
                 "text_lr": optimizer.param_groups[1]["lr"],
-                **(
-                    {"text_lora_lr": optimizer.param_groups[2]["lr"]}
-                    if use_text_lora
-                    else {}
-                ),
                 **{
                     f"train_{name}": value / len(train_samples)
                     for name, value in totals.items()
@@ -1730,7 +1126,6 @@ def _train(cfg, output, resumed):
             }
             optimizer.zero_grad(set_to_none=True)
             is_best = False
-            is_matching_seed = False
             validation = None
             should_evaluate = evaluation.get("enabled", False) and (
                 epoch % evaluation["every_epochs"] == 0 or epoch == epochs
@@ -1775,25 +1170,18 @@ def _train(cfg, output, resumed):
                 epoch_log.update(
                     {f"val_{key}": value for key, value in metrics.items()}
                 )
-                candidate = {
-                    "epoch": epoch,
-                    "full_map": metrics["full_map"],
-                    "macro_full_map": metrics["macro_full_map"],
-                    "score": metrics["checkpoint_score"],
-                    **{key: metrics[key] for key in CALIBRATED_RETRIEVAL_KEYS},
-                }
                 if (
                     progress.best["score"] is None
                     or metrics["checkpoint_score"] > progress.best["score"]
                 ):
-                    progress.best = dict(candidate)
+                    progress.best = {
+                        "epoch": epoch,
+                        "full_map": metrics["full_map"],
+                        "macro_full_map": metrics["macro_full_map"],
+                        "score": metrics["checkpoint_score"],
+                        **{key: metrics[key] for key in CALIBRATED_RETRIEVAL_KEYS},
+                    }
                     is_best = True
-                if epoch > warmup_epochs and (
-                    progress.matching_seed is None
-                    or metrics["checkpoint_score"] > progress.matching_seed["score"]
-                ):
-                    progress.matching_seed = dict(candidate)
-                    is_matching_seed = True
                 print(
                     f"epoch {epoch}: calibrated val "
                     f"Full-mAP={metrics['full_map']:.4f}, "
@@ -1809,20 +1197,6 @@ def _train(cfg, output, resumed):
             progress.state_pairs_epoch = 0
             progress.phase = "epoch_end"
             progress.history.append(epoch_log)
-            if is_matching_seed:
-                seed_path = output / "matching_seed.pt"
-                save_torch(
-                    make_checkpoint(validation.best, best=progress.matching_seed),
-                    seed_path,
-                )
-                write_json(
-                    output / "matching_seed.json",
-                    {
-                        **progress.matching_seed,
-                        "checkpoint_sha256": sha256_file(seed_path),
-                        "selection": "best calibrated validation after context warmup",
-                    },
-                )
             if is_best:
                 best_path = output / "best.pt"
                 checkpoint = make_checkpoint(validation.best)
@@ -1864,11 +1238,6 @@ def _train(cfg, output, resumed):
                     "epoch/warmup": in_warmup,
                     "epoch/model_lr": epoch_log["model_lr"],
                     "epoch/text_lr": epoch_log["text_lr"],
-                    **(
-                        {"epoch/text_lora_lr": epoch_log["text_lora_lr"]}
-                        if use_text_lora
-                        else {}
-                    ),
                     **{f"epoch/{name}": epoch_log[f"train_{name}"] for name in totals},
                     **{f"epoch/{name}": value for name, value in crop_totals.items()},
                     **{

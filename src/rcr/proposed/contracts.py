@@ -1,7 +1,8 @@
 """Checkpoint names and validation selection fields; no model runtime imports."""
 
-ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v7"
+ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v8"
 BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
+LEGACY_MATCHING_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v7"
 
 DEFAULT_OWNER_MODE = "crop_log_softmax"
 OWNER_MODES = (DEFAULT_OWNER_MODE,)
@@ -27,19 +28,34 @@ SELECTED_RETRIEVAL_KEYS = (
 
 
 def validate_checkpoint_contract(checkpoint: dict) -> str:
-    """Allow v6 import only when copying its metric preserves the scorer.
+    """Accept the current contract and check legacy inference settings.
 
-    Older defaults were raw-logit ownership and penalized pooling. Resolving a
-    missing v6 setting with today's defaults would silently change the method.
-    Current checkpoints use the single v7 architecture; no legacy scorer runs.
+    A missing v6 owner or pooling setting had different defaults. Retrieval
+    also checks that legacy model weights can use the shared identity head.
     """
     architecture = checkpoint.get("architecture_version")
-    if architecture not in (BASELINE_ARCHITECTURE_VERSION, ARCHITECTURE_VERSION):
+    if architecture not in (
+        ARCHITECTURE_VERSION,
+        BASELINE_ARCHITECTURE_VERSION,
+        LEGACY_MATCHING_ARCHITECTURE_VERSION,
+    ):
         raise ValueError(
-            "checkpoint requires the v6 baseline or current matching architecture"
+            "unsupported checkpoint architecture. Train with configs/proposed.yaml."
+        )
+    config = checkpoint["config"]
+    text_lora = config["model"].get("text_lora")
+    if "lora" in checkpoint["text_encoder"] or (
+        text_lora is not None
+        and (
+            not isinstance(text_lora, dict)
+            or text_lora.get("enabled", False) is not False
+        )
+    ):
+        raise ValueError(
+            "checkpoint requires CLIP LoRA adapters. Use the original code to "
+            "reproduce its rankings or train a new checkpoint."
         )
     if architecture == BASELINE_ARCHITECTURE_VERSION:
-        config = checkpoint["config"]
         matching = config.get("model", {}).get("fine_matching") or {}
         if matching.get("owner_mode") != DEFAULT_OWNER_MODE:
             raise ValueError(

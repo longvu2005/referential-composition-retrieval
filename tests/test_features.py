@@ -33,7 +33,6 @@ from rcr.proposed.nn.encoders import (
     text_encoder_state,
 )
 from tests.helpers import TextBackbone, Tokenizer, _sample
-from tools.profile_gpu import TransferAudit
 
 # Independent scene cache.
 
@@ -147,7 +146,6 @@ def test_native_text_eot_survives_padding_caching_and_context_projection():
     assert not native.requires_grad
 
 
-@pytest.mark.parametrize("cache_mib", [0, 1])
 @pytest.mark.parametrize(
     "device",
     [
@@ -160,159 +158,7 @@ def test_native_text_eot_survives_padding_caching_and_context_projection():
         ),
     ],
 )
-def test_lora_text_keeps_native_padding_and_reuses_only_frozen_states(
-    cache_mib, device
-):
-    backbone = CLIPTextModelWithProjection(
-        CLIPTextConfig(
-            vocab_size=32,
-            hidden_size=16,
-            intermediate_size=32,
-            projection_dim=8,
-            num_hidden_layers=3,
-            num_attention_heads=2,
-            max_position_embeddings=77,
-            eos_token_id=31,
-        )
-    )
-    rng = torch.get_rng_state()
-    frozen = TextEncoder(copy.deepcopy(backbone), dim=6).to(device).eval()
-    after_projection = torch.get_rng_state()
-    torch.set_rng_state(rng)
-    lora = {"enabled": True, "rank": 4}
-    adapted = TextEncoder(backbone, dim=6, cache_mib=cache_mib, lora=lora).to(device)
-    assert torch.equal(torch.get_rng_state(), after_projection)
-    adapters = dict(adapted.named_lora_parameters())
-    assert len(adapters) == 8
-    assert all(".layers.1." in key or ".layers.2." in key for key in adapters)
-    assert all(".q_proj." in key or ".v_proj." in key for key in adapters)
-    ids = torch.tensor([[1, 4, 31, 31, 31], [1, 5, 6, 7, 31], [0, 1, 0, 6, 31]])
-    mask = torch.tensor([[1, 1, 1, 0, 0], [1, 1, 1, 1, 1], [0, 1, 0, 1, 1]])
-    valid = mask.bool().to(device)
-    with torch.inference_mode():
-        ctx, _, expected = frozen(ids, mask)
-        context, actual_mask, initial = adapted.eval()(ids, mask)
-        torch.testing.assert_close(initial, expected)
-        torch.testing.assert_close(context[valid], ctx[valid])
-        assert torch.equal(actual_mask, valid)
-
-    prefix_calls = []
-    with backbone.text_model.encoder.layers[0].register_forward_hook(
-        lambda *args: prefix_calls.append(True)
-    ):
-        adapted.train()
-        optimizer = torch.optim.AdamW(adapters.values(), lr=1e-2)
-        for _ in range(2):
-            optimizer.zero_grad(set_to_none=True)
-            with TransferAudit() as audit:
-                context, _, pooled = adapted(ids, mask)
-            (context[valid].square().mean() + pooled.square().mean()).backward()
-            optimizer.step()
-            if device == "cuda" and cache_mib:
-                assert audit.counts["cuda_to_cpu"] == 0
-                assert audit.counts["cuda_scalar_reads"] == 0
-        assert len(prefix_calls) == (0 if cache_mib else 2 * len(ids))
-    assert all(p.grad is not None and p.grad.norm() > 0 for p in adapters.values())
-    assert all(p.grad is None for p in backbone.parameters() if not p.requires_grad)
-    with torch.inference_mode():
-        _, _, learned = adapted.eval()(ids, mask)
-        assert not torch.allclose(learned, initial)
-        # Reuse the cached right-padded prefix with a shorter batch width.
-        torch.testing.assert_close(adapted(ids[:1, :3], mask[:1, :3])[2], learned[:1])
-    state = text_encoder_state(adapted, None)
-    assert state["lora"]["weights"].keys() == adapters.keys()
-    restored = TextEncoder(copy.deepcopy(frozen.backbone).cpu(), dim=6, lora=lora)
-    load_text_encoder_state(restored, None, state)
-    with torch.inference_mode():
-        torch.testing.assert_close(restored.to(device).eval()(ids, mask)[2], learned)
-    with pytest.raises(ValueError, match="LoRA settings"):
-        load_text_encoder_state(restored, None, text_encoder_state(frozen, None))
-    with pytest.raises(ValueError, match="disabled"):
-        load_text_encoder_state(frozen, None, state)
-
-
-def test_frozen_lora_survives_matching_checkpoint_roundtrip(tmp_path):
-    from rcr.proposed.contracts import ARCHITECTURE_VERSION
-    from rcr.proposed.nn.model import RCRModel
-
-    torch.manual_seed(127)
-    backbone = CLIPTextModelWithProjection(
-        CLIPTextConfig(
-            vocab_size=32,
-            hidden_size=16,
-            intermediate_size=32,
-            projection_dim=8,
-            num_hidden_layers=3,
-            num_attention_heads=2,
-            max_position_embeddings=77,
-            eos_token_id=31,
-        )
-    )
-    lora = {"enabled": True, "rank": 4}
-    encoder = TextEncoder(copy.deepcopy(backbone), dim=8, lora=lora).eval()
-    with torch.no_grad():
-        for name, parameter in encoder.named_lora_parameters():
-            if name.endswith("lora_b"):
-                parameter.normal_(std=0.1)
-    encoder.requires_grad_(False)
-    ids = torch.tensor([[1, 4, 31], [1, 7, 31]])
-    mask = torch.ones_like(ids)
-    with torch.inference_mode():
-        expected_text = encoder(ids, mask)
-
-    model = RCRModel(dim=8, identity_dim=6, num_heads=2).eval()
-    model.requires_grad_(False)
-    model.matching_head.requires_grad_(True)
-    original_coarse = copy.deepcopy(model.identity_head.state_dict())
-    people = torch.randn(2, 3, 8)
-    optimizer = torch.optim.SGD(model.matching_head.parameters(), lr=0.1)
-    model.encode_matching(people)[..., 0].sum().backward()
-    optimizer.step()
-    assert any(
-        not torch.equal(value, original_coarse[key])
-        for key, value in model.matching_head.state_dict().items()
-    )
-    saved_text = text_encoder_state(encoder, None)
-    assert len(saved_text["lora"]["weights"]) == 8
-    path = tmp_path / "matching.pt"
-    torch.save(
-        {
-            "architecture_version": ARCHITECTURE_VERSION,
-            "model": model.state_dict(),
-            "text_encoder": saved_text,
-        },
-        path,
-    )
-    saved = torch.load(path, weights_only=True)
-    restored = RCRModel(dim=8, identity_dim=6, num_heads=2).eval()
-    restored.load_initial_weights(saved["model"], saved["architecture_version"])
-    for key, value in model.state_dict().items():
-        torch.testing.assert_close(restored.state_dict()[key], value, rtol=0, atol=0)
-    for frozen in (False, True):
-        restored_text = TextEncoder(copy.deepcopy(backbone), dim=8, lora=lora).eval()
-        if frozen:
-            restored_text.requires_grad_(False)
-        load_text_encoder_state(restored_text, None, saved["text_encoder"])
-        with torch.inference_mode():
-            actual_text = restored_text(ids, mask)
-        for actual, expected in zip(actual_text, expected_text, strict=True):
-            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-
-
-@pytest.mark.parametrize("use_lora", [False, True])
-@pytest.mark.parametrize(
-    "device",
-    [
-        "cpu",
-        pytest.param(
-            "cuda",
-            marks=pytest.mark.skipif(
-                not torch.cuda.is_available(), reason="CUDA is unavailable"
-            ),
-        ),
-    ],
-)
-def test_frozen_text_extraction_is_independent_of_validation_cache(use_lora, device):
+def test_frozen_text_extraction_is_independent_of_validation_cache(device):
     backbone = CLIPTextModelWithProjection(
         CLIPTextConfig(
             vocab_size=32,
@@ -324,10 +170,11 @@ def test_frozen_text_extraction_is_independent_of_validation_cache(use_lora, dev
             eos_token_id=31,
         )
     )
-    lora = {"enabled": use_lora, "last_layers": 1}
-    uncached = TextEncoder(copy.deepcopy(backbone), dim=6, lora=lora).to(device)
-    encoder = TextEncoder(backbone, dim=6, cache_mib=1, lora=lora).to(device)
-    uncached.load_state_dict(encoder.state_dict())
+    uncached = TextEncoder(copy.deepcopy(backbone), dim=6).to(device)
+    encoder = TextEncoder(backbone, dim=6, cache_mib=1).to(device)
+    state = text_encoder_state(encoder, None)
+    assert set(state) == {"projection", "text_policy"}
+    load_text_encoder_state(uncached, None, state)
 
     # The query is row 3 in validation (8 x 27) and the only train miss (1 x 43).
     ids = torch.full((8, 27), 31)
@@ -361,42 +208,10 @@ def test_frozen_text_extraction_is_independent_of_validation_cache(use_lora, dev
     assert torch.equal(hit, cold)
     assert torch.count_nonzero(cold[:, 20:]) == 0
     assert not uncached._hidden
-
-
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")
-def test_cuda_lora_amp_keeps_fp32_outputs_and_shares_prefix_with_retrieval():
-    backbone = CLIPTextModelWithProjection(
-        CLIPTextConfig(
-            vocab_size=32,
-            hidden_size=16,
-            intermediate_size=32,
-            projection_dim=8,
-            num_hidden_layers=2,
-            num_attention_heads=2,
-            eos_token_id=31,
-        )
-    )
-    encoder = TextEncoder(
-        backbone,
-        dim=6,
-        cache_mib=1,
-        lora={"enabled": True, "last_layers": 1},
-        train_amp=True,
-    ).cuda()
-    ids = torch.tensor([[1, 4, 31], [1, 5, 31]])
-    mask = torch.ones_like(ids)
-    context, _, pooled = encoder(ids, mask)
-    assert context.dtype == pooled.dtype == torch.float32
-    (context.square().mean() + pooled.square().mean()).backward()
-    assert all(torch.isfinite(p.grad).all() for _, p in encoder.named_lora_parameters())
-    with (
-        torch.inference_mode(),
-        backbone.text_model.encoder.layers[0].register_forward_hook(
-            lambda *args: pytest.fail("FP32 retrieval reran the frozen AMP prefix")
-        ),
+    for actual, expected in zip(
+        encoder(train_ids, train_mask), uncached(train_ids, train_mask), strict=True
     ):
-        _, _, reference = encoder.eval()(ids, mask)
-    torch.testing.assert_close(pooled, reference, atol=3e-3, rtol=3e-3)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
 # Frozen person encoder assets and offline loading.

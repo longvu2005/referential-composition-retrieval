@@ -7,12 +7,10 @@ images.
 ## Features
 
 Grounding DINO provides person detections. Frozen CLIP image features represent
-the scene. The pinned CLIP text tower supplies token and global features, with
-rank-8 LoRA on the query and value projections of its last two blocks in the
-supplied configuration. Frozen FAFA encodes person crops and text-conditioned
-person features.
-Scene extraction remains CLIP ViT-B/32 at 224 by 224, with the same 49 patches.
-Native FAFA target tokens are learned Q-Former query tokens, not spatial patches.
+the scene as 49 patches from 224 by 224 CLIP ViT-B/32 inputs. The frozen CLIP
+text tower supplies token features for a learned projection and a native global
+embedding for state scoring. Frozen FAFA encodes person crops, Q-Former target
+tokens and text-conditioned query person features.
 See the [feature contracts](feature_contracts.md) for compatibility requirements.
 
 ## Grounding and composition
@@ -49,12 +47,32 @@ truth annotations provide training supervision and evaluation labels.
 ## Retrieval and reasoning
 
 Coarse retrieval combines identity similarity with global image-text state
-similarity. The fine stage reranks the coarse shortlist using a shared partial,
-one-to-one identity assignment across Subjects.
+similarity. A normalized linear identity head maps each shared person feature
+to a 128-dimensional embedding in the supplied configuration. Coarse retrieval
+and fine reranking use these same embeddings.
 
 The fine score combines native FAFA evidence, identity coverage and a single
 context score read from CLS after joint reasoning. Person tokens keep their
 Subject roles and individual GROUP members throughout the context path.
+
+### Partial identity assignment
+
+For selected reference crop `i`, let `w_i` be its membership confidence divided
+by the total confidence of its Subject. A target crop `j` is eligible when the
+cosine between its identity embedding and the reference embedding is strictly
+greater than `identity_threshold`. Its utility is
+
+```text
+U[i,j] = w_i * (cos(z_query[i], z_target[j]) - identity_threshold)
+U[i,private_null(i)] = 0
+```
+
+After target duplicate suppression, the Hungarian algorithm maximizes total
+utility over the selected reference crops across all Subjects. Each real target
+can be used once, and every reference crop has its own null column. Cosine scores
+are computed in FP32 and the assignment is detached. FAFA binding, coverage and
+context all consume this assignment. Coverage averages the matched confidence
+fraction over active Subjects, with zero for an empty Subject.
 
 ### Aligned person evidence
 
@@ -91,8 +109,7 @@ The pooled hidden feature and native projected tokens may have different
 dimensions. The native dimension comes from the cache and is recorded in the
 checkpoint. Null, unselected and padded person slots do not contribute tokens.
 The same per-Subject read supports one-Subject queries and individual GROUP
-members. Identity encoding, hard matching and native FDA retain their existing
-features and formulas. Native person context tokens are part of the main architecture.
+members.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
 `reasoning_binding` refer to the same `EvidenceBinding` instance. Scheduled
@@ -104,7 +121,7 @@ state and learns independently from context supervision. With zero warmup
 epochs, this split happens before epoch 1.
 
 `TargetPersonBuilder` projects evidence and center/size geometry and normalizes
-their sum, following the aligned person design in `2221c4e`. `n_miss` is one
+their sum. `n_miss` is one
 learned vector shared by missing members and empty endpoint sets. Injection
 normalizes the entire reference sequence. Unselected slots are masked as keys;
 a selected member remains available when its target match is missing.
@@ -238,13 +255,11 @@ target-side binding and shared feature projections. Grounding and coarse
 supervision continue to train the query-side binding.
 
 The supplied configuration uses context weight 1.0, temperature 0.1 and
-rejection weight 0.5. Base-stage score coefficients are read from the retrieval
-configuration. The base defaults retain `a_train=0.04` and `b_train=0.10`. Validation
-searches the configured `(a,b,eta)` grid independently of these training
-coefficients; the supplied grid has 560 combinations. Epochs 1–4
-warm up the base and text LoRA, then context starts. Only post-warmup checkpoints
-are eligible to initialize the matching stage. The original sampling warmup
-controls when base mining and rejection become active.
+rejection weight 0.5. Training reads `a_train=0.06` and `b_train=0.05` from
+the retrieval configuration. Validation searches the configured `(a,b,eta)`
+grid of 560 combinations independently of these training coefficients.
+Epochs 1–4 train grounding, identity, coarse ranking and state. Context starts
+at epoch 5. The sampling warmup controls when mining and rejection start.
 
 The hinge loss reuses the forward's `B`, `C` and weighted `H` in FP32 and uses
 fixed-shape tensor operations with deferred numerical checks. It introduces no
@@ -258,7 +273,7 @@ for candidates participating in recoverable pairs. The default prefetch depth re
 one batch; `train.prefetch_batches=0` runs the serial control. See
 [GPU performance](gpu_performance.md) for profiling and runtime settings.
 
-Base mining uses `b=0` on the screened semantic/wrong-ID union. The supplied
+Mining uses `b=0` on the screened semantic/wrong-ID union. The supplied
 sampler reserves the two highest-ranked eligible same-ID negatives when its
 mined quota permits, then samples the other mined slots from the same window.
 A positive `semantic_context_quota` optionally ranks covered same-ID negatives
@@ -278,111 +293,10 @@ its coarse order. Calibrated coefficients serve retrieval, while losses keep
 `a_train,b_train` from the original training config. Test uses the validation
 selection unchanged under the [benchmark protocol](benchmark_protocol.md).
 
-## Learning the fine matching decision
-
-The model has two normalized linear heads over the shared 384-dimensional person
-features. The original 128-dimensional identity head serves coarse retrieval.
-The fine matching head has identical shape and 49,280 parameters including bias.
-It serves only the correspondence decision. Query and target embeddings always
-come from the same matching head.
-
-Base training synchronizes the matching head from the original head after each
-optimizer step. Matching refinement starts from the selected base weights (or an
-explicitly supplied trained checkpoint), freezes the person projection, original
-identity head, grounding, text/LoRA, state and H, and updates only the matching
-head. Frozen modules stay in evaluation mode so dropout cannot move membership
-or scores. The original coarse score matrix and shortlist therefore remain fixed.
-
-For a trusted query anchor `i` and known target crop `j`, define:
-
-```text
-U[i,j] = w[i] * (cos(z_query[i], z_target[j]) - identity_threshold)
-U[i,private_null(i)] = 0
-```
-
-Each query anchor selects one target or its private null, and every real target
-can be used at most once. Unknown target crops are excluded from the supervised
-subproblem. Weights are fixed and equal within each observed Subject. They are
-not trainable grounding probabilities; clean anchors can be supervised even when
-the current selector misses them.
-
-Let `G` be all feasible assignments consistent with the observed identity labels,
-and let `A` be all feasible assignments on the same observed rows and columns.
-`Delta` is the weighted sum of incorrect-row margins. The objective is:
-
-```text
-M_bad  = argmax_{M in A} [sum(U * M) + Delta(M, G)]
-M_good = argmax_{M in G} sum(U * M)
-L_pair = [sum(U * M_bad) + Delta(M_bad, G) - sum(U * M_good)] / sum(w)
-```
-
-Both assignment solves use detached CPU scores. The selected utilities are then
-gathered from the live tensor, giving a subgradient proportional to
-`M_bad - M_good`. The Hungarian algorithm does not need a backward operation.
-Correct edges below the threshold remain finite during loss construction, so a
-false-null decision can be repaired. Deployment retains hard assignments and
-its deterministic threshold/tie-to-null rule.
-
-Equivalent same-ID target crops form a set of acceptable answers rather than
-false negatives. Present-only, mixed and absent-only candidate-pair groups are
-averaged equally, preserving coupled one-to-one competition inside each pair.
-Pairs with no known surviving target crops offer only a forced null. They are
-counted in `matching_rows_without_known_targets` (per row) and excluded from
-the loss average and assignment accuracy. A batch with no trainable rows
-does not update the optimizer.
-
-### Supervision and observability
-
-All labels used for optimization come from train annotations. Full positives,
-same-ID wrong-action/relation candidates, partial-ID and wrong-ID candidates
-are included. Identity correspondence does not change when an image's requested
-action is wrong.
-
-A target row receives null only when the image has annotated heads with known
-IDs for all of them and the required ID is absent. Rows with inconclusive
-absence are counted in `matching_unverified_absent_rows`.
-An annotated present identity without a reliable surviving detection is unknown,
-not null. Multi-head crops, ambiguous reference anchors and unknown target crops
-are excluded. Target NMS uses the same rule as inference. When it removes a
-detection, the remaining crops are realigned to the original annotated heads
-in pixel coordinates before forming teacher edges. Each trustworthy component
-can supply supervision independently.
-
-The matcher cannot recover a person absent from the detector output, and this
-stage does not update reference Subject ownership. Log those unobservable cases
-separately from incorrect assignments.
-
-### Fine scoring after refinement
-
-Every new assignment is used consistently to recompute native FAFA binding B,
-coverage C and context H. H weights remain fixed but its output can change because
-the selected target people or nulls change. A fixed coarse shortlist therefore
-does not guarantee a fixed or improved final mAP.
-
-Refinement uses the source checkpoint's validation-selected coefficients as its
-initial scoring configuration when they describe that checkpoint's own epoch.
-For an explicit unselected `last.pt`, it uses the source scoring configuration
-instead of another epoch's `best_*` values. It calibrates the zero-update model on the
-current validation labels and the complete configured grid before training,
-and retains it as a best-checkpoint candidate. Every subsequent scheduled
-validation uses the same grid. Later matching epochs must improve the official
-calibrated checkpoint score to replace it. The winner's coefficients are stored
-with that checkpoint and frozen for test. Correspondence
-training counters describe clean supervised subproblems; final validation uses
-predicted membership and matching without annotations in the scoring path.
-
 ## Configuration and checkpoints
 
-The single main architecture is `fafa-aligned-pair-cls-v7`. Fresh training writes
-base-stage state to `output.dir/base`, then final matching state to `output.dir`.
-Each stage has its own optimizer, scheduler and exact-resume state. Both heads,
-text state, cache identities, effective config and validation selection are saved.
-
-V6 weights can initialize the new architecture explicitly through
-`--init-checkpoint`; the original identity head is copied into the new matching
-head. V7 initialization preserves its existing matching head. Compatible v6
-checkpoints can also be evaluated through this exact head-copy migration with
-no training step. Legacy owner/pooling settings that differ from the current
-architecture are rejected explicitly. `--resume` requires the current run's
-complete `last.pt` state.
-See the [run guide](proposed_runs.md) for commands and artifact locations.
+The run saves one model and optimizer directly to `output.dir`. Validation
+publishes `best.pt` and `selected.yaml`. Its checkpoint and coefficients are
+used together on test. `last.pt` records progress for exact resume with the
+same source, configuration, caches and runtime. See the
+[run guide](proposed_runs.md) for commands and artifact locations.

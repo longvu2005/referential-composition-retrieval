@@ -23,6 +23,7 @@ from rcr.proposed.contracts import (
     ARCHITECTURE_VERSION,
     BASELINE_ARCHITECTURE_VERSION,
     CALIBRATED_RETRIEVAL_KEYS,
+    LEGACY_MATCHING_ARCHITECTURE_VERSION,
     SELECTED_RETRIEVAL_KEYS,
 )
 from rcr.proposed.matching import (
@@ -799,7 +800,6 @@ def _person_token_case():
     query = QueryEncoding(
         logits=torch.ones_like(membership),
         identity=model.encode_identity(persons),
-        matching_identity=model.encode_matching(persons),
         reference=reference,
         mask=mask,
         prior=prior,
@@ -1089,7 +1089,7 @@ def test_three_coefficient_checkpoint_does_not_change_training(
         return compute(*args, **kwargs)
 
     monkeypatch.setattr(training, "compute_loss", observed_loss)
-    checkpoint = training._train_base(cfg)
+    checkpoint = training.train(cfg)
     saved = torch.load(checkpoint, weights_only=True)
     assert observed == [(original["coverage_weight"], original["context_weight"])]
     assert saved["config"]["retrieval"] == original
@@ -1607,7 +1607,7 @@ def test_legacy_checkpoint_cannot_claim_person_token_pooling(
             "loaded text for incompatible architecture"
         ),
     )
-    with pytest.raises(ValueError, match="current matching architecture"):
+    with pytest.raises(ValueError, match="unsupported checkpoint architecture"):
         retrieve.retrieve(cfg)
 
 
@@ -1663,21 +1663,21 @@ def test_calibration_selects_fusion_that_corrects_a_fine_ranking_error(
 
 
 @pytest.mark.parametrize("context_weight", [0.0, 0.03])
-def test_learned_matching_head_changes_fine_route_without_moving_coarse(
+def test_shared_identity_head_drives_coarse_and_fine_matching(
     tiny_ranker, context_weight
 ):
     _, model, _, _, _ = tiny_ranker
     model.fine_matching.update(background_logit=-3.5, selection_threshold=0.01)
     with torch.no_grad():
-        model.matching_head.proj.weight.zero_()
-        model.matching_head.proj.bias.fill_(1)
-    before = _rank(tiny_ranker, context_weight=context_weight)
+        model.identity_head.proj.bias.fill_(2)
+    before = _rank(tiny_ranker, context_weight=context_weight, coarse_beta=0)
+    assert before["coarse_topm_scores"].any()
     assert bool((before["coverage"] > 0).any())
     with torch.no_grad():
-        model.matching_head.proj.bias.zero_()
-    after = _rank(tiny_ranker, context_weight=context_weight)
-    for key in ("coarse_rankings", "coarse_topm", "coarse_topm_scores"):
-        torch.testing.assert_close(after[key], before[key], rtol=0, atol=0)
+        model.identity_head.proj.weight.zero_()
+        model.identity_head.proj.bias.zero_()
+    after = _rank(tiny_ranker, context_weight=context_weight, coarse_beta=0)
+    assert not after["coarse_topm_scores"].any()
     assert not after["coverage"].any()
     assert not after["context"].any()
     torch.testing.assert_close(
@@ -1685,44 +1685,30 @@ def test_learned_matching_head_changes_fine_route_without_moving_coarse(
     )
 
 
-def test_baseline_migration_copies_head_without_rng_or_shared_parameters():
-    torch.manual_seed(39)
-    source = RCRModel(dim=8, identity_dim=6, num_heads=2).eval()
-    state = {
-        name: value.clone()
-        for name, value in source.state_dict().items()
-        if not name.startswith("matching_head.")
-    }
-    model = RCRModel(dim=8, identity_dim=6, num_heads=2).eval()
-    rng = torch.get_rng_state().clone()
-    model.load_initial_weights(state, "fafa-aligned-pair-cls-v6")
-    assert torch.equal(torch.get_rng_state(), rng)
-    people = torch.randn(2, 3, 8)
-    torch.testing.assert_close(
-        model.encode_matching(people), source.encode_identity(people), rtol=0, atol=0
-    )
-    for original, copied in zip(
-        model.identity_head.parameters(), model.matching_head.parameters(), strict=True
-    ):
-        assert original.data_ptr() != copied.data_ptr()
-        torch.testing.assert_close(original, copied, rtol=0, atol=0)
-    with pytest.raises(ValueError, match="v6 baseline"):
-        model.load_initial_weights(state, "fafa-aligned-pair-cls-v4")
-
-
-@pytest.mark.parametrize("legacy_schema", [False, True])
-def test_v6_retrieval_replay_and_calibration_preserve_the_baseline(
-    saved_pipeline, tmp_path, legacy_schema
+@pytest.mark.parametrize(
+    "architecture,legacy_schema",
+    [
+        (BASELINE_ARCHITECTURE_VERSION, False),
+        (BASELINE_ARCHITECTURE_VERSION, True),
+        (LEGACY_MATCHING_ARCHITECTURE_VERSION, False),
+    ],
+)
+def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
+    saved_pipeline, tmp_path, architecture, legacy_schema
 ):
     cfg, _, _ = saved_pipeline
     current = retrieve.retrieve(cfg)
     checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
-    checkpoint["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
-    checkpoint["model"] = {
-        key: value
-        for key, value in checkpoint["model"].items()
-        if not key.startswith("matching_head.")
-    }
+    checkpoint["architecture_version"] = architecture
+    checkpoint["config"]["model"]["text_lora"] = {"enabled": False}
+    if architecture == LEGACY_MATCHING_ARCHITECTURE_VERSION:
+        checkpoint["model"].update(
+            {
+                key.replace("identity_head.", "matching_head."): value.clone()
+                for key, value in checkpoint["model"].items()
+                if key.startswith("identity_head.")
+            }
+        )
     torch.save(checkpoint, cfg["checkpoint"])
     digest = sha256_file(cfg["checkpoint"])
     baseline = retrieve.retrieve(cfg)
@@ -1737,14 +1723,9 @@ def test_v6_retrieval_replay_and_calibration_preserve_the_baseline(
         "fused_topm_scores",
     ):
         torch.testing.assert_close(baseline[key], current[key], rtol=0, atol=0)
-    assert (
-        baseline["provenance"]["architecture_version"] == BASELINE_ARCHITECTURE_VERSION
-    )
+    assert baseline["provenance"]["architecture_version"] == architecture
     assert (
         baseline["provenance"]["inference_architecture_version"] == ARCHITECTURE_VERSION
-    )
-    assert (
-        baseline["provenance"]["matching_initialization"] == "copied_v6_identity_head"
     )
     if legacy_schema:
         for item in (baseline, baseline["provenance"]):
@@ -1777,6 +1758,35 @@ def test_v6_retrieval_replay_and_calibration_preserve_the_baseline(
     assert exported["score_schema_version"] == baseline["score_schema_version"]
     assert sha256_file(cfg["checkpoint"]) == digest
     assert sha256_file(path) == source_digest
+
+
+@pytest.mark.parametrize("removed", ["adapter_settings", "adapter_weights", "matcher"])
+def test_retrieval_rejects_checkpoints_requiring_removed_modules(
+    saved_pipeline, monkeypatch, removed
+):
+    cfg, _, _ = saved_pipeline
+    checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
+    if removed == "matcher":
+        checkpoint["architecture_version"] = LEGACY_MATCHING_ARCHITECTURE_VERSION
+        state = checkpoint["model"]
+        state["matching_head.proj.weight"] = state["identity_head.proj.weight"].clone()
+        state["matching_head.proj.bias"] = state["identity_head.proj.bias"] + 0.01
+        expected = "requires a separate matching head"
+    else:
+        checkpoint["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
+        if removed == "adapter_settings":
+            checkpoint["config"]["model"]["text_lora"] = {"enabled": True}
+        else:
+            checkpoint["text_encoder"]["lora"] = {"weights": {}}
+        expected = "requires CLIP LoRA adapters"
+    torch.save(checkpoint, cfg["checkpoint"])
+    monkeypatch.setattr(
+        retrieve,
+        "load_text_modules",
+        lambda *args, **kwargs: pytest.fail("loaded an incompatible checkpoint"),
+    )
+    with pytest.raises(ValueError, match=expected):
+        retrieve.retrieve(cfg)
 
 
 @pytest.mark.parametrize("field", ["owner_mode", "pooling"])

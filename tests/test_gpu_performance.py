@@ -1064,7 +1064,6 @@ def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
     query = QueryEncoding(
         torch.zeros_like(membership),
         model.identity_head(semantic),
-        model.matching_head(semantic),
         reference,
         mask,
         prior,

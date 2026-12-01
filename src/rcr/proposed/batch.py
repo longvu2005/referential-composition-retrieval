@@ -7,11 +7,9 @@ from rcr.common.data import inference_samples, required_identity_ids
 from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.cache.store import GalleryCache, SceneTargetBatch
 from rcr.proposed.identity import IdentityLayout
-from rcr.proposed.matching import unique_box_mask
 from rcr.proposed.nn.encoders import QueryTextCache, encode_tokenized_text
 from rcr.proposed.prefetch import PackedPersons, StagedVisual
 from rcr.proposed.scores import POOLING_MODES
-from rcr.proposed.supervision import head_identity
 
 
 def _identity_labels(rows, vocabulary: dict[str, int]) -> Tensor:
@@ -49,119 +47,6 @@ def build_supervision(identity_rows, subjects, vocabulary=None):
         len(identity_rows), len(subjects[0]), len(identity_rows[0])
     )
     return targets, labels
-
-
-def prepare_matching_batch(
-    samples: list[dict],
-    candidate_image_ids: list[list[str]],
-    cache: GalleryCache,
-    *,
-    supervision,
-    duplicate_iou: float = 0.9,
-) -> dict:
-    """Prepare train-only identity-or-null teachers without text/native tokens.
-
-    Trusted query anchors are supervised even if the current selector misses
-    them. Equal weights within each observed Subject define the teacher's
-    supervised subproblem. Unknown query identities, unknown target crops and
-    present identities without a reliable surviving crop are never negatives.
-    """
-    if not samples or len(samples) != len(candidate_image_ids):
-        raise ValueError("matching requires nonempty aligned query/candidate rows")
-    candidates = len(candidate_image_ids[0])
-    if candidates < 1 or any(
-        len(images) != candidates
-        or len(set(images)) != len(images)
-        or sample["query_image_id"] in images
-        for sample, images in zip(samples, candidate_image_ids, strict=True)
-    ):
-        raise ValueError(
-            "matching candidates must be unique, equal width, and non-self"
-        )
-    query_images = [sample["query_image_id"] for sample in samples]
-    target_images = [image for images in candidate_image_ids for image in images]
-    if not set(query_images + target_images) <= supervision.heads.keys():
-        raise ValueError("matching supervision may only read train images")
-    query_indices = torch.tensor([cache.by_id[image] for image in query_images])
-    target_indices = torch.tensor([cache.by_id[image] for image in target_images])
-    q_people, _, q_mask = cache.load_person_geometry(query_indices)
-    t_people, t_boxes, t_mask = cache.load_person_geometry(target_indices)
-    retained = unique_box_mask(t_boxes, t_mask, threshold=duplicate_iou)
-    q_ids = supervision.matching_ids(query_images, q_mask, q_mask)
-    t_ids = supervision.matching_ids(target_images, t_mask, retained)
-    annotated_ids = {
-        image: {head_identity(head) for head in supervision.heads[image]}
-        for image in set(target_images)
-    }
-    vocabulary: dict[str, int] = {}
-    q_labels = _identity_labels(q_ids, vocabulary)
-    t_labels = _identity_labels(t_ids, vocabulary)
-    known_targets = retained & (t_labels >= 0)
-    b, q, t = len(samples), q_people.shape[1], t_people.shape[1]
-    weights = torch.zeros(b, q)
-    row_mask = torch.zeros(b, candidates, q, dtype=torch.bool)
-    absent = torch.zeros_like(row_mask)
-    good_edges = torch.zeros(b, candidates, q, t, dtype=torch.bool)
-    counts = {
-        "matching_unknown_query_identities": 0,
-        "matching_unverified_present_rows": 0,
-        "matching_unverified_absent_rows": 0,
-        "matching_unknown_target_crops": int((retained & ~known_targets).sum()),
-        "matching_suppressed_target_crops": int((t_mask & ~retained).sum()),
-    }
-    for n, (sample, images) in enumerate(
-        zip(samples, candidate_image_ids, strict=True)
-    ):
-        by_identity = {}
-        for person, identity in enumerate(q_ids[n]):
-            if identity is not None and q_mask[n, person]:
-                by_identity.setdefault(str(identity), []).append(person)
-        owners = {}
-        for subject, specification in enumerate(sample["subjects"]):
-            for identity in set(map(str, specification["identity_ids"])):
-                owners.setdefault(identity, []).append(subject)
-        anchors = []
-        for identity, roles in owners.items():
-            people = by_identity.get(identity, [])
-            if len(roles) != 1 or len(people) != 1:
-                counts["matching_unknown_query_identities"] += 1
-                continue
-            anchors.append((people[0], identity, roles[0]))
-        role_counts = {}
-        for _, _, subject in anchors:
-            role_counts[subject] = role_counts.get(subject, 0) + 1
-        for person, identity, subject in anchors:
-            weights[n, person] = 1 / role_counts[subject]
-            for candidate, image_id in enumerate(images):
-                index = n * candidates + candidate
-                present_ids = annotated_ids[image_id]
-                if identity not in present_ids:
-                    if not present_ids or None in present_ids:
-                        counts["matching_unverified_absent_rows"] += 1
-                        continue
-                    row_mask[n, candidate, person] = True
-                    absent[n, candidate, person] = True
-                    continue
-                correct = known_targets[index] & (
-                    t_labels[index] == q_labels[n, person]
-                )
-                if not correct.any():
-                    counts["matching_unverified_present_rows"] += 1
-                    continue
-                row_mask[n, candidate, person] = True
-                good_edges[n, candidate, person] = correct
-    return {
-        "query_persons": q_people.float(),
-        "query_person_mask": q_mask,
-        "target_persons": t_people.float().unflatten(0, (b, candidates)),
-        "target_mask": t_mask.unflatten(0, (b, candidates)),
-        "matching_query_weights": weights,
-        "matching_row_mask": row_mask,
-        "matching_good_edges": good_edges,
-        "matching_absent": absent,
-        "matching_target_mask": known_targets.unflatten(0, (b, candidates)),
-        "matching_supervision_counts": counts,
-    }
 
 
 def _multi_head_crops(image_ids, canonical_rows, conservative_ids):

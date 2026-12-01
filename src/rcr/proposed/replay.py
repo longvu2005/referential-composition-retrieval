@@ -21,7 +21,7 @@ from rcr.proposed.scores import FINE_SCORE_MODE, POOLING_MODES
 
 BINDING_KEYS = tuple(f"binding_{mode}" for mode in POOLING_MODES)
 # Schema-4 exports already contain the same linear Subject-pooling evidence. Keep
-# their recorded schema/provenance instead of relabeling them as v7 exports.
+# their recorded schema and provenance.
 SUPPORTED_SCORE_SCHEMAS = (4, SCORE_SCHEMA_VERSION)
 
 

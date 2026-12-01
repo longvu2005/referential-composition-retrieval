@@ -202,14 +202,20 @@ def main(argv=None):
     )
     output = Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
+    batch, source, text = _inputs(cfg, queries, candidates, args.people, device)
+    global_dim = batch["change_global"].shape[-1]
     model = (
         RCRModel.from_config(
-            cfg["model"], input_dim=768, person_input_dim=768, global_dim=512
+            cfg["model"],
+            input_dim=batch["query_scene"].shape[-1],
+            person_input_dim=batch["query_persons"].shape[-1],
+            native_input_dim=batch["fafa_query"].shape[-1],
+            global_dim=global_dim,
         )
         .to(device)
         .train()
     )
-    projection = nn.Linear(512, cfg["model"]["dim"]).to(device)
+    projection = nn.Linear(global_dim, cfg["model"]["dim"]).to(device)
     optimizer = torch.optim.AdamW(
         [
             {
@@ -226,7 +232,6 @@ def main(argv=None):
         if hasattr(torch.amp, "GradScaler")
         else torch.cuda.amp.GradScaler(enabled=amp)
     )
-    batch, source, text = _inputs(cfg, queries, candidates, args.people, device)
     settings = loss_settings(cfg["loss"])
 
     def synchronize():
@@ -290,7 +295,7 @@ def main(argv=None):
         ),
         "excludes": (
             "image/disk I/O, frozen CLIP forward, extra identity sampling, "
-            "matching refinement, gallery mining and validation"
+            "gallery mining and validation"
         ),
         "device": str(device),
         "torch": torch.__version__,

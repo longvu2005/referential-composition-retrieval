@@ -534,13 +534,13 @@ def _score_packed_targets(
         return output.index_copy_(0, positions, values).unflatten(0, mask.shape)
 
     semantic = unpack(values)
-    matching_identity = unpack(model.matching_head(values))
+    target_identity = unpack(model.identity_head(values))
     boxes = boxes.to(device, non_blocking=True)
     mask_device = mask.to(device, non_blocking=True)
     query = query.repeat_candidates(len(targets))
     capture = compute_context and not model.training and state.flags_cpu is None
     matching = model.match_target(
-        query, matching_identity, boxes, mask_device, capture_context=capture
+        query, target_identity, boxes, mask_device, capture_context=capture
     )
     if matching.context_flags_cpu is not None and state.flags_cpu is None:
         state.flags_cpu = matching.context_flags_cpu[:1].clone()

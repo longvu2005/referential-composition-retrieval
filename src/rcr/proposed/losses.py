@@ -14,7 +14,6 @@ from rcr.proposed.identity import select_identity_observations
 from rcr.proposed.matching import (
     PersonMatching,
     gather_matched,
-    structured_matching_loss,
     unique_box_mask,
 )
 from rcr.proposed.nn.model import RCRModel
@@ -43,39 +42,6 @@ FINE_COUNT_FIELDS = (
     "fine_effective_pairs",
     "fine_effective_queries",
 )
-
-
-def compute_matching_loss(model: RCRModel, batch: dict, *, margin: float = 0.1):
-    """Refine only the dedicated fine matcher from train identity supervision.
-
-    The caller freezes the complete baseline and keeps it in eval mode. The
-    matching head sees frozen person features; no text, context, coarse score or
-    action/relation label can relabel a correspondence in this objective.
-    """
-    device = next(model.matching_head.parameters()).device
-    query_mask = batch["query_person_mask"].to(device).bool()
-    target_mask = batch["target_mask"].to(device).bool()
-    query = batch["query_persons"].to(device).masked_fill(~query_mask[..., None], 0)
-    target = batch["target_persons"].to(device).masked_fill(~target_mask[..., None], 0)
-    with torch.autocast(device.type, enabled=False):
-        query_embedding = model.encode_matching(query.float())
-        target_embedding = model.encode_matching(target.float())
-        similarity = torch.einsum("bqd,bctd->bcqt", query_embedding, target_embedding)
-        loss, metrics = structured_matching_loss(
-            similarity,
-            batch["matching_query_weights"],
-            batch["matching_row_mask"],
-            batch["matching_good_edges"],
-            batch["matching_absent"],
-            batch["matching_target_mask"],
-            identity_threshold=model.fine_matching["identity_threshold"],
-            margin=margin,
-        )
-    return loss, {
-        "matching": loss.detach(),
-        **metrics,
-        **batch.get("matching_supervision_counts", {}),
-    }
 
 
 def loss_settings(config: dict) -> dict:
@@ -345,12 +311,12 @@ def _context_scores(
         selected = query.index_select(indices)
         with torch.no_grad():
             if fixed_assignments is None:
-                projected = model.encode_matching(
+                target_identity = model.encode_identity(
                     persons.masked_fill(~mask[..., None], 0)
                 )
                 matching = model.match_target(
                     selected,
-                    projected,
+                    target_identity,
                     boxes,
                     mask,
                 )
@@ -608,7 +574,7 @@ def compute_loss(
     coverage_score_weight: float = DEFAULT_COVERAGE_WEIGHT,
     context_batch_size: int = 64,
 ):
-    """Train the base representation on verified and recovered correspondences.
+    """Train retrieval and context with verified and recovered correspondences.
 
     Grounding, identity objectives, rejection and inference keep their predicted
     route. Train-only labels may recover otherwise unavailable semantic pairs.

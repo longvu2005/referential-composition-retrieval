@@ -13,7 +13,7 @@ The supplied configuration enables these settings:
 | `retrieval.query_batch_size` | 8 | Batches query/text encoding and coarse scoring by Subject count. |
 | `retrieval.prefetch_batches` | 1 | Reads one future fine-scoring chunk on a CPU worker; zero selects serial evaluation. |
 | `retrieval.gpu_cache_mib` | 512 | Budget for resident gallery identity/mask/global projections. |
-| `cache.text_lru_mib` | 768 | CPU budget for frozen CLIP states. With LoRA, it caches the frozen prefix and recomputes the adapted blocks. |
+| `cache.text_lru_mib` | 768 | CPU budget for projected states from the frozen CLIP text tower. |
 | `cache.native_lru_mib` | 256 | Independent CPU LRU for native shards; batch prefetch retains at most 128 MiB of target tokens. |
 
 Training uses the following input path:
@@ -123,7 +123,7 @@ optimization; use a separate output directory:
 ```
 
 Serial and prefetched evaluation use the same checkpoint and score-artifact
-schema for the v7 matching architecture.
+schema.
 
 CPU/GPU boundaries are intentional and bounded as follows:
 
@@ -263,17 +263,6 @@ Regression coverage includes grouped checks/error propagation, fixed-shape
 identity loss and CPU layout invalidation, matching metadata piggybacking,
 direct gallery residency and coalesced score outputs, packed-vs-dense FDA and subject-mean pooling, null and
 duplicate assignments, lazy scene reads outside backward, packed identity loss
-and gradients under AMP/FP32, structured matching gradients, bounded prefetch/error
+and gradients under AMP/FP32, bounded prefetch/error
 cleanup, serial-vs-prefetched training state and interrupted resume. CUDA stream
 and numerical cases run when CUDA is available and skip on CPU-only hosts.
-
-## Matching refinement
-
-Refinement loads frozen pooled person features and geometry for train candidates.
-Only the 49,280-parameter matching head receives gradients; scene/text/native
-tokens are needed for validation but are not loaded by the matching loss. The
-structured objective solves detached small CPU assignment matrices and gathers
-live GPU scores for backward. This is a deliberate solver synchronization per
-supervised candidate, distinct from the optimized base/context training path.
-The matching objective uses FP32 and fixed seeded sampling. No CUDA performance
-claim is implied by CPU correctness tests.
