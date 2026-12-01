@@ -20,6 +20,7 @@ from rcr.common.io import atomic_write_text, sha256_file
 from rcr.common.runtime import numerical_runtime
 from rcr.evaluation.provenance import digest_json
 from rcr.proposed.contracts import ARCHITECTURE_VERSION, CALIBRATED_RETRIEVAL_KEYS
+from rcr.proposed.factory import source_fingerprints
 
 RESUME_VERSION = 3
 
@@ -120,6 +121,11 @@ def resume_signature(cfg, data, cache, device, amp) -> dict:
     return {
         "config": config,
         "source_sha256": digest_json(files),
+        **(
+            {"source_packages_sha256": source_fingerprints(cfg)}
+            if cfg.get("source_packages")
+            else {}
+        ),
         "inputs": {
             "train": split_fingerprint(data, "train"),
             "val": split_fingerprint(data, "val"),
@@ -210,7 +216,7 @@ def verify_resume(checkpoint: dict, signature: dict) -> TrainingProgress:
     if changed:
         detail = (
             ". Exact resume requires the original code and settings."
-            if "source_sha256" in changed
+            if {"source_sha256", "source_packages_sha256"}.intersection(changed)
             else ""
         )
         raise ValueError("resume checkpoint differs in " + ", ".join(changed) + detail)

@@ -34,6 +34,7 @@ from rcr.proposed.contracts import (
     SELECTED_RETRIEVAL_KEYS,
     validate_checkpoint_contract,
 )
+from rcr.proposed.factory import create_model, validate_checkpoint_model
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
     check_clip_config,
@@ -42,7 +43,7 @@ from rcr.proposed.nn.encoders import (
     text_lora_settings,
     validate_text_encoder_state,
 )
-from rcr.proposed.nn.model import DEFAULT_COARSE_BETA, RCRModel
+from rcr.proposed.nn.model import DEFAULT_COARSE_BETA
 from rcr.proposed.ranking import (
     retrieval_settings,
     retrieve_rankings,
@@ -111,6 +112,7 @@ def retrieve(
         raise ValueError("checkpoint changed since val selection; rerun the sweep")
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     architecture = validate_checkpoint_contract(checkpoint)
+    validate_checkpoint_model(cfg, checkpoint)
     train_cfg = checkpoint["config"]
     if train_cfg.get("retrieval", {}).get("fine_score_mode") != FINE_SCORE_MODE:
         raise ValueError("checkpoint uses an obsolete fine scorer; train a new run")
@@ -238,8 +240,8 @@ def retrieve(
     load_text_encoder_state(text_encoder, tokenizer, checkpoint["text_encoder"])
 
     max_subjects = model_state["composition.role.weight"].shape[0]
-    model = RCRModel.from_config(
-        model_cfg,
+    model = create_model(
+        {**train_cfg, "model": model_cfg},
         input_dim=checkpoint.get("input_dim", dim),
         global_dim=checkpoint["global_dim"],
         person_input_dim=checkpoint["person_input_dim"],
@@ -247,7 +249,7 @@ def retrieve(
         max_subjects=max_subjects,
         shared_binding=checkpoint.get("binding_shared", False),
     ).to(device)
-    model.load_state_dict(model_state)
+    model.load_state_dict(model_state, strict=True)
 
     output = retrieve_rankings(
         samples,

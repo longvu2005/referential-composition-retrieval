@@ -42,6 +42,7 @@ from rcr.proposed.calibration import (
     write_calibration,
 )
 from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS
+from rcr.proposed.factory import create_model, model_metadata, validate_checkpoint_model
 from rcr.proposed.identity import IdentityCropSampler, identity_sampling_settings
 from rcr.proposed.losses import FINE_COUNT_FIELDS, compute_loss, loss_settings
 from rcr.proposed.matching import matching_settings
@@ -337,6 +338,7 @@ def _make_checkpoint(
         "detection_cache_id": cache.detection_cache_id,
         "native_cache": cache.native.metadata,
         "architecture_version": model.architecture_version,
+        "model_metadata": model_metadata(cfg),
         "binding_shared": model.binding_shared,
         "representation": "shared_person",
         "best_epoch": best["epoch"],
@@ -437,6 +439,8 @@ def train(cfg: dict, *, resume: str | Path | None = None) -> Path:
 
 
 def _train(cfg, output, resumed):
+    if resumed is not None:
+        validate_checkpoint_model(cfg, resumed)
     warmup_epochs = cfg["train"].get("context_warmup_epochs", 0)
     evaluation = cfg.get("evaluation", {"enabled": False})
     sampling = cfg["train"]["sampling"]
@@ -571,8 +575,8 @@ def _train(cfg, output, resumed):
     )
     cfg = {**cfg, "clip_text_stats": dict(text_cache.stats)}
     print(f"CLIP text policy (77 tokens): {text_cache.stats}", flush=True)
-    model = RCRModel.from_config(
-        model_cfg,
+    model: RCRModel = create_model(
+        cfg,
         input_dim=scene_dim,
         global_dim=cache.global_dim,
         person_input_dim=person_dim,
@@ -591,7 +595,7 @@ def _train(cfg, output, resumed):
         if not resumed["binding_shared"]:
             # Match the parameter ordering used when the run first split.
             split_reasoning_binding(model, optimizer)
-        model.load_state_dict(resumed["model"])
+        model.load_state_dict(resumed["model"], strict=True)
         load_text_encoder_state(text_encoder, tokenizer, resumed["text_encoder"])
         optimizer.load_state_dict(resumed["training_state"]["optimizer"])
         scaler.load_state_dict(resumed["training_state"]["scaler"])
