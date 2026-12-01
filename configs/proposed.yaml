@@ -94,7 +94,7 @@ loss:
   coarse_temperature: 0.1
   context_weight: 1.0
   context_temperature: 0.1
-  context_rejection_weight: 0.0
+  context_rejection_weight: 0.5
   state_weight: 1.0
   state_temperature: 0.1
 retrieval:
