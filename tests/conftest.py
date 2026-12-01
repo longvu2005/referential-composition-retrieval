@@ -93,7 +93,7 @@ def tiny_training_run(tmp_path, monkeypatch):
     monkeypatch.setattr(training, "load_rcr_data", lambda *args: data)
     monkeypatch.setattr(training, "GalleryCache", lambda *args, **kwargs: cache)
     monkeypatch.setattr(training, "check_query_text_config", lambda *args: None)
-    monkeypatch.setattr(training, "check_cache_config", lambda *args: None)
+    monkeypatch.setattr(training, "check_cache_config", lambda *a, **kw: None)
     monkeypatch.setitem(
         sys.modules,
         "transformers",

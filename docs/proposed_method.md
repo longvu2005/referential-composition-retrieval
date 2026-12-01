@@ -6,12 +6,18 @@ images.
 
 ## Features
 
-Frozen BPJDet-S (CrowdHuman Body–Head) supplies person boxes and optional head
-boxes in both reference and gallery images. Each observed head proposes the body
-whose regressed head center is nearest. The association requires enough head area
-inside that body and an offset within one head width and height. Competing eligible
-heads for a single proposal leave its head unknown. Body NMS prioritizes slots
-with an observed head and preserves overlapping bodies with distinct observed heads.
+Frozen BPJDet-S (CrowdHuman Body–Head) supplies person boxes, head boxes and a
+regressed head center for each body proposal. Each observed head is linked to
+the nearest regressed center among eligible bodies. Eligibility requires
+sufficient head area inside the body and a prediction within one head width and
+height of the detected center. Distances use the original centers before
+clipping crop boxes at the image boundary. The highest-confidence eligible head
+claims a body first. [BPJDet association](https://arxiv.org/html/2304.10765).
+
+Head NMS suppresses overlapping links unless both regressed points lie inside
+their own head boxes and outside the other box. Body NMS prefers linked slots
+and preserves overlapping bodies with distinct retained heads. A retained body
+without a linked head uses its body view alone.
 
 Frozen FAFA encodes each body and its observed head with the same image encoder.
 A shared projection maps the two pooled views into the model space. Grounding

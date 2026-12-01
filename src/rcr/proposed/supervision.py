@@ -333,7 +333,7 @@ def prepare_train_supervision(cfg):
         raise ValueError("prepare-supervision requires cache.supervision_cache")
     data = load_rcr_data(data_cfg["final_dir"], data_cfg["image_root"])
     cache = DetectionCache(data_cfg["detection_cache"])
-    cache.check_config(cfg["detector"])
+    cache.check_config(cfg["detector"], current=True)
     cache.validate_gallery(data.gallery_ids)
     supervision = TrainSupervision(
         data,

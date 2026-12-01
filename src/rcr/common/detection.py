@@ -5,7 +5,6 @@ import gc
 import hashlib
 import json
 import pickle
-import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,10 +14,12 @@ from tqdm import tqdm
 
 from rcr.common import bpjdet
 from rcr.common.runtime import numerical_runtime
-from rcr.common.torch_io import save_torch
+from rcr.common.torch_io import remove_shards, save_torch
 
 DETECTION_LAYOUT = "person-detections-v1"
-HEAD_LAYOUT = "bpjdet-body-head-v2"
+LEGACY_HEAD_LAYOUT = "bpjdet-body-head-v2"
+HEAD_LAYOUT = "bpjdet-body-head-v3"
+_HEAD_LAYOUTS = (LEGACY_HEAD_LAYOUT, HEAD_LAYOUT)
 
 
 def _validate_boxes(boxes):
@@ -43,7 +44,7 @@ def _cache_id(index):
         ).encode()
     )
     keys = ["image_sizes", "offsets", "boxes_pixel"]
-    if index["layout"] == HEAD_LAYOUT:
+    if index["layout"] in _HEAD_LAYOUTS:
         keys.extend(("head_boxes_pixel", "head_valid"))
         digest.update(json.dumps(index["source"], sort_keys=True).encode())
     for key in keys:
@@ -91,8 +92,9 @@ class DetectionCache:
             weights_only=True,
             mmap=True,
         )
+        self.layout = index.get("layout")
         if (
-            index.get("layout") not in (DETECTION_LAYOUT, HEAD_LAYOUT)
+            self.layout not in (DETECTION_LAYOUT, *_HEAD_LAYOUTS)
             or index.get("prompt") != "person"
         ):
             raise ValueError("unsupported detection cache layout; rebuild detections")
@@ -103,7 +105,7 @@ class DetectionCache:
         self.image_sizes = index["image_sizes"]
         self.offsets = index["offsets"]
         self.boxes = index["boxes_pixel"]
-        self.body_head = index["layout"] == HEAD_LAYOUT
+        self.body_head = self.layout in _HEAD_LAYOUTS
         self.head_boxes = index.get("head_boxes_pixel")
         self.head_valid = index.get("head_valid")
         if self.body_head:
@@ -138,7 +140,12 @@ class DetectionCache:
         if self.image_ids != image_ids:
             raise ValueError("detection gallery IDs/order differ from finalized data")
 
-    def check_config(self, detector):
+    def check_config(self, detector, *, current=False):
+        if current and self.layout == LEGACY_HEAD_LAYOUT:
+            raise ValueError(
+                "BPJDet cache uses the previous body–head association. Use a new "
+                "data.detection_cache directory and build its FAFA caches."
+            )
         if self.detector != detector:
             raise ValueError(
                 "detection cache detector provenance differs from configuration"
@@ -182,7 +189,7 @@ def build_detection_cache(
                 )
     cache = DetectionCache(root)
     cache.validate_gallery(image_ids)
-    cache.check_config(detector_config)
+    cache.check_config(detector_config, current=True)
     print(f"Using existing detection cache: {root}", flush=True)
 
 
@@ -278,7 +285,7 @@ def _build(image_ids, image_paths, root, detector_config, model, device):
     save_torch(index, root / "index.pt")
     (root / ".building").unlink()
     manifest_path.unlink()
-    shutil.rmtree(shards)  # The published packed index owns all geometry.
+    remove_shards(shards)
     del model
     gc.collect()
     if torch.device(device).type == "cuda":

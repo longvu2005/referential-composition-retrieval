@@ -31,9 +31,10 @@ training and retrieval without loading the native FAFA model.
 
 FAFA image format 8 stores pooled body and head features followed by one head-valid
 bit per detection. Missing head features are zero. The detection and image
-caches must agree on slot order and head validity. The native context token
-reader uses the same body tokens as FDA. The scene remains a 224 by 224
-CLIP ViT-B/32 input with 49 patches.
+caches must agree on slot order and head validity. Detection layout v3 records
+the current BPJDet association before the FAFA features are extracted. The
+native context token reader uses the same body tokens as FDA. The scene remains
+a 224 by 224 CLIP ViT-B/32 input with 49 patches.
 
 See the [cache guide](detection_cache.md) for construction and reuse.
 
@@ -52,7 +53,8 @@ files.
 The current checkpoint architecture version is `fafa-aligned-pair-cls-v9`. It
 records the person view layout, one identity head shared by body and head, and
 the native input dimension for person context tokens. Retrieval checks dimensions
-and cache identities before loading the model weights.
+and cache identities before loading the model weights. Historical v9 checkpoints
+remain usable with their matching BPJDet v2 detections and original FAFA caches.
 
 Existing v8 body-only checkpoints use their original detections and FAFA features.
 Those without text adapters load as frozen-text models. V6

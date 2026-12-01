@@ -527,6 +527,29 @@ def test_detector_binds_observed_heads_to_cache_identity(inputs, monkeypatch):
         DetectionCache(cache.root)
 
 
+def test_legacy_bpjdet_pairs_are_only_reusable_with_historical_features(
+    inputs, monkeypatch
+):
+    cfg, data = inputs
+    cache = detect_inputs(cfg, data, monkeypatch)
+    index_path = cache.root / "index.pt"
+    index = torch.load(index_path, weights_only=True)
+    assert index["layout"] == detection.HEAD_LAYOUT
+    index["layout"] = detection.LEGACY_HEAD_LAYOUT
+    index["cache_id"] = detection._cache_id(index)
+    assert index["cache_id"] != cache.cache_id
+    torch.save(index, index_path)
+    archived = DetectionCache(cache.root)
+    archived.check_config(cfg["detector"])
+    assert archived.load_geometry(0)["head_valid"].tolist() == [True, False]
+
+    with pytest.raises(ValueError, match="previous body–head association"):
+        build_detection_cache(data.gallery_ids, [], cache.root, cfg["detector"])
+    monkeypatch.setattr(build, "load_rcr_inputs", lambda *a: data)
+    with pytest.raises(ValueError, match="previous body–head association"):
+        build.prepare_cache(cfg, stage="fafa")
+
+
 def test_loading_frozen_clip_preserves_learned_initialization(monkeypatch):
     tokenizer = Tokenizer()
     monkeypatch.setattr(

@@ -3,9 +3,9 @@ split: val
 data:
   final_dir: dataset/data/final
   image_root: dataset/data/raw/images
-  detection_cache: cache/detections-bpjdet-s
-  fafa_image_cache: cache/person-images-bpjdet-s
-  fafa_query_cache: cache/person-queries-bpjdet-s
+  detection_cache: cache/detections
+  fafa_image_cache: cache/person-images
+  fafa_query_cache: cache/person-queries
   scene_cache: cache/scene
 detector:
   model: BPJDet-S-CrowdHuman-head

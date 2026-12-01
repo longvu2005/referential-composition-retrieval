@@ -57,7 +57,11 @@ def run_person_worker(
 
 
 def check_cache_config(
-    cache: GalleryCache, cfg: dict, *, person_backend: str = "fafa"
+    cache: GalleryCache,
+    cfg: dict,
+    *,
+    person_backend: str = "fafa",
+    current_detections: bool = False,
 ) -> None:
     """Check encoder provenance only when building or explicitly reusing a cache."""
     if "person_encoder" not in cfg:
@@ -70,7 +74,7 @@ def check_cache_config(
         check_cache_config(cache._scene_cache, cfg, person_backend="clip")
     if cache.format_version not in (7, 8) or cache.detections is None:
         raise ValueError("build a FAFA image cache bound to data.detection_cache")
-    cache.detections.check_config(cfg["detector"])
+    cache.detections.check_config(cfg["detector"], current=current_detections)
     actual = cache.encoder_metadata["person_encoder"] or {}
     if actual.get("backend") != person_backend:
         raise ValueError("cache person encoder differs; use a matching cache directory")
@@ -192,7 +196,7 @@ def prepare_cache(cfg: dict, *, stage: str = "all") -> None:
         return
     detections = DetectionCache(detection_root)
     detections.validate_gallery(data.gallery_ids)
-    detections.check_config(cfg["detector"])
+    detections.check_config(cfg["detector"], current=True)
     image = existing_cache(cfg, image_root, detection_root=detection_root)
     if image is not None:
         image.validate_gallery(data.gallery_ids)

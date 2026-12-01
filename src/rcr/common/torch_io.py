@@ -49,3 +49,11 @@ def save_torch(value, path: Path) -> None:
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def remove_shards(directory: Path) -> None:
+    """Remove temporary files after publishing their packed cache index."""
+    for shard in directory.iterdir():
+        # macOS can remove a shard's AppleDouble sidecar with the shard.
+        shard.unlink(missing_ok=True)
+    directory.rmdir()

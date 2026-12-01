@@ -471,7 +471,7 @@ def _train(cfg, output, resumed):
     train_gallery = split_image_ids(data, "train")
 
     cache = GalleryCache(**gallery_cache_options(cfg))
-    check_cache_config(cache, cfg)
+    check_cache_config(cache, cfg, current_detections=True)
     cache.validate_gallery(data.gallery_ids)
     if evaluation.get("enabled", False):
         cache.validate_samples(inference_samples(val_samples))

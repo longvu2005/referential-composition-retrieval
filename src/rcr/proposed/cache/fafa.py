@@ -1,7 +1,6 @@
 """Independent frozen FAFA image and content-addressed query extraction."""
 
 import pickle
-import shutil
 from uuid import uuid4
 
 import torch
@@ -16,7 +15,7 @@ from rcr.common.runtime import (
     resolve_device,
     seed_feature_extraction,
 )
-from rcr.common.torch_io import require_disk_space, save_torch
+from rcr.common.torch_io import remove_shards, require_disk_space, save_torch
 from rcr.proposed.cache.build import (
     cache_paths,
     existing_cache,
@@ -265,7 +264,7 @@ def _build_images(cfg, root, extractor):
             "native": {"version": NATIVE_VERSION, "dim": dim, "tokens": tokens},
         },
     )
-    shutil.rmtree(root / ".persons")
+    remove_shards(root / ".persons")
     print(f"Finished FAFA image cache: {root}", flush=True)
 
 
@@ -394,7 +393,7 @@ def finish_fafa_cache(cfg: dict, *, stage: str = "fafa") -> None:
         raise ValueError("invalid FAFA cache stage")
     detection_root, _, image_root, query_root = cache_paths(cfg)
     source = DetectionCache(detection_root)
-    source.check_config(cfg["detector"])
+    source.check_config(cfg["detector"], current=True)
     if not source.body_head:
         raise ValueError("new FAFA extraction requires BPJDet-S body/head detections")
     data = load_rcr_inputs(cfg["data"]["final_dir"], cfg["data"]["image_root"])

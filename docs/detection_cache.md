@@ -16,6 +16,13 @@ person encoder environment before extraction.
 
 ## Build stages independently
 
+Build BPJDet detections from the raw images.
+
+```bash
+.venv-proposed/bin/python -m tools.run build-cache \
+  --config configs/proposed.yaml --cache-stage detections
+```
+
 Build all missing stages:
 
 ```bash
@@ -71,11 +78,15 @@ does not update weights in an existing checkpoint.
 
 ## Supported detection inputs
 
-BPJDet detections use layout `bpjdet-body-head-v2`. The cache identity includes
-all body and head coordinates, the head mask, detector settings and pinned model
-source/weights. The FAFA image and query caches both bind this identity.
-Switching from Grounding DINO requires new detection, FAFA image and FAFA query
-caches. The supplied configuration uses fresh paths for these three stages.
-A compatible scene cache can be reused. Choose a fresh `output.dir` if the
-previous run is still present. See the [feature contracts](feature_contracts.md)
-for retrieval with an older checkpoint and its original caches.
+New BPJDet detections use layout `bpjdet-body-head-v3`. The layout version tracks
+the association and overlap rules. The cache identity also includes all body and
+head coordinates, the head mask, detector settings and pinned model provenance.
+FAFA image features, FAFA query features and train alignment each bind this
+detection identity.
+
+Build new detection and FAFA caches when switching from Grounding DINO or from
+BPJDet v2. The default detection path is `cache/detections`. If that path holds
+an older cache, archive it under a separate path before building. A compatible
+scene cache can be reused. Archived BPJDet v2 caches can still serve retrieval
+with their original checkpoint and FAFA features. See the
+[feature contracts](feature_contracts.md).

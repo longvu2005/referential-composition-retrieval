@@ -96,7 +96,12 @@ def load_model(device):
         model = state.get("ema") or state["model"]
     finally:
         sys.path.remove(str(source))
-    return model.float().to(device).eval().requires_grad_(False)
+    model = model.float().to(device).eval().requires_grad_(False)
+    # Upstream stores grids in a plain list. Rebuild them on the input device,
+    # including when the first image matches the grid shape saved in the file.
+    detector = model.model[-1]
+    detector.grid = [torch.empty(0) for _ in detector.grid]
+    return model
 
 
 def _iou_one(box, others):
@@ -113,38 +118,62 @@ def _iou_one(box, others):
     return intersection / union.clamp_min(1e-8)
 
 
-def person_slots(body, scores, offsets, heads, spec):
-    """Resolve BPJDet's predicted head centers against observed heads before body NMS.
+def _contains(boxes, points):
+    return ((points >= boxes[..., :2]) & (points <= boxes[..., 2:])).all(-1)
 
-    Head proposals already went through head NMS. Near-identical bodies may be
-    different people when they point to distinct, non-overlapping head detections.
+
+def _link_heads(body, predicted, heads, centers, spec):
+    """Link each observation to the nearest eligible BPJDet head prediction."""
+    size = heads[:, 2:] - heads[:, :2]
+    delta = centers[:, None] - predicted[None]
+    overlap = (
+        torch.minimum(heads[:, None, 2:], body[None, :, 2:])
+        - torch.maximum(heads[:, None, :2], body[None, :, :2])
+    ).clamp_min(0)
+    eligible = (overlap.prod(-1) > spec["head_inside"] * size.prod(-1)[:, None]) & (
+        delta.abs() <= size[:, None]
+    ).all(-1)
+    distance, nearest = delta.square().sum(-1).masked_fill(~eligible, torch.inf).min(1)
+    linked_points = predicted[nearest]
+    inside = _contains(heads, linked_points)
+    owners = body.new_full((len(body),), -1, dtype=torch.long)
+    kept = []
+    head_iou = spec.get("head_iou", 1.0)
+    for head in distance.isfinite().nonzero().flatten().tolist():
+        slot = nearest[head]
+        if owners[slot] >= 0:
+            continue
+        # Only accepted links can suppress a head. Retain overlapping heads
+        # when both regressed centers point to exclusive parts of their boxes.
+        if kept:
+            kept_boxes = heads[kept]
+            distinct = (
+                inside[head]
+                & inside[kept]
+                & ~_contains(kept_boxes, linked_points[head])
+                & ~_contains(heads[head], linked_points[kept])
+            )
+            if ((_iou_one(heads[head], kept_boxes) > head_iou) & ~distinct).any():
+                continue
+        owners[slot] = head
+        kept.append(head)
+    return owners
+
+
+def person_slots(body, scores, offsets, heads, spec, *, head_centers=None):
+    """Pair confidence-ordered heads, then suppress duplicate body slots.
+
+    ``offsets`` are decoded head centers. The optional ``head_centers`` keeps
+    the centers of raw head detections when their crop boxes have been clipped.
     """
-    owners = torch.full((len(body),), -1, dtype=torch.long)
-    if len(body) and len(heads):
-        size = heads[:, 2:] - heads[:, :2]
-        center = (heads[:, :2] + heads[:, 2:]) / 2
-        # Each observed head proposes the body with the nearest regressed head
-        # center, as in BPJDet. Ties use body confidence and then detector order.
-        order = scores.argsort(descending=True, stable=True)
-        distance = torch.cdist(
-            center, offsets[order], compute_mode="donot_use_mm_for_euclid_dist"
-        )
-        nearest = order[distance.argmin(1)]
-        candidates = body[nearest]
-        overlap = (
-            torch.minimum(candidates[:, 2:], heads[:, 2:])
-            - torch.maximum(candidates[:, :2], heads[:, :2])
-        ).clamp_min(0)
-        eligible = (overlap.prod(1) > spec["head_inside"] * size.prod(1)) & (
-            (offsets[nearest] - center).abs() <= size
-        ).all(1)
-        observed = eligible.nonzero().flatten()
-        claimed = nearest[observed]
-        # Multiple credible heads for one proposal cannot identify its owner.
-        unique = torch.bincount(claimed, minlength=len(body))[claimed] == 1
-        owners[claimed[unique]] = observed[unique]
-    # Prefer a verified head-bearing proposal to an otherwise duplicate body.
     order = scores.argsort(descending=True, stable=True)
+    owners = body.new_full((len(body),), -1, dtype=torch.long)
+    if len(body) and len(heads):
+        centers = (
+            (heads[:, :2] + heads[:, 2:]) / 2 if head_centers is None else head_centers
+        )
+        owners[order] = _link_heads(body[order], offsets[order], heads, centers, spec)
+    # Prefer a linked proposal when overlap has no evidence of two people.
     order = order[(owners[order] >= 0).long().argsort(descending=True, stable=True)]
     keep = []
     while len(order):
@@ -163,8 +192,6 @@ def person_slots(body, scores, offsets, heads, spec):
 
 @torch.inference_mode()
 def detect_persons(model, image, device, spec):
-    from torchvision.ops import nms
-
     # Upstream model imports its pinned letterbox implementation on load.
     from utils.augmentations import letterbox
 
@@ -175,6 +202,10 @@ def detect_persons(model, image, device, spec):
         device
     )
     prediction = model(tensor.float().div_(255).unsqueeze(0), augment=False)[0][0]
+    if prediction.ndim != 2 or prediction.shape[-1] != 9:
+        raise ValueError(
+            "BPJDet Body–Head must output boxes, two classes and a head center"
+        )
     rows = (
         prediction[
             prediction[:, 4] > min(spec["body_threshold"], spec["head_threshold"])
@@ -188,13 +219,24 @@ def detect_persons(model, image, device, spec):
     boxes = torch.cat((rows[:, :2] - half_size, rows[:, :2] + half_size), 1)
     shift, scale = rows.new_tensor(pad), rows.new_tensor(gain)
     boxes = (boxes - shift.repeat(2)) / scale.repeat(2)
+    finite = torch.isfinite(boxes).all(1) & torch.isfinite(confidence)
     boxes[:, ::2].clamp_(0, image.width)
     boxes[:, 1::2].clamp_(0, image.height)
     # PIL rounds coordinates when extracting crops.
-    visible = (boxes[:, 2:].round() > boxes[:, :2].round()).all(1)
+    visible = finite & (boxes[:, 2:].round() > boxes[:, :2].round()).all(1)
     body = visible & (labels == 0) & (confidence > spec["body_threshold"])
     head = visible & (labels == 1) & (confidence > spec["head_threshold"])
-    heads = boxes[head]
-    heads = heads[nms(heads, confidence[head], spec["head_iou"])]
+    head_order = head.nonzero().flatten()
+    head_order = head_order[
+        confidence[head_order].argsort(descending=True, stable=True)
+    ]
+    # The pinned model already decoded the offsets to absolute letterbox pixels.
     offsets = (rows[body, 7:9] - shift) / scale
-    return person_slots(boxes[body], confidence[body], offsets, heads, spec)
+    return person_slots(
+        boxes[body],
+        confidence[body],
+        offsets,
+        boxes[head_order],
+        spec,
+        head_centers=(rows[head_order, :2] - shift) / scale,
+    )

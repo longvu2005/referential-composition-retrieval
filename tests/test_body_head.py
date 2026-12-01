@@ -1,10 +1,16 @@
 import json
+import sys
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 import yaml
+from PIL import Image
 
-from rcr.common.bpjdet import person_slots
+from rcr.common import bpjdet
+from rcr.common.bpjdet import detect_persons, person_slots
+from rcr.common.config import load_config
 from rcr.proposed import retrieve
 from rcr.proposed import train as training
 from rcr.proposed.identity import identity_similarity
@@ -12,31 +18,113 @@ from rcr.proposed.matching import partial_identity_matching
 from rcr.proposed.replay import replay_rankings
 from rcr.proposed.supervision import align_identities, supplemental_identities
 
+SLOT_SETTINGS = {"head_inside": 0.6, "body_iou": 0.6, "head_iou": 0.3}
+
 
 def test_distinct_observed_heads_preserve_overlapping_people():
     body = torch.tensor([[0.0, 0.0, 10.0, 20.0]]).repeat(3, 1)
     heads = torch.tensor([[1.0, 1.0, 3.0, 3.0], [7.0, 1.0, 9.0, 3.0]])
     offsets = torch.tensor([[2.0, 2.0], [8.0, 2.0], [4.0, 4.0]])
     scores = torch.tensor([0.8, 0.7, 0.9])
-    settings = {"head_inside": 0.6, "body_iou": 0.6}
-    boxes, observed, valid = person_slots(body, scores, offsets, heads, settings)
+    boxes, observed, valid = person_slots(body, scores, offsets, heads, SLOT_SETTINGS)
     assert len(boxes) == 2
     assert valid.tolist() == [True, True]
     torch.testing.assert_close(observed, heads)
-    # Two credible heads point at a single proposal. Keep only its body view.
+    # Two heads claim one body. The first is the higher-confidence detection.
+    competing = torch.tensor([[0.0, 0.0, 3.0, 3.0], [3.0, 1.0, 6.0, 3.0]])
     boxes, observed, valid = person_slots(
-        body[:1],
-        scores[:1],
-        offsets[:1],
-        torch.tensor([[0.0, 0.0, 3.0, 3.0], [3.0, 1.0, 6.0, 3.0]]),
-        settings,
+        body[:1], scores[:1], offsets[:1], competing, SLOT_SETTINGS
     )
-    assert len(boxes) == 1 and valid.tolist() == [False]
-    assert observed.count_nonzero() == 0
+    assert len(boxes) == 1 and valid.tolist() == [True]
+    torch.testing.assert_close(observed, competing[:1])
     assert all(
         len(x) == 0
-        for x in person_slots(body[:0], scores[:0], offsets[:0], heads, settings)
+        for x in person_slots(body[:0], scores[:0], offsets[:0], heads, SLOT_SETTINGS)
     )
+
+
+def test_head_chooses_the_nearest_eligible_regressed_center():
+    body = torch.tensor([[0.0, 0.0, 3.0, 10.0], [3.0, 0.0, 12.0, 10.0]])
+    scores = torch.tensor([0.9, 0.8])
+    heads = torch.tensor([[4.0, 0.0, 8.0, 4.0]])
+    points = torch.tensor([[6.0, 2.0], [7.0, 2.0]])
+    boxes, observed, valid = person_slots(body, scores, points, heads, SLOT_SETTINGS)
+    assert valid.tolist() == [True, False]
+    torch.testing.assert_close(boxes, body.flip(0))
+    torch.testing.assert_close(observed[valid], heads)
+
+    points[1] = torch.tensor([float("nan"), 2.0])
+    boxes, observed, valid = person_slots(body, scores, points, heads, SLOT_SETTINGS)
+    torch.testing.assert_close(boxes, body)
+    assert not valid.any() and not observed.any()
+
+
+@pytest.mark.parametrize("separate", [True, False])
+def test_head_nms_requires_distinct_learned_support_for_overlapping_heads(separate):
+    body = torch.tensor([[0.0, 0.0, 10.0, 20.0]]).repeat(2, 1)
+    heads = torch.tensor([[0.0, 0.0, 6.0, 4.0], [3.0, 0.0, 9.0, 4.0]])
+    points = torch.tensor(
+        [[1.5, 2.0], [7.5, 2.0]] if separate else [[4.25, 2.0], [5.25, 2.0]]
+    )
+    boxes, observed, valid = person_slots(
+        body, torch.tensor([0.9, 0.9]), points, heads, SLOT_SETTINGS
+    )
+    count = 2 if separate else 1
+    assert len(boxes) == count and valid.all()
+    torch.testing.assert_close(observed, heads[:count])
+
+
+def test_head_suppression_runs_only_on_accepted_links():
+    body = torch.tensor([[6.0, 0.0, 12.0, 20.0]])
+    heads = torch.tensor([[2.0, 0.0, 10.0, 4.0], [6.0, 0.0, 11.0, 4.0]])
+    boxes, observed, valid = person_slots(
+        body, torch.tensor([0.9]), torch.tensor([[8.0, 2.0]]), heads, SLOT_SETTINGS
+    )
+    assert len(boxes) == 1 and valid.tolist() == [True]
+    torch.testing.assert_close(observed, heads[1:])
+
+
+def test_detector_decodes_the_bpjdet_link_before_clipping_the_crop(monkeypatch):
+    def letterbox(image, size, *, stride):
+        return np.zeros((64, 64, 3), dtype=np.uint8), (2.0, 2.0), (8.0, 12.0)
+
+    monkeypatch.setitem(
+        sys.modules, "utils.augmentations", SimpleNamespace(letterbox=letterbox)
+    )
+
+    class Detector(torch.nn.Module):
+        stride = torch.tensor([32])
+
+        def forward(self, image, *, augment):
+            assert not augment and image.shape == (1, 3, 64, 64)
+            return torch.tensor(
+                [
+                    [18, 32, 20, 40, 1.0, 0.6, 0.1, 8, 16],
+                    [20, 32, 24, 40, 1.0, 0.9, 0.1, 12, 16],
+                    [9, 16, 12, 8, 0.5, 0.1, 0.9, 0, 0],
+                    [8, 16, 16, 8, 1.0, 0.1, 0.8, 0, 0],
+                ]
+            )[None], None
+
+    spec = load_config("configs/proposed.yaml")["detector"]
+    boxes, observed, valid = detect_persons(
+        Detector(), Image.new("RGB", (20, 30)), "cpu", spec
+    )
+    assert valid.tolist() == [True]
+    torch.testing.assert_close(boxes, torch.tensor([[0.0, 0.0, 10.0, 20.0]]))
+    torch.testing.assert_close(observed, torch.tensor([[0.0, 0.0, 4.0, 4.0]]))
+
+
+def test_bpjdet_loader_discards_device_specific_grids(tmp_path, monkeypatch):
+    model = torch.nn.Module()
+    detector = torch.nn.Module()
+    detector.grid = [torch.zeros(1, 1, 8, 8, 2)]
+    model.model = torch.nn.ModuleList([detector])
+    monkeypatch.setattr(bpjdet, "prepare", lambda: (tmp_path, tmp_path / "weights.pt"))
+    monkeypatch.setattr(torch, "load", lambda *a, **kw: {"model": model})
+    loaded = bpjdet.load_model("cpu")
+    assert not loaded.training and len(detector.grid) == 1
+    assert detector.grid[0].numel() == 0
 
 
 def test_observed_owner_and_single_head_fallback_use_only_verified_ids():
