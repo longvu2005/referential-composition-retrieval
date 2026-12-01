@@ -94,15 +94,15 @@ loss:
   coarse_temperature: 0.1
   context_weight: 1.0
   context_temperature: 0.1
-  context_rejection_weight: 0.5
+  context_rejection_weight: 0.0
   state_weight: 1.0
   state_temperature: 0.1
 retrieval:
   pooling: subject_mean
   fine_score_mode: linear
-  coverage_weight: 0.06
-  context_weight: 0.05
-  fine_coarse_weight: 0.15
+  coverage_weight: 0.04
+  context_weight: 0.025
+  fine_coarse_weight: 0.10
   coarse_beta: 1.16
   top_m: 500
   fine_batch_size: 64
