@@ -881,10 +881,8 @@ def _train(cfg, output, resumed):
             optimizer.zero_grad(set_to_none=True)
             is_best = False
             validation = None
-            should_evaluate = (
-                not in_warmup
-                and evaluation.get("enabled", False)
-                and (epoch % evaluation["every_epochs"] == 0 or epoch == epochs)
+            should_evaluate = evaluation.get("enabled", False) and (
+                epoch % evaluation["every_epochs"] == 0 or epoch == epochs
             )
             if should_evaluate:
                 validation = _evaluate(
