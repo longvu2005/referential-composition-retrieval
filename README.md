@@ -49,9 +49,9 @@ Continue an interrupted training run with its saved configuration.
 ```
 
 Training warms up grounding, identity retrieval and state, then enables context
-supervision in the same run. A frozen CLIP text tower supplies token and global
-embeddings. One identity head serves coarse retrieval and the partial Hungarian
-assignment shared by FAFA binding, coverage and context.
+supervision in the same run. CLIP text uses LoRA on its last two attention blocks
+to adapt token and global embeddings. One identity head serves coarse retrieval
+and the partial Hungarian assignment shared by FAFA binding, coverage and context.
 
 `output.dir` holds `best.pt`, `selected.yaml` and the resumable `last.pt`.
 Validation selects a checkpoint and calibrates its score coefficients. Test uses

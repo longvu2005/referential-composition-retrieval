@@ -42,20 +42,8 @@ def validate_checkpoint_contract(checkpoint: dict) -> str:
         raise ValueError(
             "unsupported checkpoint architecture. Train with configs/proposed.yaml."
         )
-    config = checkpoint["config"]
-    text_lora = config["model"].get("text_lora")
-    if "lora" in checkpoint["text_encoder"] or (
-        text_lora is not None
-        and (
-            not isinstance(text_lora, dict)
-            or text_lora.get("enabled", False) is not False
-        )
-    ):
-        raise ValueError(
-            "checkpoint requires CLIP LoRA adapters. Use the original code to "
-            "reproduce its rankings or train a new checkpoint."
-        )
     if architecture == BASELINE_ARCHITECTURE_VERSION:
+        config = checkpoint["config"]
         matching = config.get("model", {}).get("fine_matching") or {}
         if matching.get("owner_mode") != DEFAULT_OWNER_MODE:
             raise ValueError(

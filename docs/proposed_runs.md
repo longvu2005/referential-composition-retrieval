@@ -5,12 +5,18 @@
 The proposed model uses native FAFA person tokens, `crop_log_softmax` ownership,
 partial one-to-one Hungarian assignment, `subject_mean` FDA pooling and linear
 B/C/H scoring. The same normalized identity head serves coarse retrieval and
-fine assignment. The CLIP text tower is frozen and the token projection learns.
+fine assignment. The CLIP base weights are frozen. LoRA adapts query and value
+projections in the last two text blocks with rank 8 and alpha 16.
 
-The default schedule is 25 epochs. Grounding, identity, coarse ranking and state
-warm up for the first four epochs. At epoch 5 the warmed binding is copied for
-target-side reasoning and context supervision begins. Validation selects the
-best checkpoint across all evaluated epochs, including warmup.
+The default schedule is 25 epochs. Grounding, identity, coarse ranking and
+state warm up with text adaptation for the first four epochs. At epoch 5 the
+warmed binding is copied for target-side reasoning and context supervision
+begins. Validation selects the best checkpoint across all evaluated epochs,
+including warmup.
+
+The adapter group uses `optimizer.text_lora_lr=0.0001`. The text token projection
+uses `optimizer.text_lr=0.00001`. Both follow the model's cosine schedule. Set
+`model.text_lora.enabled=false` to run the frozen-text control.
 
 ## Configure paths and execution
 
@@ -102,8 +108,9 @@ checkpoints can still be retrieved.
 
 ## Sampling and training diagnostics
 
-Mining refreshes at epochs 7, 11, 15, 19 and 23. Context rejection starts at
-epoch 7. The 32-candidate sampler keeps
+Mining refreshes at epochs 7, 11, 15, 19 and 23. A positive
+`loss.context_rejection_weight` enables context rejection from epoch 7. The
+supplied setting is 0.0. The 32-candidate sampler keeps
 Full Positives, same-ID semantic negatives, mined wrong-ID negatives, a partial-ID
 top-up and random fallback. All candidates in one query row are unique.
 
@@ -116,8 +123,8 @@ required IDs plus extra people remain identity positives.
 Mining reserves `semantic_top_quota=2` top eligible same-ID negatives and
 draws the remaining mined slots from the ranked window. The configured
 `semantic_context_quota=2` can replace random mined slots using raw H.
-Wrong-ID rejection mining uses `rejection_mining_context_weight=0.005`; this is
-separate from the loss coefficient `b_train=0.05` and validation's calibrated b.
+When active, wrong-ID rejection mining uses `rejection_mining_context_weight=0.005`.
+Training scores use `b_train=0.05` and validation calibrates its own coefficient.
 Mid-epoch resume restores saved pools and consumed generator state without
 refreshing the current epoch's pools. `hard_negatives.json` records the pools
 and mining coefficient.
@@ -194,8 +201,8 @@ or shortlist requires fresh retrieval. See the [reporting guide](experiments.md)
 ## Artifacts
 
 - `config.yaml` contains the effective training configuration.
-- `best.pt` contains the validation-selected model and text projection.
-- `last.pt` records durable state for exact resume.
+- `best.pt` contains the validation-selected model, text projection and adapter weights.
+- `last.pt` also records durable optimizer and training state for exact resume.
 - `selected.yaml` binds the checkpoint hash, validation fingerprint and score settings.
 - `selected/val/` contains selected validation rankings and metrics.
 - `history.jsonl` records committed epoch metrics.
@@ -210,9 +217,9 @@ Compare independent runs on the same physical GPU, driver, Python environment,
 source revision, finalized data and completed caches. Keep seed, batch sizes,
 AMP and CPU thread count fixed. Use a fresh output directory for each run.
 
-The resume regression uses a small native CLIP model, dropout, CUDA AMP and
-prefetch. It resumes an interrupted run in a new process with another hash
-seed and runs with pytest and randomly initialized CLIP weights.
+The resume regression uses a small native CLIP model with LoRA, dropout,
+CUDA AMP and prefetch. It resumes an interrupted run in a new process with
+another hash seed and runs with pytest and randomly initialized CLIP weights.
 
 ```bash
 export CUDA_VISIBLE_DEVICES=0
@@ -240,7 +247,8 @@ def load_pair(filename):
             for run in ("repeat-a", "repeat-b")]
 
 def weights(checkpoint):
-    return checkpoint["model"], checkpoint["text_encoder"]["projection"]
+    text = checkpoint["text_encoder"]
+    return checkpoint["model"], text["projection"], text.get("lora", {}).get("weights", {})
 
 for filename in ("last.pt", "best.pt"):
     left, right = load_pair(filename)
@@ -251,7 +259,7 @@ for key in ("sample_ids", "gallery_ids"):
 for key, value in left.items():
     if isinstance(value, torch.Tensor):
         torch.testing.assert_close(value, right[key], rtol=0, atol=0, msg=key)
-print("Model weights, text projection, selected scores and rankings match exactly.")
+print("Model weights, text state, selected scores and rankings match exactly.")
 PYTHON
 )
 ```

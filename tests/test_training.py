@@ -431,11 +431,13 @@ def test_training_enables_identity_crop_mining_after_warmup(
         )
 
 
+@pytest.mark.parametrize("use_lora", [False, True])
 def test_training_validation_matches_run_with_the_same_parameters(
-    tiny_training_run, monkeypatch
+    tiny_training_run, monkeypatch, use_lora
 ):
-    cfg, cache, _, _ = tiny_training_run
+    cfg, cache, wandb_run, _ = tiny_training_run
     _use_native_clip_text(monkeypatch)
+    cfg["model"]["text_lora"].update(enabled=use_lora, rank=4)
     cfg["candidate_ks"] = [1]
     checkpoint = training.train(cfg)
     data = training.load_rcr_data(None)
@@ -447,9 +449,28 @@ def test_training_validation_matches_run_with_the_same_parameters(
     saved = torch.load(
         checkpoint.parent / "selected/val/rankings.pt", weights_only=True
     )
+    # Checkpoint provenance remains authoritative even with a conflicting YAML.
+    run["model"]["text_lora"]["enabled"] = not use_lora
     ranking_output = retrieve.retrieve(run)
+    assert ranking_output["provenance"]["config"]["model"]["text_lora"]["enabled"] is (
+        use_lora
+    )
     for key in ("coarse_topm_scores", "context", "rankings"):
         torch.testing.assert_close(ranking_output[key], saved[key])
+    last = torch.load(checkpoint.parent / "last.pt", weights_only=True)
+    groups = last["training_state"]["optimizer"]["param_groups"]
+    assert len(groups) == 2 + use_lora
+    assert ("lora" in last["text_encoder"]) is use_lora
+    if use_lora:
+        weights = last["text_encoder"]["lora"]["weights"]
+        assert any(
+            value.any() for key, value in weights.items() if key.endswith("lora_b")
+        )
+        assert len(groups[2]["params"]) == len(weights)
+        assert groups[2]["lr"] == cfg["optimizer"]["text_lora_lr"]
+        assert any(
+            log.get("train/text_lora_gradient_norm", 0) > 0 for log in wandb_run.logs
+        )
     result = evaluate_run(run, data=data)
     trained = json.loads(
         (checkpoint.parent / "evaluation/epoch_001/val_metrics.json").read_text()
@@ -464,6 +485,7 @@ def test_training_is_independent_of_validation_frequency(
 ):
     cfg, _, _, _ = tiny_training_run
     _use_native_clip_text(monkeypatch)
+    cfg["model"]["text_lora"].update(enabled=True, rank=4)
     cfg["train"].update(epochs=6, context_warmup_epochs=4)
     cfg["train"]["sampling"]["warmup_epochs"] = 6
 
@@ -3079,6 +3101,7 @@ with MonkeyPatch.context() as patch:
     cfg, _, _, _ = conftest.tiny_training_run.__wrapped__(directory, patch)
     _configure(cfg, training.load_rcr_data(None))
     _use_native_clip_text(patch)
+    cfg['model']['text_lora'].update(enabled=True, rank=4)
     cfg['runtime']['device'] = device
     cfg['train']['amp'] = device == 'cuda'
     cfg['train']['context_batch_size'] = 1

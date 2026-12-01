@@ -294,7 +294,7 @@ def main(argv=None):
             "checkpoint and optimizer"
         ),
         "excludes": (
-            "image/disk I/O, frozen CLIP forward, extra identity sampling, "
+            "image/disk I/O, CLIP text tower and adapters, extra identity sampling, "
             "gallery mining and validation"
         ),
         "device": str(device),

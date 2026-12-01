@@ -1,4 +1,4 @@
-"""Train the proposed model from frozen CLIP and FAFA caches."""
+"""Train the proposed model with cached visual features and CLIP text."""
 
 import json
 import math
@@ -51,6 +51,7 @@ from rcr.proposed.nn.encoders import (
     load_text_encoder_state,
     load_text_modules,
     text_encoder_state,
+    text_lora_settings,
 )
 from rcr.proposed.nn.model import DEFAULT_COARSE_BETA, RCRModel
 from rcr.proposed.prefetch import OrderedPrefetch, VisualStager
@@ -83,6 +84,8 @@ from rcr.proposed.sampling import (
 )
 from rcr.proposed.scores import MINING_CONTEXT_WEIGHT
 from rcr.proposed.supervision import TrainSupervision
+
+DEFAULT_TEXT_LORA_LR = 1e-4
 
 
 def _grad_scaler(enabled):
@@ -182,7 +185,7 @@ def _gradient_norm(*modules):
 
 
 def build_optimizer(model, text_encoder, config):
-    """Keep distinct learning rates for the model and text projection."""
+    """Keep distinct rates for the model, text projection and text adapters."""
     groups = [
         {
             "params": [p for p in model.parameters() if p.requires_grad],
@@ -190,6 +193,15 @@ def build_optimizer(model, text_encoder, config):
         },
         {"params": text_encoder.proj.parameters(), "lr": config["text_lr"]},
     ]
+    adapters = [
+        parameter
+        for _, parameter in text_encoder.named_lora_parameters()
+        if parameter.requires_grad
+    ]
+    if adapters:
+        groups.append(
+            {"params": adapters, "lr": config.get("text_lora_lr", DEFAULT_TEXT_LORA_LR)}
+        )
     return torch.optim.AdamW(groups, weight_decay=config["weight_decay"])
 
 
@@ -309,6 +321,7 @@ def _make_checkpoint(
             **cfg,
             "model": {
                 **cfg["model"],
+                "text_lora": dict(text_encoder.lora),
                 "fine_matching": dict(model.fine_matching),
                 "context_person_tokens": model.context_person_tokens,
             },
@@ -338,12 +351,21 @@ def _make_checkpoint(
 
 def _training_config(cfg):
     check_clip_config(cfg)
+    lora = text_lora_settings(cfg["model"].get("text_lora"))
+    optimizer = cfg["optimizer"]
+    if lora["enabled"]:
+        lr = optimizer.get("text_lora_lr", DEFAULT_TEXT_LORA_LR)
+        if type(lr) not in (float, int) or not math.isfinite(lr) or lr <= 0:
+            raise ValueError("optimizer.text_lora_lr must be finite and positive")
+        optimizer = {**optimizer, "text_lora_lr": lr}
     cfg = {
         **cfg,
         "loss": loss_settings(cfg["loss"]),
+        "optimizer": optimizer,
         "checkpointing": checkpoint_settings(cfg.get("checkpointing", {})),
         "model": {
             **cfg["model"],
+            "text_lora": lora,
             "fine_matching": matching_settings(cfg["model"].get("fine_matching")),
         },
         "train": {
@@ -529,6 +551,7 @@ def _train(cfg, output, resumed):
     scene, people, *_ = cache.load(torch.tensor([0]))
     scene_dim, person_dim = scene.shape[-1], people.shape[-1]
     model_cfg = cfg["model"]
+    use_text_lora = model_cfg["text_lora"]["enabled"]
     dim = model_cfg.get("dim", scene_dim)
     tokenizer, text_encoder = load_text_modules(
         model_cfg["text_model"],
@@ -536,6 +559,8 @@ def _train(cfg, output, resumed):
         device,
         revision=cfg["image_encoder"]["revision"],
         cache_mib=cache_cfg.get("text_lru_mib", 0),
+        lora=model_cfg["text_lora"],
+        train_amp=amp,
         **({"tokenizer_source": output / "tokenizer"} if resumed is not None else {}),
     )
     if text_encoder.global_dim != cache.global_dim:
@@ -676,6 +701,12 @@ def _train(cfg, output, resumed):
             )
             for group, base_lr in zip(optimizer.param_groups, base_lrs, strict=True):
                 group["lr"] = base_lr * lr_factor
+            learning_rates = {
+                "model_lr": optimizer.param_groups[0]["lr"],
+                "text_lr": optimizer.param_groups[1]["lr"],
+            }
+            if use_text_lora:
+                learning_rates["text_lora_lr"] = optimizer.param_groups[2]["lr"]
             in_warmup = epoch <= warmup_epochs and cfg["loss"]["context_weight"] > 0
             phase = "warmup" if in_warmup else "joint"
             epoch_loss = {
@@ -1050,6 +1081,8 @@ def _train(cfg, output, resumed):
                         "model": _gradient_norm(model),
                         "text": _gradient_norm(text_encoder.proj),
                     }
+                    if use_text_lora:
+                        norms["text_lora"] = _gradient_norm(text_encoder.backbone)
                     gradient_norms = {
                         key: value.item()
                         for key, value in checks.cpu_values(norms).items()
@@ -1076,8 +1109,9 @@ def _train(cfg, output, resumed):
                                 f"train/{key}_gradient_norm": value
                                 for key, value in gradient_norms.items()
                             },
-                            "train/model_lr": optimizer.param_groups[0]["lr"],
-                            "train/text_lr": optimizer.param_groups[1]["lr"],
+                            **{
+                                f"train/{key}": lr for key, lr in learning_rates.items()
+                            },
                             "train/context_weight": epoch_loss["context_weight"],
                             "train/context_rejection_weight": epoch_loss[
                                 "context_rejection_weight"
@@ -1114,8 +1148,7 @@ def _train(cfg, output, resumed):
                 "phase": phase,
                 "context_weight": epoch_loss["context_weight"],
                 "context_rejection_weight": epoch_loss["context_rejection_weight"],
-                "model_lr": optimizer.param_groups[0]["lr"],
-                "text_lr": optimizer.param_groups[1]["lr"],
+                **learning_rates,
                 **{
                     f"train_{name}": value / len(train_samples)
                     for name, value in totals.items()
@@ -1236,8 +1269,7 @@ def _train(cfg, output, resumed):
                         "context_rejection_weight"
                     ],
                     "epoch/warmup": in_warmup,
-                    "epoch/model_lr": epoch_log["model_lr"],
-                    "epoch/text_lr": epoch_log["text_lr"],
+                    **{f"epoch/{key}": lr for key, lr in learning_rates.items()},
                     **{f"epoch/{name}": epoch_log[f"train_{name}"] for name in totals},
                     **{f"epoch/{name}": value for name, value in crop_totals.items()},
                     **{

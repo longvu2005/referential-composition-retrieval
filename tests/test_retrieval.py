@@ -1688,6 +1688,7 @@ def test_shared_identity_head_drives_coarse_and_fine_matching(
 @pytest.mark.parametrize(
     "architecture,legacy_schema",
     [
+        (ARCHITECTURE_VERSION, False),
         (BASELINE_ARCHITECTURE_VERSION, False),
         (BASELINE_ARCHITECTURE_VERSION, True),
         (LEGACY_MATCHING_ARCHITECTURE_VERSION, False),
@@ -1700,7 +1701,10 @@ def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
     current = retrieve.retrieve(cfg)
     checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
     checkpoint["architecture_version"] = architecture
-    checkpoint["config"]["model"]["text_lora"] = {"enabled": False}
+    if architecture == ARCHITECTURE_VERSION:
+        checkpoint["config"]["model"].pop("text_lora")
+    else:
+        checkpoint["config"]["model"]["text_lora"] = {"enabled": False}
     if architecture == LEGACY_MATCHING_ARCHITECTURE_VERSION:
         checkpoint["model"].update(
             {
@@ -1725,7 +1729,8 @@ def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
         torch.testing.assert_close(baseline[key], current[key], rtol=0, atol=0)
     assert baseline["provenance"]["architecture_version"] == architecture
     assert (
-        baseline["provenance"]["inference_architecture_version"] == ARCHITECTURE_VERSION
+        baseline["provenance"].get("inference_architecture_version", architecture)
+        == ARCHITECTURE_VERSION
     )
     if legacy_schema:
         for item in (baseline, baseline["provenance"]):
@@ -1760,13 +1765,15 @@ def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
     assert sha256_file(path) == source_digest
 
 
-@pytest.mark.parametrize("removed", ["adapter_settings", "adapter_weights", "matcher"])
-def test_retrieval_rejects_checkpoints_requiring_removed_modules(
-    saved_pipeline, monkeypatch, removed
+@pytest.mark.parametrize(
+    "incompatible", ["adapter_settings", "adapter_weights", "matcher"]
+)
+def test_retrieval_rejects_incompatible_checkpoint_components(
+    saved_pipeline, monkeypatch, incompatible
 ):
     cfg, _, _ = saved_pipeline
     checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
-    if removed == "matcher":
+    if incompatible == "matcher":
         checkpoint["architecture_version"] = LEGACY_MATCHING_ARCHITECTURE_VERSION
         state = checkpoint["model"]
         state["matching_head.proj.weight"] = state["identity_head.proj.weight"].clone()
@@ -1774,11 +1781,12 @@ def test_retrieval_rejects_checkpoints_requiring_removed_modules(
         expected = "requires a separate matching head"
     else:
         checkpoint["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
-        if removed == "adapter_settings":
+        if incompatible == "adapter_settings":
             checkpoint["config"]["model"]["text_lora"] = {"enabled": True}
+            expected = "LoRA settings differ"
         else:
             checkpoint["text_encoder"]["lora"] = {"weights": {}}
-        expected = "requires CLIP LoRA adapters"
+            expected = "LoRA is disabled"
     torch.save(checkpoint, cfg["checkpoint"])
     monkeypatch.setattr(
         retrieve,

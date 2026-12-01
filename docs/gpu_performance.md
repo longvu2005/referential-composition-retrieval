@@ -13,7 +13,7 @@ The supplied configuration enables these settings:
 | `retrieval.query_batch_size` | 8 | Batches query/text encoding and coarse scoring by Subject count. |
 | `retrieval.prefetch_batches` | 1 | Reads one future fine-scoring chunk on a CPU worker; zero selects serial evaluation. |
 | `retrieval.gpu_cache_mib` | 512 | Budget for resident gallery identity/mask/global projections. |
-| `cache.text_lru_mib` | 768 | CPU budget for projected states from the frozen CLIP text tower. |
+| `cache.text_lru_mib` | 768 | CPU budget for frozen CLIP text states before the LoRA blocks. The frozen-text control caches the full tower's outputs. |
 | `cache.native_lru_mib` | 256 | Independent CPU LRU for native shards; batch prefetch retains at most 128 MiB of target tokens. |
 
 Training uses the following input path:
@@ -33,7 +33,7 @@ Training uses the following input path:
 3. With prefetch enabled on CUDA, the worker pins source buffers and copies frozen
    inputs on a separate CUDA stream. The consumer waits on an event and records
    the tensors on its stream. CPU source buffers are retained until consumption.
-   Neural forwards, dropout, text projection and optimizer work stay on the
+   Neural forwards, dropout, text adaptation and optimizer work stay on the
    training thread.
    Small masks/labels share pinned transfer packets by dtype; larger visual
    payloads retain their stored precision and bounded buffers. Consumer stream
@@ -133,11 +133,11 @@ CPU/GPU boundaries are intentional and bounded as follows:
 | Identity crop mining | Known annotation positions stay on CPU; only the model-dependent hardness vector is read when hard mining is active. |
 | Fine matching | One packed similarity/mask/geometry read per chunk for exact SciPy assignment; context flags share that read. CPU assignments also drive native-token gathers. |
 | Train checks and metrics | One FP32 packet per step, validated before backward or optimizer updates. Nested losses add device predicates without Python truth-value checks. |
-| Gradient logging | Model/text norms share one read at the configured log interval. AMP optimizer overflow checks retain their framework behavior. |
+| Gradient logging | Model, text projection and adapter norms share one read at the configured log interval. AMP optimizer overflow checks retain their framework behavior. |
 | Coarse retrieval/mining | Identity and state scores share one read per query batch; both use the same CPU shortlist/fusion convention. |
 | Fine retrieval/mining | H, C, subject-mean native pooling and pending numerical checks share one read per query. |
 | Gallery projection | Residency is decided from CPU masks and the VRAM budget before projection. Resident outputs stay on GPU; the fallback reads identity/state together per chunk. |
-| Frozen text cache | The frozen CLIP text layers encode each distinct uncached row at a fixed shape of one sequence by 77 positions, with autocast disabled. Training, mining and retrieval use this path even when the LRU is disabled. Misses share a batched transfer and hits upload unique cached rows together. |
+| Frozen text cache | The frozen CLIP prefix encodes each uncached text at a fixed shape of one sequence by 77 positions in FP32. LoRA blocks run on each forward with CUDA AMP in training and FP32 in evaluation. Misses share a batched transfer and hits upload unique cached rows together. |
 | Checkpoints | Commit the consumed training stream, without fencing the independent producer copy stream. Tensor serialization still performs its required state copies. |
 
 CPU annotation layouts replace CUDA boolean-index operations whose output size
@@ -230,7 +230,8 @@ separate extra step so dispatch instrumentation cannot duplicate trace events.
 CUDA runtime/internal
 synchronizations are visible in the trace; source bytes are logical payloads,
 not measured PCIe traffic. It excludes
-real cache assembly, frozen CLIP forward, producer overlap, mining and validation.
+real cache assembly, the CLIP text tower and its adapters, producer overlap, mining
+and validation.
 Compare the same workload/configuration, hardware, software, person counts and
 AMP mode. `--people` controls crowded-image padding; `--no-amp` gives an FP32
 control. For a CPU functional check:

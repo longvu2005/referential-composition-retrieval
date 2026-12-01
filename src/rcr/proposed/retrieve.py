@@ -39,6 +39,8 @@ from rcr.proposed.nn.encoders import (
     check_clip_config,
     load_text_encoder_state,
     load_text_modules,
+    text_lora_settings,
+    validate_text_encoder_state,
 )
 from rcr.proposed.nn.model import DEFAULT_COARSE_BETA, RCRModel
 from rcr.proposed.ranking import (
@@ -115,7 +117,8 @@ def retrieve(
     # Architecture settings are checkpoint-authoritative for regular retrieval.
     # A retrieval YAML cannot silently change query encoding after val selection.
     model_cfg = dict(train_cfg["model"])
-    model_cfg.pop("text_lora", None)
+    model_cfg["text_lora"] = text_lora_settings(model_cfg.get("text_lora"))
+    validate_text_encoder_state(checkpoint["text_encoder"], model_cfg["text_lora"])
     model_cfg["fine_matching"] = matching_settings(model_cfg.get("fine_matching"))
     model_state = _checkpoint_model_state(checkpoint)
     background = model_cfg["fine_matching"]["background_logit"]
@@ -230,6 +233,7 @@ def retrieve(
         tokenizer_source=tokenizer_path,
         revision=checkpoint.get("text_model_revision"),
         cache_mib=cfg.get("cache", {}).get("text_lru_mib", 0),
+        lora=model_cfg["text_lora"],
     )
     load_text_encoder_state(text_encoder, tokenizer, checkpoint["text_encoder"])
 

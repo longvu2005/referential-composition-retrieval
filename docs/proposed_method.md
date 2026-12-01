@@ -7,10 +7,15 @@ images.
 ## Features
 
 Grounding DINO provides person detections. Frozen CLIP image features represent
-the scene as 49 patches from 224 by 224 CLIP ViT-B/32 inputs. The frozen CLIP
-text tower supplies token features for a learned projection and a native global
-embedding for state scoring. Frozen FAFA encodes person crops, Q-Former target
-tokens and text-conditioned query person features.
+the scene as 49 patches from 224 by 224 CLIP ViT-B/32 inputs. Frozen FAFA encodes
+person crops, Q-Former target tokens and text-conditioned query person features.
+
+The CLIP text tower applies LoRA to the query and value projections of its last
+two attention blocks. Each adapted projection adds `(alpha/r) B(Ax)` to the
+frozen linear output. The default rank is 8 and alpha is 16. `B` starts at zero.
+The adapted tower supplies token features for grounding and composition and a
+global end-of-text embedding for state scoring. The token projection and LoRA
+matrices train from the first epoch.
 See the [feature contracts](feature_contracts.md) for compatibility requirements.
 
 ## Grounding and composition
@@ -254,12 +259,13 @@ After the split, gradients through `H` reach the reasoner, composition,
 target-side binding and shared feature projections. Grounding and coarse
 supervision continue to train the query-side binding.
 
-The supplied configuration uses context weight 1.0, temperature 0.1 and
-rejection weight 0.5. Training reads `a_train=0.06` and `b_train=0.05` from
-the retrieval configuration. Validation searches the configured `(a,b,eta)`
+The supplied configuration uses context weight 1.0 and temperature 0.1. Its
+context rejection weight is 0.0. Training reads `a_train=0.06` and
+`b_train=0.05` from the retrieval configuration. Validation searches the `(a,b,eta)`
 grid of 560 combinations independently of these training coefficients.
-Epochs 1–4 train grounding, identity, coarse ranking and state. Context starts
-at epoch 5. The sampling warmup controls when mining and rejection start.
+Epochs 1–4 train grounding, identity, coarse ranking and state with text
+adaptation. Context starts at epoch 5. The sampling warmup controls when
+mining and any configured rejection objective start.
 
 The hinge loss reuses the forward's `B`, `C` and weighted `H` in FP32 and uses
 fixed-shape tensor operations with deferred numerical checks. It introduces no
@@ -278,8 +284,8 @@ sampler reserves the two highest-ranked eligible same-ID negatives when its
 mined quota permits, then samples the other mined slots from the same window.
 A positive `semantic_context_quota` optionally ranks covered same-ID negatives
 by raw H for replacement of randomly drawn mined slots.
-For one rejection slot, the miner computes H on the screened wrong-ID group
-(including zero overlap and partial identity). On that list it compares
+When context rejection is enabled, the miner computes H on the screened
+wrong-ID group (including zero overlap and partial identity). On that list it compares
 `z(B' + a*C) + eta*z(G)` with `z(B' + a*C + b_mine*H) + eta*z(G)`, where
 `B'=model.binding_scale*B` and `b_mine=0.005`. Population z-scores precede the
 `C>0` filter; ranks and the top-ten test follow it, with coarse order breaking

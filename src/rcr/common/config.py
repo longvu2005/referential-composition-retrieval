@@ -92,9 +92,8 @@ def checkpoint_settings(settings: dict) -> dict:
 def validate_training_schedule(cfg: dict) -> None:
     """Reject no-op training, bad seeds and invalid intervals before any writes."""
     obsolete = (
-        ("model", ("text_lora",)),
         ("train", ("matching_epochs", "matching_margin", "stage")),
-        ("optimizer", ("text_lora_lr", "matching_lr")),
+        ("optimizer", ("matching_lr",)),
         (None, ("matching_initialization",)),
     )
     for section, keys in obsolete:

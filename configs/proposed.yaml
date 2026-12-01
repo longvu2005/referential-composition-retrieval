@@ -30,6 +30,11 @@ cache:
   text_lru_mib: 768
 model:
   text_model: openai/clip-vit-base-patch32
+  text_lora:
+    enabled: true
+    last_layers: 2
+    rank: 8
+    alpha: 16
   dim: 384
   dropout: 0.1
   identity_dim: 128
@@ -49,7 +54,7 @@ model:
     duplicate_iou: 0.9
 train:
   epochs: 25
-  context_warmup_epochs: 4  # Warm up grounding, identity, coarse retrieval and state.
+  context_warmup_epochs: 4  # Enable context after four epochs with text adaptation.
   batch_size: 24
   candidates: 32
   context_batch_size: 64
@@ -78,8 +83,9 @@ train:
 optimizer:
   lr: 0.0001
   text_lr: 1.0e-05
+  text_lora_lr: 0.0001
   min_lr_ratio: 0.1
-  weight_decay: 0.01
+  weight_decay: 0.001
 loss:
   grounding_weight: 1.0
   identity_weight: 0.1
