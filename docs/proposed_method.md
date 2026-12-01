@@ -49,6 +49,43 @@ with Subject roles and the requested change.
 Membership and identity matching use predicted evidence at inference. Ground
 truth annotations provide training supervision and evaluation labels.
 
+### Annotation alignment
+
+Training and diagnostics attach annotated head IDs to existing person detections.
+Both inputs must contain finite `xyxy` coordinates with positive width and height.
+A head is eligible for a crop only when its center lies inside that crop. A clean
+candidate contains exactly one annotated head center, counting all heads in the
+image. Alignment preserves every detector box and its original slot.
+
+The partial one-to-one assignment optimizes three priorities in order: maximize
+clean matches, maximize all matches, then minimize their total geometric cost:
+
+```text
+cost(head, crop) = ((head_cx - crop_cx) / crop_width)^2
+                + ((head_cy - crop_y1) / crop_height)^2
+```
+
+First, each head with clean candidates takes its lowest-cost clean crop. These
+choices cannot compete across heads because each clean crop contains only one
+head center. Second, a minimum-cost assignment handles the remaining heads and
+crops, with a private null for each remaining head. Its null cost makes an extra
+valid match preferable to any possible reduction in total geometric cost. This
+gives the stated priorities without allowing a multi-head crop to displace an
+available clean crop. Geometry ranks eligible crops; it does not impose a head
+coverage threshold or require the smallest crop.
+
+Canonical labels retain multi-head fallback matches when no clean candidate is
+available. Grounding and base identity supervision still use these canonical
+labels. Supplemental labels retain only canonical matches containing exactly
+one annotated head center; context verification and conservative identity mining
+use this restriction. Unmatched and unused duplicate crops remain unknown and
+are excluded from supervised grounding and identity losses.
+
+Clean here describes the available head annotations. An unannotated person can
+still appear inside such a crop. This alignment improves annotation placement;
+predicted ownership, identity matching and duplicate suppression at inference
+remain separate operations.
+
 ## Retrieval and reasoning
 
 Coarse retrieval combines identity similarity with global image-text state

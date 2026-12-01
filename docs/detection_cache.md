@@ -47,6 +47,28 @@ features. Changes to detections or person preprocessing affect dependent person
 features. Readers validate stored identities and provenance before reuse.
 Visual extraction and train annotation alignment remain separate.
 
+### Train annotation alignment
+
+The supervision cache uses `train-head-alignment-v4`, which prioritizes crops
+containing one annotated head before assigning any multi-head fallback. See the
+[method](proposed_method.md#annotation-alignment) for its assignment objective and
+the distinction between canonical and supplemental labels.
+
+The cache key includes the alignment version, detection identity and train head
+annotations. Training automatically recomputes labels when this key changes;
+labels from the previous matcher are not reused. To prepare all train labels
+before training, run from the repository root with the active proposed runtime:
+
+```bash
+python -m tools.run prepare-supervision --config configs/proposed.yaml
+```
+
+Changing only annotation alignment reuses the existing detection, scene and FAFA
+feature caches because box coordinates and crop order remain unchanged. Start a
+new training run with a fresh `output.dir`: exact resume checks source hashes and
+rejects checkpoints from the previous matcher implementation. Preparing labels
+does not update weights in an existing checkpoint.
+
 ## Supported detection inputs
 
 The pipeline uses the independent pixel-box detection cache. Older combined

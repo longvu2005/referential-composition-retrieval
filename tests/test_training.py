@@ -1,6 +1,7 @@
 """Training objectives, sampling, memory equivalence and checkpoint recovery."""
 
 import copy
+import hashlib
 import json
 import math
 import os
@@ -9,6 +10,7 @@ import signal
 import subprocess
 import sys
 from copy import deepcopy
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +41,12 @@ from rcr.proposed.sampling import (
     annotation_candidate_pools,
     sample_candidates,
     sampling_settings,
+)
+from rcr.proposed.supervision import (
+    TrainSupervision,
+    align_identities,
+    match_heads_to_persons,
+    supplemental_identities,
 )
 from tests.helpers import (
     TextBackbone,
@@ -73,6 +81,248 @@ def _use_native_clip_text(monkeypatch):
     monkeypatch.setattr(
         sys.modules["transformers"].CLIPTextModelWithProjection, "from_pretrained", load
     )
+
+
+@pytest.mark.parametrize(
+    ("head_rows", "person_boxes", "expected", "clean_slots"),
+    [
+        (
+            [("2002", 389, 129, 118, 143), ("2003", 264, 19, 143, 179)],
+            [
+                [553.2, 40.7, 706.8, 435.4],
+                [688.3, 287.4, 841.9, 450.5],
+                [690.5, 71.9, 855.0, 441.7],
+                [854.3, 99.3, 1006.8, 404.5],
+                [370.5, 134.7, 621.8, 682.6],
+                [0.5, 7.5, 184.0, 440.6],
+                [0.1, 329.1, 31.3, 473.8],
+                [844.0, 306.8, 986.8, 446.0],
+                [175.9, 38.7, 282.9, 227.0],
+                [172.7, 28.0, 402.3, 682.6],
+                [13.6, 319.2, 181.0, 472.6],
+                [583.0, 316.2, 680.0, 437.5],
+                [358.6, 29.9, 597.6, 325.3],
+                [979.1, 353.7, 1023.9, 507.3],
+                [172.4, 27.7, 602.2, 683.0],
+            ],
+            {4: "2002", 9: "2003"},
+            {4, 9},
+        ),
+        (
+            [
+                ("71", 122, 227, 159, 202),
+                ("1015", 688, 136, 156, 215),
+                ("1017", 480, 160, 131, 177),
+                ("1021", 278, 295, 138, 184),
+                ("1023", 298, 99, 138, 184),
+            ],
+            [
+                [249.0, 286.6, 539.9, 682.4],
+                [464.0, 162.6, 692.7, 682.1],
+                [0.6, 229.7, 291.8, 682.4],
+                [270.4, 99.0, 513.2, 458.4],
+                [659.1, 139.8, 1015.4, 682.2],
+                [968.3, 244.8, 1023.5, 681.6],
+                [245.7, 98.9, 514.0, 680.9],
+                [463.4, 162.5, 917.6, 682.1],
+            ],
+            {0: "1021", 1: "1017", 2: "71", 4: "1015", 6: "1023"},
+            {0, 1, 2, 4},
+        ),
+    ],
+    ids=["single-person-p9-beats-group-p14", "single-person-p4-beats-group-p7"],
+)
+def test_head_alignment_recovers_clean_crops_from_visual_audit(
+    head_rows, person_boxes, expected, clean_slots
+):
+    # Reproduce the annotated heads and rounded detector boxes in the audit.
+    heads = [
+        dict(identity_id=identity, x=x, y=y, width=width, height=height)
+        for identity, x, y, width, height in head_rows
+    ]
+    item = {"boxes_pixel": torch.tensor(person_boxes)}
+    original = item["boxes_pixel"].clone()
+    labels = align_identities(item, heads)
+    clean = supplemental_identities(item, heads, labels)
+    assert labels == [expected.get(slot) for slot in range(len(person_boxes))]
+    assert clean == [
+        expected.get(slot) if slot in clean_slots else None
+        for slot in range(len(person_boxes))
+    ]
+    assert torch.equal(item["boxes_pixel"], original)
+
+
+@pytest.mark.parametrize(
+    ("centers", "persons", "expected"),
+    [
+        (
+            [(1, 1), (6, 1), (11, 11)],
+            [[-3, 0, 7, 21], [5, 0, 15, 12], [-99, 0, 7, 21]],
+            [0, 2, 1],
+        ),
+        (
+            [(1, 1), (11, 1)],
+            [[-99, 0, 101, 100], [-20, 0, 12, 100]],
+            [1, 0],
+        ),
+    ],
+    ids=["maximum-coverage", "minimum-total-cost"],
+)
+def test_head_alignment_fallback_is_global(centers, persons, expected):
+    heads = torch.tensor([[x - 0.1, y - 0.1, x + 0.1, y + 0.1] for x, y in centers])
+    assert match_heads_to_persons(heads, torch.tensor(persons)).tolist() == expected
+
+
+@pytest.mark.parametrize(
+    ("heads", "persons", "expected"),
+    [
+        ([], [], []),
+        ([], [[0, 0, 10, 10]], [-1]),
+        ([[0, 0, 1, 1]], [], []),
+        ([[20, 20, 21, 21]], [[0, 0, 10, 10]], [-1]),
+        (
+            [[1, 1, 3, 3], [6, 1, 8, 3], [20, 20, 22, 22]],
+            [[0, 0, 10, 10]],
+            [1],
+        ),
+    ],
+)
+def test_head_alignment_allows_empty_and_partial_matches(heads, persons, expected):
+    heads = torch.tensor(heads, dtype=torch.float64).reshape(-1, 4)
+    persons = torch.tensor(persons, dtype=torch.float64).reshape(-1, 4)
+    result = match_heads_to_persons(heads, persons)
+    assert result.tolist() == expected
+    assert result.dtype == torch.int64 and result.device == persons.device
+
+
+def test_head_alignment_integer_inputs_and_stable_clean_ties():
+    heads = torch.tensor([[1, 1, 3, 3]])
+    persons = torch.tensor([[0, 0, 10, 10], [0, 0, 10, 10]])
+    originals = heads.clone(), persons.clone()
+    for _ in range(2):
+        assert match_heads_to_persons(heads, persons).tolist() == [0, -1]
+    assert torch.equal(heads, originals[0])
+    assert torch.equal(persons, originals[1])
+
+
+@pytest.mark.parametrize("side", ["heads", "persons"])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        torch.zeros(4),
+        torch.zeros(1, 5),
+        torch.tensor([[0, 0, float("nan"), 1]]),
+        torch.tensor([[0, 0, 1, float("inf")]]),
+        torch.tensor([[0, 0, 0, 1]]),
+        torch.tensor([[1, 0, 0, 1]]),
+    ],
+)
+def test_head_alignment_rejects_invalid_geometry(side, invalid):
+    inputs = {
+        "heads": torch.tensor([[1, 1, 3, 3]]),
+        "persons": torch.tensor([[0, 0, 10, 10]]),
+    }
+    inputs[side] = invalid
+    with pytest.raises(ValueError):
+        match_heads_to_persons(**inputs)
+
+
+def test_head_alignment_matches_exhaustive_lexicographic_objective():
+    rng = np.random.default_rng(1701)
+    for _ in range(16):
+        centers = rng.uniform(0, 8, size=(3, 2))
+        low = rng.uniform(-2, 6, size=(4, 2))
+        persons = np.concatenate((low, low + rng.uniform(1, 10, (4, 2))), axis=1)
+        inside = (
+            (centers[:, None] >= persons[None, :, :2])
+            & (centers[:, None] <= persons[None, :, 2:])
+        ).all(-1)
+        clean = inside.sum(0) == 1
+        widths = persons[:, 2] - persons[:, 0]
+        heights = persons[:, 3] - persons[:, 1]
+        cost = ((centers[:, 0, None] - persons[:, [0, 2]].mean(1)) / widths) ** 2 + (
+            (centers[:, 1, None] - persons[:, 1]) / heights
+        ) ** 2
+
+        def objective(assignment, *, clean=clean, cost=cost):
+            edges = [
+                (head, person) for person, head in enumerate(assignment) if head >= 0
+            ]
+            return (
+                sum(bool(clean[person]) for _, person in edges),
+                len(edges),
+                -sum(cost[head, person] for head, person in edges),
+            )
+
+        feasible = []
+        for assignment in product(range(-1, 3), repeat=4):
+            heads_used = [head for head in assignment if head >= 0]
+            if len(heads_used) != len(set(heads_used)):
+                continue
+            if all(
+                head < 0 or inside[head, person]
+                for person, head in enumerate(assignment)
+            ):
+                feasible.append(assignment)
+        optimum = max(map(objective, feasible))
+        heads = np.concatenate((centers - 0.1, centers + 0.1), axis=1)
+        result = match_heads_to_persons(torch.tensor(heads), torch.tensor(persons))
+        actual = objective(result.tolist())
+        assert actual[:2] == optimum[:2]
+        assert actual[2] == pytest.approx(optimum[2], abs=1e-12)
+
+
+def test_train_supervision_invalidates_legacy_alignment_and_reuses_new_cache(tmp_path):
+    heads = [{"identity_id": "p1", "x": 1, "y": 1, "width": 2, "height": 2}]
+    data = SimpleNamespace(
+        gallery_ids=["q", "v"],
+        images_by_id={"q": {"path": "train/q.jpg"}, "v": {"path": "val/v.jpg"}},
+        gt_head_boxes_by_image={"q": heads, "v": heads},
+    )
+    reads = []
+
+    def load_geometry(index):
+        reads.append(index)
+        return {"boxes_pixel": torch.tensor([[0, 0, 10, 10]])}
+
+    cache = SimpleNamespace(
+        detection_cache_id="fixed-detections",
+        by_id={"q": 0, "v": 1},
+        load_geometry=load_geometry,
+    )
+    legacy_signature = {
+        "version": "train-head-alignment-v3",
+        "detection_cache_id": cache.detection_cache_id,
+        "images": [["q", "train/q.jpg", heads]],
+    }
+    legacy_key = hashlib.sha256(
+        json.dumps(legacy_signature, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    path = tmp_path / "supervision.json"
+    path.write_text(
+        json.dumps(
+            {
+                "key": legacy_key,
+                "identities": {"q": ["stale-id"]},
+                "supplemental_identities": {"q": ["stale-id"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    samples = [{"query_image_id": "q", "positive_image_ids": []}]
+    first = TrainSupervision(data, cache, cache_file=path)
+    first.prepare(samples, all_train=True, supplemental=True)
+    assert first.load_ids(["q"]) == first.load_ids(["q"], supplemental=True) == [["p1"]]
+    assert reads == [0]
+    assert json.loads(path.read_text())["key"] != legacy_key
+
+    second = TrainSupervision(data, cache, cache_file=path)
+    second.prepare(samples, all_train=True, supplemental=True)
+    assert second.load_ids(["q"], 2) == [["p1", None]]
+    assert second.load_ids(["q"], supplemental=True) == [["p1"]]
+    assert reads == [0]
+    with pytest.raises(ValueError, match="non-train"):
+        second.load_ids(["v"])
 
 
 @pytest.mark.parametrize("empty", [False, True])

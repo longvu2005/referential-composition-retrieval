@@ -14,13 +14,45 @@ from rcr.common.detection import DetectionCache
 from rcr.common.io import atomic_write_text
 
 
+def _head_boxes(heads):
+    return torch.tensor(
+        [[r["x"], r["y"], r["x"] + r["width"], r["y"] + r["height"]] for r in heads],
+        dtype=torch.float64,
+    ).reshape(-1, 4)
+
+
+def _head_centers_inside(heads, persons):
+    centers = (heads[:, :2] + heads[:, 2:]) / 2
+    return (
+        (centers[:, None] >= persons[None, :, :2])
+        & (centers[:, None] <= persons[None, :, 2:])
+    ).all(-1)
+
+
+@torch.no_grad()
 def match_heads_to_persons(heads: Tensor, persons: Tensor) -> Tensor:
-    """Greedily match heads to containing persons, one-to-one, by geometry."""
+    """Maximize single-head matches, then total matches, then minimize geometry.
+
+    A single-head crop has just one eligible head, so locking the best such crop
+    for every head cannot reduce total coverage. Remaining heads use a global
+    one-to-one assignment with private nulls. Purity always counts ALL annotated
+    head centers, including heads already assigned to a different crop.
+    """
+    device = persons.device
+    for name, boxes in (("heads", heads), ("persons", persons)):
+        if boxes.ndim != 2 or boxes.shape[1] != 4:
+            raise ValueError(f"{name} must have shape [N,4]")
+    # Annotation alignment is discrete; solve once on CPU in double precision.
+    heads = heads.detach().to(device="cpu", dtype=torch.float64)
+    persons = persons.detach().to(device="cpu", dtype=torch.float64)
+    for name, boxes in (("heads", heads), ("persons", persons)):
+        if not torch.isfinite(boxes).all() or (boxes[:, 2:] <= boxes[:, :2]).any():
+            raise ValueError(f"{name} must have finite coordinates and positive sizes")
     num_heads = heads.shape[0]
     num_persons = persons.shape[0]
-    match = torch.full((num_persons,), -1, device=persons.device, dtype=torch.long)
+    match = torch.full((num_persons,), -1, dtype=torch.long)
     if num_heads == 0 or num_persons == 0:
-        return match
+        return match.to(device)
 
     hx = (heads[:, 0] + heads[:, 2]) / 2
     hy = (heads[:, 1] + heads[:, 3]) / 2
@@ -28,25 +60,39 @@ def match_heads_to_persons(heads: Tensor, persons: Tensor) -> Tensor:
     w = (x2 - x1).clamp_min(1e-6)
     h = (y2 - y1).clamp_min(1e-6)
     cx = (x1 + x2) / 2
-    inside = (
-        (hx[:, None] >= x1)
-        & (hx[:, None] <= x2)
-        & (hy[:, None] >= y1)
-        & (hy[:, None] <= y2)
-    )
+    inside = _head_centers_inside(heads, persons)
     dx = (hx[:, None] - cx) / w
     dy = (hy[:, None] - y1) / h
     cost = (dx.square() + dy.square()).masked_fill(~inside, torch.inf)
-    used_heads = torch.zeros(num_heads, device=heads.device, dtype=torch.bool)
-    for flat in cost.flatten().argsort().tolist():
-        head = flat // num_persons
-        person = flat % num_persons
-        if not torch.isfinite(cost[head, person]):
-            break
-        if match[person] < 0 and not used_heads[head]:
-            match[person] = head
-            used_heads[head] = True
-    return match
+
+    # Single-head columns for different heads cannot compete with each other.
+    # torch.min resolves equal costs by the original detector order.
+    single = inside.sum(0) == 1
+    clean_cost, clean_person = cost.masked_fill(~single[None], torch.inf).min(1)
+    clean_heads = torch.isfinite(clean_cost)
+    match[clean_person[clean_heads]] = torch.arange(num_heads)[clean_heads]
+
+    remaining_heads = (~clean_heads & inside.any(1)).nonzero().flatten()
+    if not len(remaining_heads):
+        return match.to(device)
+    remaining_persons = (
+        (match < 0) & inside[remaining_heads].any(0)
+    ).nonzero().flatten()
+    real_cost = cost[remaining_heads][:, remaining_persons]
+
+    from scipy.optimize import linear_sum_assignment
+
+    # Every valid edge has |dx| <= 0.5 and 0 <= dy <= 1, hence cost <= 1.25.
+    # One null costs more than ALL real edges combined: cardinality takes
+    # precedence over geometry without a tuned penalty or invalid forced edge.
+    count = len(remaining_heads)
+    nulls = cost.new_full((count, count), torch.inf)
+    nulls.diagonal().fill_(1.25 * (count + 1))
+    rows, columns = linear_sum_assignment(torch.cat((real_cost, nulls), 1).numpy())
+    rows, columns = torch.from_numpy(rows), torch.from_numpy(columns)
+    real = columns < len(remaining_persons)
+    match[remaining_persons[columns[real]]] = remaining_heads[rows[real]]
+    return match.to(device)
 
 
 def head_identity(head):
@@ -60,10 +106,9 @@ def align_identities(item, heads):
     labels = [None] * len(persons)
     if not len(persons) or not heads:
         return labels
-    boxes = persons.new_tensor(
-        [[r["x"], r["y"], r["x"] + r["width"], r["y"] + r["height"]] for r in heads]
-    )
-    for person, head in enumerate(match_heads_to_persons(boxes, persons).tolist()):
+    for person, head in enumerate(
+        match_heads_to_persons(_head_boxes(heads), persons).tolist()
+    ):
         if head >= 0:
             labels[person] = head_identity(heads[head])
     return labels
@@ -74,14 +119,10 @@ def supplemental_identities(item, heads, labels):
     persons = item["boxes_pixel"]
     if not len(persons) or not heads:
         return [None] * len(persons)
-    centers = persons.new_tensor(
-        [[r["x"] + r["width"] / 2, r["y"] + r["height"] / 2] for r in heads]
-    )
-    inside = (
-        (centers[:, None] >= persons[None, :, :2])
-        & (centers[:, None] <= persons[None, :, 2:])
-    ).all(-1)
-    # A greedy one-to-one match alone can assign an ID to a multi-person crop.
+    persons = persons.detach().to(device="cpu", dtype=torch.float64)
+    inside = _head_centers_inside(_head_boxes(heads), persons)
+    # Canonical fallback may still label a crop containing several heads. Keep
+    # it out of conservative supervision, using the same original-head count.
     single = inside.sum(0) == 1
     return [
         identity if valid else None
@@ -111,7 +152,7 @@ class TrainSupervision:
         if not detection_id:
             raise ValueError("persistent supervision requires a detection cache ID")
         signature = {
-            "version": "train-head-alignment-v3",
+            "version": "train-head-alignment-v4",
             "detection_cache_id": detection_id,
             "images": [
                 [i, data.images_by_id[i]["path"], self.heads[i]] for i in allowed
