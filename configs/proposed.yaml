@@ -61,7 +61,7 @@ model:
     duplicate_iou: 1.0  # Slots are already deduplicated using body and head evidence.
 train:
   epochs: 25
-  context_warmup_epochs: 6  # Enable context after four epochs with text adaptation.
+  context_warmup_epochs: 6  # Number of epochs before context training starts.
   batch_size: 24
   candidates: 32
   context_batch_size: 64

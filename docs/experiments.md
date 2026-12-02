@@ -5,25 +5,25 @@ Follow the [run guide](proposed_runs.md) and
 
 ## Selected validation and test
 
-Training exports the selected validation result. After selection, run test and
-export both reports:
+Training exports the selected validation result. Set `RUN_DIR` to the
+training run's `output.dir`. Use its selection to run test and export both reports.
 
 ```bash
-.venv-proposed/bin/python tools/report.py --split val
-bash scripts/methods/proposed.bash test
-.venv-proposed/bin/python tools/report.py --split test
+.venv-proposed/bin/python tools/report.py --split val --run "proposed=$RUN_DIR/selected/val"
+.venv-proposed/bin/python -m tools.run run --config "$RUN_DIR/selected.yaml" --split test
+.venv-proposed/bin/python tools/report.py --split test --run "proposed=$RUN_DIR/selected/test"
 ```
 
-The default report input is `runs/proposed/selected/<split>`. Select another
-result directory with `--run proposed=DIRECTORY`.
+Pass the directory containing the saved metrics and run metadata to
+`--run proposed=DIRECTORY`. For a different export root, pass `--output-dir`.
 
 ## Saved-ranking evaluation
 
-Evaluate an existing ranking with its matching configuration:
+Evaluate an existing ranking with its matching configuration and split.
+Set `RESULT_CONFIG` to the YAML used to create it and `SPLIT` to its split.
 
 ```bash
-.venv-proposed/bin/python tools/run.py evaluate \
-  --config runs/proposed/selected.yaml --split val
+.venv-proposed/bin/python -m tools.run evaluate --config "$RESULT_CONFIG" --split "$SPLIT"
 ```
 
 Evaluation checks the saved split and binds regenerated metrics to run metadata.
@@ -31,14 +31,15 @@ Reporting reads these saved results.
 
 ## Exported tables
 
-Reports are written to `runs/reports/<split>/`.
+Reports are written under the report output directory in a subdirectory for
+each split.
 
 | Files | Contents |
 | --- | --- |
 | `overall.csv`, `overall.md`, `overall.tex` | Overall benchmark metrics |
 | `by_case.csv`, `by_case.md`, `by_case.tex` | Metrics grouped by query case |
 
-CSV uses fractions; Markdown and LaTeX use percentages. `--formats` and
+CSV uses fractions. Markdown and LaTeX use percentages. `--formats` and
 `--decimals` control presentation. Reports validate saved-run consistency before
 replacing the active exports.
 

@@ -6,31 +6,32 @@ Install the dataset environment with `bash scripts/setup.bash dataset`.
 
 ## Text and Subject review
 
-Prepare tasks and launch the interface:
+Prepare tasks and launch the interface.
 
 ```bash
 bash scripts/data/prepare_review.bash
 .venv-dataset/bin/python -m labelstudio.review.app
 ```
 
-Open <http://127.0.0.1:8090>. Review the text and Subject assignments, then save
+Open the URL printed by the app. Review the text and Subject assignments, then save
 completed tasks. Subject boxes are fixed metadata. Saved tasks remain available
 for later edits.
 
 ## Full Positive selection
 
-After text review, prepare candidates and launch the interface:
+After text review, prepare candidates and launch the interface.
 
 ```bash
 bash scripts/data/prepare_positives.bash
 .venv-dataset/bin/python -m labelstudio.positives.app
 ```
 
-Open <http://127.0.0.1:8091>. Select images that satisfy the complete query.
+Open the URL printed by the app. Select images that satisfy the complete query.
 Candidates are identity-compatible images in the query's split. The original
-seed target stays selected. Save the task to persist decisions; completed tasks
-can be reopened.
+seed target stays selected. Save the task to persist decisions. You can reopen
+completed tasks.
 
+Both apps accept `--host` and `--port` for a custom local address.
 Optional `--clip-rerank` during preparation orders new tasks using CLIP. See the
 [dataset guide](../dataset/README.md) for environment setup and finalization.
 

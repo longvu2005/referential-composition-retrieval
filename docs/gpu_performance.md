@@ -1,22 +1,28 @@
-Training prepares a bounded batch ahead of the current step, transfers frozen
-features in their stored precision, and runs the original loss and matching
-rules. The input path avoids transferring padded/unused evidence. The aligned
-CLS reasoner and its checkpoint version are described in the
-[method guide](proposed_method.md).
+# GPU performance
 
-The supplied configuration enables these settings:
+Training can prepare the next batch while the current step runs. Frozen features
+are transferred in their stored precision, with person inputs packed to contain
+only valid detections. See the [method guide](proposed_method.md) for model scoring.
 
-| Setting | Default | Effect |
-| --- | ---: | --- |
-| `train.prefetch_batches` | 1 | Prepares one future batch on a CPU worker. Zero disables background work. |
-| `train.context_batch_size` | 64 | Bounds context forward/backward work per chunk. |
-| `retrieval.query_batch_size` | 8 | Batches query/text encoding and coarse scoring by Subject count. |
-| `retrieval.prefetch_batches` | 1 | Reads one future fine-scoring chunk on a CPU worker; zero selects serial evaluation. |
-| `retrieval.gpu_cache_mib` | 512 | Budget for resident gallery identity/mask/global projections. |
-| `cache.text_lru_mib` | 768 | CPU budget for frozen CLIP text states before the LoRA blocks. The frozen-text control caches the full tower's outputs. |
-| `cache.native_lru_mib` | 256 | Independent CPU LRU for native shards; batch prefetch retains at most 128 MiB of target tokens. |
+## Settings
 
-Training uses the following input path:
+Use the experiment YAML for batch sizes and memory budgets. Set `CONFIG` to
+that file for the commands below.
+
+| Setting | Effect |
+| --- | --- |
+| `train.batch_size`, `train.context_batch_size` | Query rows per training batch and maximum context pairs per chunk |
+| `train.prefetch_batches` | Number of future training batches to prepare on a CPU worker |
+| `retrieval.query_batch_size`, `retrieval.fine_batch_size` | Query/coarse batch size and fine-scoring chunk size |
+| `retrieval.prefetch_batches` | Number of future fine-scoring chunks to read on a CPU worker |
+| `retrieval.gpu_cache_mib` | Budget for resident gallery identity, mask and global projections |
+| `cache.lru_mib`, `cache.native_lru_mib` | Separate CPU budgets for visual and native FAFA shards |
+| `cache.text_lru_mib` | CPU budget for frozen CLIP text states before the adapters, or full frozen-tower states with LoRA disabled |
+
+Both prefetch settings accept `0` for serial execution or `1` to prepare the
+next batch or chunk. Native target prefetch also has an internal memory cap.
+
+## Training transfers
 
 1. The producer samples candidates using private CPU generators and prepares
    visual inputs/labels. Only query scenes are needed during warmup. Joint
@@ -58,17 +64,17 @@ that batch. Checkpoints commit the states of the consumed batch, even when the
 worker has already sampled the next one. Cancellation and errors join the worker;
 cache shard I/O is performed outside the LRU accounting lock. Native target
 prefetch and scene staging are bounded by the batch and configured memory limits.
-Prefetch retains inputs for one future batch, adding bounded CPU/pinned memory
-and CUDA input buffers. Set `train.prefetch_batches=0` when measuring the serial
-control or when that extra input batch exceeds the available VRAM.
+Prefetch allocates CPU/pinned memory and CUDA input buffers for the next batch.
+
+## Retrieval and calibration
 
 Retrieval preserves query output order and FP32 inference. Mining skips the reasoner and target
 scene loading in separated caches for candidates that only need base scores.
 Fine scoring uses the same packed assigned-token path as training. Validation
 still collects context evidence for coefficient calibration. Gallery residency is
 used only when the projections fit both the configured budget and half the
-available CUDA memory, including reusable blocks held by the PyTorch allocator;
-otherwise coarse scoring uses CPU-backed chunks.
+available CUDA memory, including reusable blocks held by the PyTorch allocator.
+Coarse scoring uses CPU-backed chunks when the projections exceed that limit.
 
 Fine evaluation loads person geometry first, packs actual detections in their
 stored precision and projects each actual person once for semantics and
@@ -84,11 +90,11 @@ masked reasoner rows/keys before attention. Every selected GROUP member,
 missing-match member and active ordered pair remains present. Geometry is
 gathered on the same person slots. This is the same masked attention population
 with less matrix work; training keeps its full layout and dropout path.
-Validation still computes raw `H` when its coefficient is zero. The supplied
-mining configuration computes H on screened wrong-ID candidates for rejection.
-Enabling same-ID context replacements also scores H on the screened same-ID
-shortlist for eligible queries. Each candidate uses one assignment and one binding
-pass. Set both `train.sampling.semantic_context_quota` and
+Validation still computes raw `H` when its coefficient is zero. Mining computes
+H on screened wrong-ID candidates when context rejection mining is active.
+It also scores H on the screened same-ID shortlist for eligible queries when
+same-ID context replacements are enabled. Each candidate uses one assignment
+and one binding pass. Set both `train.sampling.semantic_context_quota` and
 `train.sampling.rejection_mining_context_weight` to zero for base-only mining.
 
 Fine-scoring prefetch is bounded to one geometry/packed-person chunk. It runs
@@ -103,29 +109,25 @@ format or an additional memory budget.
 CPU calibration batches normalization by valid support size and computes AP
 from compact positive ranks. The sequential float64 accumulation includes the
 fixed coarse tail in official rank order, retaining exact AP values and the
-first-candidate tie rule. The complete coefficient grid, Top-M population and
-checkpoint criterion are unchanged. CPU replay/calibration still work without
-model imports, weights or feature caches.
+first-candidate tie rule. CPU replay and calibration operate on saved scores.
 
 Retrieval logs wall times for gallery encoding, query/coarse scoring, fine
 scoring and ranking, and saves them as `timings_seconds` in `rankings.pt` and
 `run.json`. These are elapsed stage times including I/O and synchronization at
-output boundaries, not individual CUDA kernel timings. Calibration prints its
-candidate count and elapsed CPU time and adds a `calibration` timing to selected
-artifacts. Compare the same checkpoint, split and runtime when measuring an
-optimization; use a separate output directory:
+output boundaries. Use the profiler for individual CUDA kernel timings.
+Calibration prints its candidate count and elapsed CPU time and adds a
+`calibration` timing to selected artifacts. To compare serial and prefetched
+execution, set `SELECTED_CONFIG` to the same `selected.yaml` and
+`BENCHMARK_DIR` to a directory for the results.
 
 ```bash
-.venv-proposed/bin/python tools/run.py run --config runs/proposed/selected.yaml \
-  --split val --set retrieval.prefetch_batches=0 output.dir=runs/eval-serial
-.venv-proposed/bin/python tools/run.py run --config runs/proposed/selected.yaml \
-  --split val --set retrieval.prefetch_batches=1 output.dir=runs/eval-prefetch
+.venv-proposed/bin/python -m tools.run run --config "$SELECTED_CONFIG" \
+  --split val --set retrieval.prefetch_batches=0 "output.dir=$BENCHMARK_DIR/serial"
+.venv-proposed/bin/python -m tools.run run --config "$SELECTED_CONFIG" \
+  --split val --set retrieval.prefetch_batches=1 "output.dir=$BENCHMARK_DIR/prefetch"
 ```
 
-Serial and prefetched evaluation use the same checkpoint and score-artifact
-schema.
-
-CPU/GPU boundaries are intentional and bounded as follows:
+## Device synchronization
 
 | Stage | Readback policy |
 | --- | --- |
@@ -137,7 +139,7 @@ CPU/GPU boundaries are intentional and bounded as follows:
 | Coarse retrieval/mining | Identity and state scores share one read per query batch; both use the same CPU shortlist/fusion convention. |
 | Fine retrieval/mining | H, C, subject-mean native pooling and pending numerical checks share one read per query. |
 | Gallery projection | Residency is decided from CPU masks and the VRAM budget before projection. Resident outputs stay on GPU; the fallback reads identity/state together per chunk. |
-| Frozen text cache | The frozen CLIP prefix encodes each uncached text at a fixed shape of one sequence by 77 positions in FP32. LoRA blocks run on each forward with CUDA AMP in training and FP32 in evaluation. Misses share a batched transfer and hits upload unique cached rows together. |
+| Frozen text cache | The frozen CLIP prefix encodes each uncached text at the encoder's context length in FP32. Adapted blocks follow the active AMP policy in training and use FP32 in evaluation. Misses share a batched transfer and hits upload unique cached rows together. |
 | Checkpoints | Commit the consumed training stream, without fencing the independent producer copy stream. Tensor serialization still performs its required state copies. |
 
 CPU annotation layouts replace CUDA boolean-index operations whose output size
@@ -161,33 +163,19 @@ Packing can change floating-point accumulation through different GEMM shapes;
 old and new training trajectories are not promised bitwise identical. Serial and
 prefetched execution use the same numerical path and are tested against each other.
 
-Training resume binds the architecture and source hash. Keep the original
-implementation to resume an existing run. To train with the updated model
-and compatible frozen caches, use a new output directory.
+## Diagnostics and profiling
+
+Run diagnostics in the same environment and configuration as the workload.
+Check the selected GPU, its compute capability and the architectures supported
+by the installed PyTorch build. The proposed and FAFA environments have
+separate dependency requirements. Compatible feature caches allow training
+without loading the FAFA runtime. See the [dependency declarations](../pyproject.toml).
+
+Set `DIAGNOSTICS` to the output JSON path. Pass `--device` when automatic
+selection differs from the workload's device.
 
 ```bash
-.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml \
-  --set output.dir=runs/proposed-gpu-optimized
-```
-
-For an RTX 5060, first check the exact Python/CUDA runtime. NVIDIA lists the
-[RTX 5060 at compute capability 12.0 (`sm_120`)](https://developer.nvidia.com/cuda/gpus).
-[PyTorch 2.7 introduced Blackwell support with CUDA 12.8 wheels](https://pytorch.org/blog/pytorch-2-7/).
-The proposed requirement `torch>=2.6` alone does not ensure Blackwell support;
-the separate FAFA environment pins PyTorch 2.5.1 and is not a supported Blackwell
-runtime. A recent driver does not replace an older PyTorch wheel. Existing
-compatible feature caches allow training without loading that frozen FAFA runtime.
-Changing its pinned dependencies requires separate encoder compatibility checks.
-
-Run diagnostics in the same environment/configuration as the slow training:
-
-```bash
-.venv-proposed/bin/python tools/diagnose_gpu.py --device cuda \
-  --config configs/proposed.yaml --cache-batches 3 \
-  --output runs/gpu-diagnostics/joint.json
-.venv-proposed/bin/python tools/diagnose_gpu.py --device cuda \
-  --config configs/proposed.yaml --cache-batches 3 --epoch 1 \
-  --output runs/gpu-diagnostics/warmup.json
+.venv-proposed/bin/python tools/diagnose_gpu.py --config "$CONFIG" --output "$DIAGNOSTICS"
 ```
 
 Without `--cache-batches`, diagnostics only inspect the runtime. The JSON records
@@ -196,6 +184,16 @@ relevant environment variables, source status and an `nvidia-smi` snapshot. A
 small CUDA forward/backward smoke catches unsupported kernels even when
 `torch.cuda.is_available()` returns true. Failures are saved and return a nonzero
 exit status. No weights are downloaded and no caches/checkpoints are modified.
+
+For a cache probe, set `CACHE_BATCHES` to the number of batches to read and
+`PROBE_EPOCH` to an epoch in the phase you want to measure. Omitting `--epoch`
+chooses the epoch after `train.context_warmup_epochs`. Use a distinct
+`DIAGNOSTICS` path for each probe.
+
+```bash
+.venv-proposed/bin/python tools/diagnose_gpu.py --config "$CONFIG" \
+  --cache-batches "$CACHE_BATCHES" --epoch "$PROBE_EPOCH" --output "$DIAGNOSTICS"
+```
 
 The cache probe reads actual seeded candidates, sparse scenes and packed person
 inputs, including the configured partial-ID top-up. It uses the same direct
@@ -206,16 +204,16 @@ pinning/stream overlap. Because it does not run grounding or matching, it report
 a one-to-one upper bound for matched native-token transfer, rather than claiming
 to measure the actual assigned-token H2D path. It excludes label/extra-crop
 preparation, text/model forwards, optimizer, mining, validation and checkpoint I/O.
-Candidates use no learned hard pools. Each batch repeats twice by default; the
-reader LRU warms but the OS file cache is not flushed. These component timings
-are not end-to-end throughput or a full-epoch cache hit-rate estimate. CPU thread
-counts are preserved unless `--threads` is supplied.
+Candidates are sampled before learned hard pools are applied. Use `--repeats`
+to control repeated reads and `--threads` to choose the CPU thread count. Both
+the reader LRU and the OS file cache can warm between repeats.
 
-Measure the actual joint-training kernels on the CUDA machine:
+To profile context-training kernels on synthetic features, set `PROFILE_DIR`
+to the output directory.
 
 ```bash
-.venv-proposed/bin/python tools/profile_gpu.py --device cuda --trace \
-  --output-dir runs/gpu-profile
+.venv-proposed/bin/python tools/profile_gpu.py --config "$CONFIG" \
+  --device cuda --trace --output-dir "$PROFILE_DIR"
 ```
 
 This profiles the context training phase with frozen matching, packed body/head features,
@@ -227,38 +225,32 @@ explicit transfer calls/source bytes, scalar reads and dynamic-shape operations
 by device. The optional `trace.json` is collected after the timing loop so audit
 and tracing overhead do not enter reported throughput. The audit runs in a
 separate extra step so dispatch instrumentation cannot duplicate trace events.
-CUDA runtime/internal
-synchronizations are visible in the trace; source bytes are logical payloads,
-not measured PCIe traffic. It excludes
-real cache assembly, the CLIP text tower and its adapters, producer overlap, mining
-and validation.
-Compare the same workload/configuration, hardware, software, person counts and
-AMP mode. `--people` controls crowded-image padding; `--no-amp` gives an FP32
-control. For a CPU functional check:
+CUDA runtime synchronization appears in the trace. Source bytes count logical
+tensor payloads. The synthetic workload excludes real cache assembly, CLIP text
+forwards, producer overlap, mining and validation.
+
+Batch size and candidate count follow the YAML unless set with `--batch-size`
+and `--candidates`. Use `--people`, `--warmup`, `--steps` and `--threads`
+to match the workload across comparisons. Use `--no-amp` for an FP32 control
+or `--device cpu` with a small workload for a functional check.
+
+Collect utilization while the workload runs. Set `POLL_SECONDS` to the sample
+interval.
 
 ```bash
-PYTHONPATH=src:. python3.11 tools/profile_gpu.py --device cpu \
-  --batch-size 2 --candidates 4 --people 2 --warmup 1 --steps 2 --threads 1
-```
-
-Collect utilization while the real slow stage is running; the diagnostic's
-single snapshot is not a utilization trace:
-
-```bash
-nvidia-smi --query-gpu=timestamp,name,utilization.gpu,memory.used,pstate,temperature.gpu,power.draw,power.limit --format=csv -l 1
+nvidia-smi --query-gpu=timestamp,name,utilization.gpu,memory.used,pstate,temperature.gpu,power.draw,power.limit --format=csv -l "$POLL_SECONDS"
 ```
 
 [NVIDIA defines GPU utilization as time with at least one kernel executing](https://docs.nvidia.com/deploy/nvidia-smi/index.html#utilization).
 Low utilization can therefore reflect CPU gaps rather than GPU compute limits.
 [PyTorch documents pinned sources and separate streams for copy/compute overlap](https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html).
-The updated CUDA producer uses both, with explicit event and buffer lifetimes.
-There is no DataLoader; adding an unrelated `num_workers` setting has no effect.
+The CUDA producer uses both, with explicit event and buffer lifetimes.
 
 Remaining stage-specific constraints include CPU SciPy assignment per chunk,
 individual image/crop processing during build-cache, and CPU calibration of the
 configured coefficient combinations. GPU inactivity during calibration is
-expected. Further changes to assignment, precision, compilation or batch sizes
-should be guided by a trace on the actual RTX 5060 rather than utilization alone.
+expected. Use stage timings and traces from the workload when tuning batch
+sizes, memory budgets or prefetch.
 
 Regression coverage includes grouped checks/error propagation, fixed-shape
 identity loss and CPU layout invalidation, matching metadata piggybacking,

@@ -6,11 +6,10 @@ The method retrieves images that preserve the referenced identities and satisfy
 that change.
 
 The proposed RCR model injects aligned target evidence into individual person
-tokens and reasons jointly with ordered Subject-pair tokens. One CLS readout
-provides the context score; native FAFA binding and identity coverage complete
-the fine score. Context reads the existing native person tokens using the
-composed Subject condition. The CLIP scene stays at 49 patches. See the
-[method and formulas](docs/proposed_method.md).
+tokens and reasons jointly with ordered Subject-pair tokens. A CLS readout
+provides the context score. Native FAFA binding and identity coverage complete
+the fine score. Context reads native target body tokens using the composed
+Subject condition. See the [method and formulas](docs/proposed_method.md).
 
 ```text
 dataset -> feature caches -> training -> retrieval -> evaluation
@@ -18,12 +17,13 @@ dataset -> feature caches -> training -> retrieval -> evaluation
 
 ## Setup
 
-Use Python 3.11 or 3.12. Install separate environments for the proposed method
-and frozen person encoder:
+Run setup from the repository root with a supported Python interpreter
+(3.11 or 3.12). The setup script selects one automatically and accepts
+`PYTHON` to choose an interpreter.
 
 ```bash
-PYTHON=python3.11 bash scripts/setup.bash proposed
-PYTHON=python3.11 bash scripts/setup.bash person-encoder
+bash scripts/setup.bash proposed
+bash scripts/setup.bash person-encoder
 ```
 
 Prepare the data using the [dataset guide](dataset/README.md). Set local data,
@@ -34,29 +34,24 @@ Raw images and pretrained assets are stored separately from the repository.
 
 ## Run
 
-The validation workflow prepares assets, builds or reuses caches, trains the
-model and selects a checkpoint. Run test after validation selection completes:
+The workflow script reads `configs/proposed.yaml`. Validation prepares assets,
+builds or reuses caches, trains the model and selects a checkpoint. Run test
+after validation selection completes.
 
 ```bash
 bash scripts/methods/proposed.bash val
 bash scripts/methods/proposed.bash test
 ```
 
-Continue an interrupted training run with its saved configuration.
-
-```bash
-.venv-proposed/bin/python tools/run.py train --config runs/proposed/config.yaml --resume
-```
-
 Training warms up grounding, identity retrieval and state, then enables context
-supervision in the same run. CLIP text uses LoRA on its last two attention blocks
-to adapt token and global embeddings. One identity head serves coarse retrieval
-and the partial Hungarian assignment shared by FAFA binding, coverage and context.
+supervision in the same run. LoRA adapts CLIP text token and global embeddings
+according to `model.text_lora`. One identity head serves coarse retrieval and
+the partial Hungarian assignment shared by FAFA binding, coverage and context.
 
 `output.dir` holds `best.pt`, `selected.yaml` and the resumable `last.pt`.
-Validation selects a checkpoint and calibrates its score coefficients. Test uses
-that selection. See the [run guide](docs/proposed_runs.md) for commands and the
-[feature contracts](docs/feature_contracts.md) for checkpoint compatibility.
+Use the Python CLI for a custom YAML or to resume with the saved training
+configuration. See the [run guide](docs/proposed_runs.md) and
+[feature contracts](docs/feature_contracts.md).
 
 ## Documentation
 

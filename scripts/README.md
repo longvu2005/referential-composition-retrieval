@@ -1,16 +1,17 @@
 # Workflows and commands
 
-`tools/` provides individual commands; `scripts/` sequences them into workflows.
+`tools/` provides individual commands and `scripts/` sequences them into workflows.
 Both use the implementations in `src/rcr/`. Run direct Python commands from the
 repository root after installing the package.
 
 ## Environments
 
-Use Python 3.11 or 3.12:
+Setup selects a supported Python interpreter (3.11 or 3.12). Set `PYTHON` to
+choose one explicitly.
 
 ```bash
-PYTHON=python3.11 bash scripts/setup.bash proposed
-PYTHON=python3.11 bash scripts/setup.bash person-encoder
+bash scripts/setup.bash proposed
+bash scripts/setup.bash person-encoder
 ```
 
 Setup creates `.venv-<name>` and installs its requirements. Other environments
@@ -28,7 +29,7 @@ environment. Set `PYTHON` to select another interpreter for a workflow.
 | --- | --- |
 | `bash scripts/data/prepare_review.bash` | Select records and prepare text review |
 | `bash scripts/data/prepare_positives.bash` | Prepare positive selection tasks |
-| `bash scripts/data/finalize.bash --version VERSION` | Normalize decisions and build final data |
+| `bash scripts/data/finalize.bash --version "${DATASET_VERSION:?Set the dataset version}"` | Normalize decisions and build the export with the chosen dataset version |
 
 Complete the manual annotation stage between preparation steps. See the
 [dataset guide](../dataset/README.md) and [annotation UIs](../labelstudio/README.md).
@@ -40,22 +41,24 @@ bash scripts/methods/proposed.bash val
 bash scripts/methods/proposed.bash test
 ```
 
-Validation prepares assets, builds caches and trains with checkpoint selection.
-Test reads the selected configuration under `output.dir`. Use the Python CLI
-for individual stages or custom configurations:
+The launcher reads `configs/proposed.yaml`. Validation prepares assets, builds
+caches and trains with checkpoint selection. Test reads the selected
+configuration under `output.dir`. Use the Python CLI for individual stages and
+custom configurations.
 
-| `tools/run.py` command | Purpose |
+| `python -m tools.run` command | Purpose |
 | --- | --- |
 | `prepare` | Prepare frozen encoder assets |
 | `build-cache` | Build or resume feature extraction |
 | `prepare-supervision` | Prepare train annotation alignment |
-| `train` | Train and select a model; `--resume` continues a run |
+| `train` | Train and select a model. Pass `--resume` to continue a run. |
 | `retrieve` | Generate rankings |
 | `evaluate` | Evaluate saved rankings |
 | `run` | Retrieve and evaluate a split |
 | `calibrate` | Select coefficients from saved validation scores |
 
-Each command takes `--config`; `--set key=value` overrides existing keys.
+Each command takes `--config`. Pass `--set key=value` to override a key present
+in that YAML.
 See the [run guide](../docs/proposed_runs.md) for examples and outputs.
 
 ## Reports

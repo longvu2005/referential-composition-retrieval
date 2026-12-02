@@ -15,9 +15,10 @@ and cache metadata identify the encoders and preprocessing used by each run.
 
 Scene geometry and person boxes must use compatible image transforms. CLIP and
 FAFA keep their own text policies, recorded with the extracted features.
-Encoder assets are defined in
-[configs/person_encoder.yaml](../configs/person_encoder.yaml); experiment
-settings are in [configs/proposed.yaml](../configs/proposed.yaml).
+The experiment YAML defines the CLIP configuration and points to the FAFA
+assets and preprocessing through `person_encoder.fafa_config`. See
+[configs/proposed.yaml](../configs/proposed.yaml) and
+[configs/person_encoder.yaml](../configs/person_encoder.yaml).
 
 ## Independent caches
 
@@ -29,12 +30,15 @@ Visual caches contain label-free features. Train annotation alignment is stored
 separately and used for supervised learning. Completed compatible caches support
 training and retrieval without loading the native FAFA model.
 
-FAFA image format 8 stores pooled body and head features followed by one head-valid
-bit per detection. Missing head features are zero. The detection and image
-caches must agree on slot order and head validity. Detection layout v3 records
-the current BPJDet association before the FAFA features are extracted. The
-native context token reader uses the same body tokens as FDA. The scene remains
-a 224 by 224 CLIP ViT-B/32 input with 49 patches.
+FAFA image format 8 stores pooled body and head features followed by a
+`head_valid` bit per detection. Missing head features are zero. FAFA image and
+query features bind to the detection cache identity. The image cache preserves
+the detection slot order and head-valid mask. Query features use the same
+reference body slots with the query text. The native context token reader uses
+the same body tokens as FDA.
+
+The pinned CLIP ViT-B/32 pair requires `image_encoder.scene_size` of
+`[224, 224]`, giving 49 scene patches, and a text context of 77 positions.
 
 See the [cache guide](detection_cache.md) for construction and reuse.
 

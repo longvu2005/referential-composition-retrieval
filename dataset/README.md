@@ -59,15 +59,15 @@ Complete text and Subject review using the
 bash scripts/data/prepare_positives.bash
 ```
 
-Complete Full Positive decisions, stop the annotation UI and build the export:
+Complete Full Positive decisions and stop the annotation UI. Set
+`DATASET_VERSION` to the version for the export.
 
 ```bash
-bash scripts/data/finalize.bash --version 0.1.0
+bash scripts/data/finalize.bash --version "${DATASET_VERSION:?Set the dataset version}"
 ```
 
-Use the intended dataset version when publishing an updated export.
 `--allow-partial` writes an incomplete labeling export to `final_partial/`.
-Preparation preserves existing decisions; changed text or Subjects require
+Preparation preserves existing decisions. Changed text or Subjects require
 reinspection of affected positive labels. Stop the relevant UI before refreshing
 or normalizing its files.
 

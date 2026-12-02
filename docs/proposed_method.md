@@ -8,30 +8,33 @@ images.
 
 Frozen BPJDet-S (CrowdHuman Body–Head) supplies person boxes, head boxes and a
 regressed head center for each body proposal. Each observed head is linked to
-the nearest regressed center among eligible bodies. Eligibility requires
-sufficient head area inside the body and a prediction within one head width and
-height of the detected center. Distances use the original centers before
-clipping crop boxes at the image boundary. The highest-confidence eligible head
-claims a body first. [BPJDet association](https://arxiv.org/html/2304.10765).
+the nearest regressed center among eligible bodies. The fraction of its area
+inside the body must exceed `detector.head_inside`, and the prediction must
+lie within one head width and height of the detected center. Distances use the
+original centers before clipping crop boxes at the image boundary. The
+highest-confidence eligible head claims a body first.
+[BPJDet association](https://arxiv.org/html/2304.10765).
 
-Head NMS suppresses overlapping links unless both regressed points lie inside
-their own head boxes and outside the other box. Body NMS prefers linked slots
-and preserves overlapping bodies with distinct retained heads. A retained body
-without a linked head uses its body view alone.
+Head NMS uses `detector.head_iou` to suppress overlapping links unless both
+regressed points lie inside their own head boxes and outside the other box.
+Body NMS uses `detector.body_iou`, prefers linked slots and preserves
+overlapping bodies with distinct retained heads. A retained body without a
+linked head uses its body view alone.
 
 Frozen FAFA encodes each body and its observed head with the same image encoder.
 A shared projection maps the two pooled views into the model space. Grounding
 and context use their arithmetic mean when the head exists and the body alone
 otherwise. Native target tokens and text-conditioned query tokens for FDA come
-from the full body crop. Geometry throughout reasoning uses the body box. Frozen
-CLIP ViT-B/32 represents the scene with 49 patches from a 224 by 224 input.
+from the full body crop. Geometry throughout reasoning uses the body box.
+Frozen CLIP ViT-B/32 supplies scene patches and the global image embedding.
 
-The CLIP text tower applies LoRA to the query and value projections of its last
-two attention blocks. Each adapted projection adds `(alpha/r) B(Ax)` to the
-frozen linear output. The default rank is 8 and alpha is 16. `B` starts at zero.
-The adapted tower supplies token features for grounding and composition and a
-global end-of-text embedding for state scoring. The token projection and LoRA
-matrices train from the first epoch.
+When `model.text_lora.enabled` is active, the CLIP text tower applies LoRA to
+the query and value projections in the final `model.text_lora.last_layers`
+attention blocks. Each adapted projection adds `(alpha/r) B(Ax)` to the frozen
+linear output. The `model.text_lora.rank` and `model.text_lora.alpha` settings
+determine `r` and `alpha`, and `B` starts at zero. The adapted tower supplies
+token features for grounding and composition and a global end-of-text embedding
+for state scoring. The token projection and enabled adapters train during warmup.
 See the [feature contracts](feature_contracts.md) for compatibility requirements.
 
 ## Grounding and composition
@@ -44,9 +47,10 @@ the coarse identity loss uses their sigmoid values to weight query detections.
 
 For each valid crop, a softmax across active Subjects and background sets its
 confidence `1 - P(background)`. Selection requires confidence at least
-`selection_threshold` and an active Subject with a raw logit strictly above
-`background_logit`. BPJDet has already suppressed duplicate slots. The
-winning Subject receives that crop's full confidence as detached membership.
+`model.fine_matching.selection_threshold` and an active Subject with a raw
+logit strictly above `model.fine_matching.background_logit`. BPJDet has
+already suppressed duplicate slots. The winning Subject receives that crop's
+full confidence as detached membership.
 
 The fixed `crop_log_softmax` owner rule uses
 
@@ -55,9 +59,10 @@ owner_score(s, i) = logit(s, i) - logsumexp_j(logit(s, j))
 ```
 
 The sum runs over all valid crops `j` in the same query image before selection.
-The winner maximizes this score among active Subjects whose raw logit for `i` exceeds `background_logit`. Ties use the
-higher raw logit, then the existing Subject order. With a single valid crop,
-the rule uses the raw-logit tie break. Each selected crop has one owner and each
+The winner maximizes this score among active Subjects whose raw logit for `i`
+exceeds `background_logit`. Ties use the higher raw logit, then the existing
+Subject order. With a single valid crop, the rule uses the raw-logit tie break.
+Each selected crop has one owner and each
 Subject may contain several people. Composition combines these memberships
 with Subject roles and the requested change.
 
@@ -67,33 +72,33 @@ truth annotations provide training supervision and evaluation labels.
 ### Annotation alignment
 
 Training compares BPJDet's linked heads with the annotated heads in each image.
-A pair is eligible when its IoU reaches `supervision.head_iou` (0.50) and the
-annotated head center lies inside the corresponding body. Partial Hungarian
-assignment maximizes the sum of `IoU - supervision.match_offset` (offset 0.30)
-across the eligible pairs. Each slot and GT head can occur in one pair, and
-leaving a slot unmatched has utility zero.
+A pair is eligible when its IoU reaches `supervision.head_iou`, the annotated
+head center lies inside the corresponding body, and
+`IoU - supervision.match_offset` is positive. Partial Hungarian assignment
+maximizes the sum of these weights across the image. Each slot and GT head
+can occur in at most one pair. Leaving a slot unmatched has utility zero.
 
-An IoU claim at the threshold reserves the GT head for the observed stage, even
-when that claim loses the assignment or its center lies outside the linked body.
+A linked head claims a GT head when it meets the IoU threshold, including when
+its center test fails or the pair loses the assignment.
 For a body without a detected head, fallback requires exactly one GT head
 center among the unassigned and unclaimed annotations. The geometric assignment
 resolves competition between these body slots. The chosen annotation supplies
 the canonical ID. Slots without a usable assignment have an unknown ID.
 
-Grounding and base identity learning use canonical IDs. Context verification
-and conservative mining further require exactly one annotated head center
-inside the body. Unknown slots are excluded from supervised identity and
-grounding labels. At retrieval time all boxes, head validity, membership and
-cross-image assignments come from model predictions.
+Grounding and base identity learning use canonical IDs. Supplemental IDs for
+context verification and conservative mining require exactly one annotated head
+center inside the body, counting all annotations. Unknown slots are excluded
+from supervised identity and grounding labels. At retrieval time all boxes,
+head validity, membership and cross-image assignments come from model predictions.
 
 ## Retrieval and reasoning
 
 Coarse retrieval combines identity similarity with global image-text state
 similarity. A shared identity head maps each projected view to a normalized
-128-dimensional embedding. For a query/target pair, identity similarity is
-the mean of the body cosine and the head cosine when both heads are observed.
-With either head missing it is the body cosine. The same metric serves identity
-training, mining, coarse retrieval and fine assignment.
+embedding of dimension `model.identity_dim`. For a query/target pair, identity
+similarity is the mean of the body cosine and the head cosine when both heads
+are observed. With either head missing it is the body cosine. The same metric
+serves identity training, mining, coarse retrieval and fine assignment.
 
 The fine score combines native FAFA evidence, identity coverage and a single
 context score read from CLS after joint reasoning. Person tokens keep their
@@ -103,8 +108,8 @@ Subject roles and individual GROUP members throughout the context path.
 
 For selected reference crop `i`, let `w_i` be its membership confidence divided
 by the total confidence of its Subject. A target crop `j` is eligible when the
-pairwise identity similarity defined above is strictly
-greater than `identity_threshold`. Its utility is
+pairwise identity similarity is strictly greater than
+`model.fine_matching.identity_threshold`. Its utility is
 
 ```text
 U[i,j] = w_i * (identity_similarity(i,j) - identity_threshold)
@@ -156,8 +161,9 @@ The same per-Subject read supports one-Subject queries and individual GROUP
 members.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
-`reasoning_binding` refer to the same `EvidenceBinding` instance. Warmup validation selects the best base with the context coefficient fixed
-at zero. At the start of the first context epoch the model restores that base,
+`reasoning_binding` refer to the same `EvidenceBinding` instance. Warmup
+validation selects the best base with the context coefficient set to zero.
+At the start of the first context epoch the model restores that base,
 copies the warmed binding to an independent `reasoning_binding`, and freezes
 grounding, shared visual/person projections, the identity head, global state
 projections and the entire text encoder. Without validation the transition
@@ -221,8 +227,8 @@ Linear_geo([cx_b-cx_a, cy_b-cy_a, log(w_b/w_a), log(h_b/h_a), IoU(a,b)])
 All other edges receive zero additional geometry. Sizes and IoU denominators
 are clamped at `1e-6`; geometry and biased self-attention run in FP32 under AMP.
 The match gate is equivalent to `coverage > 0` for this assignment. It uses
-`where`, so all-missing targets return exactly zero. Partial coverage does not
-scale the CLS score: `C=0.5, h_cls=0.8` gives `H=0.8`.
+`where` to return exactly zero for all-missing targets and the full CLS score
+for any target with a match.
 
 ## Objective and ranking
 
@@ -267,10 +273,8 @@ Recovery rebuilds the reference membership, composed query, masks, priors and
 Subject conditions, then recomputes `B`, `C` and `H` using that same verified
 assignment. Each pair belongs to exactly one route. The loss sums both routes'
 pair losses, divides by their combined pair count within each query, and then
-averages active queries. It does not add two separately normalized losses.
-Rejection retains predicted assignments. Ordinary
-retrieval and mining also retain predicted ownership and matching. Recovery
-therefore addresses missing training comparisons, not inference matching errors.
+averages active queries. Rejection, ordinary retrieval and mining use predicted
+assignments.
 
 The rejection objective is a hinge. For each Full
 Positive `p` and mined wrong-ID negative `n`, both with `C > 0`, it computes:
@@ -290,21 +294,19 @@ detached, so this term trains only the context contribution. The scorer's
 `context_contribution` already includes `b_train`; temperature is applied once.
 
 The rejection reduction averages all valid pairs
-within each query, including zero hinges, then average queries with at least one
+within each query, including zero hinges, then averages queries with at least one
 valid pair, including queries with zero loss. Invalid values are masked before
 score differences. A batch without valid pairs returns a differentiable zero.
-`context_rejection_weight` multiplies the reduced rejection loss.
+`loss.context_rejection_weight` multiplies the reduced rejection loss when active.
 Membership, assignment, `B` and `C` are detached in the context loss.
 After the split, gradients through `H` reach the reasoner, composition,
 target-side binding and context-specific projections. The matching base stays fixed.
 
-The supplied configuration uses context weight 1.0 and temperature 0.1. Its
-context rejection weight is 0.0. Training reads `a_train=0.04` and
-`b_train=0.025` from the retrieval configuration. Validation searches the `(a,b,eta)`
-grid of 560 combinations independently of these training coefficients.
-Epochs 1–4 train grounding, identity, coarse ranking and state with text
-adaptation. Context starts at epoch 5. The sampling warmup controls when
-mining and any configured rejection objective start.
+The context objective is weighted by `loss.context_weight` and uses
+`loss.context_temperature` for `tau_c`. Training takes `a_train` from
+`retrieval.coverage_weight` and `b_train` from `retrieval.context_weight`.
+Validation selects `(a,b,eta)` from `evaluation.calibration` while the training
+loss keeps its configured coefficients.
 
 The hinge loss reuses the forward's `B`, `C` and weighted `H` in FP32 and uses
 fixed-shape tensor operations with deferred numerical checks. It introduces no
@@ -314,22 +316,22 @@ The GPU input path keeps sparse eligible rows from `context_layout`, chunked
 FAFA loads. Each route shares its gathered native tokens between FDA and context.
 Matching and cache I/O stay outside activation checkpointing;
 backward recomputes the neural context path. Recovery adds a context pass only
-for candidates participating in recoverable pairs. The default prefetch depth remains
-one batch; `train.prefetch_batches=0` runs the serial control. See
+for candidates participating in recoverable pairs. See
 [GPU performance](gpu_performance.md) for profiling and runtime settings.
 
-Mining uses `b=0` on the screened semantic/wrong-ID union. The supplied
-sampler reserves the two highest-ranked eligible same-ID negatives when its
-mined quota permits, then samples the other mined slots from the same window.
-A positive `semantic_context_quota` optionally ranks covered same-ID negatives
-by raw H for replacement of randomly drawn mined slots.
+Base mining omits context from the score. The sampler reserves top-ranked
+eligible same-ID negatives according to `train.sampling.semantic_top_quota`,
+then samples the other mined slots from the same window. With a positive
+`train.sampling.semantic_context_quota`, it can replace randomly drawn mined
+slots using covered same-ID negatives ranked by raw H.
 When context rejection is enabled, the miner computes H on the screened
-wrong-ID group (including zero overlap and partial identity). On that list it compares
-`z(B' + a*C) + eta*z(G)` with `z(B' + a*C + b_mine*H) + eta*z(G)`, where
-`B'=model.binding_scale*B` and `b_mine=0.005`. Population z-scores precede the
-`C>0` filter; ranks and the top-ten test follow it, with coarse order breaking
-ties. The first two candidates with improved rank under this fusion form a pool for
-one random batch slot; the other hard slots use the base wrong-ID pool. See the
+wrong-ID group when `train.sampling.rejection_mining_context_weight` is
+positive. It compares `z(B' + a*C) + eta*z(G)` with
+`z(B' + a*C + b_mine*H) + eta*z(G)`, where `B'=model.binding_scale*B` and
+`b_mine` is the configured mining weight. Population z-scores precede the
+`C>0` filter, and coarse order breaks ties. Candidates with improved ranks
+near the top of the context ranking form a pool for one random batch slot.
+The other hard slots use the base wrong-ID pool. See the
 [run guide](proposed_runs.md) for quotas, partial-ID sampling and refresh timing.
 The mining coefficient affects selection only. Validation collects raw `H`
 before multiplying by `b`. The existing Top-M fusion scorer

@@ -1,7 +1,8 @@
 # Feature caches
 
 Feature extraction produces independent caches shared by training and retrieval.
-Set their paths in [configs/proposed.yaml](../configs/proposed.yaml).
+Set their paths in the experiment YAML. The repository provides
+[configs/proposed.yaml](../configs/proposed.yaml).
 
 | Config key | Contents |
 | --- | --- |
@@ -11,26 +12,35 @@ Set their paths in [configs/proposed.yaml](../configs/proposed.yaml).
 | `data.fafa_query_cache` | Text-conditioned query features |
 | `cache.supervision_cache` | Separate train annotation alignment |
 
-The four feature directories must be distinct. Configure the raw image path and
-person encoder environment before extraction.
+Keep the four feature caches in distinct, non-nested directories. Set
+`data.final_dir` and `data.image_root` before extraction.
+FAFA stages use the interpreter in
+`person_encoder.python` and the encoder YAML in `person_encoder.fafa_config`.
 
 ## Build stages independently
 
-Build BPJDet detections from the raw images.
+From the repository root, set `CONFIG` to the experiment YAML and build
+BPJDet detections in the proposed environment. The stage uses the `detector`
+and `runtime` settings and prepares its pinned model assets on demand.
 
 ```bash
+CONFIG=configs/proposed.yaml
 .venv-proposed/bin/python -m tools.run build-cache \
-  --config configs/proposed.yaml --cache-stage detections
+  --config "$CONFIG" --cache-stage detections
 ```
 
-Build all missing stages:
+If a notebook supplies an inline Matplotlib backend that the proposed environment
+cannot import, set `MPLBACKEND=Agg` for the cache command.
+
+With both environments installed, prepare the model assets and build all
+missing stages.
 
 ```bash
-.venv-proposed/bin/python tools/run.py prepare --config configs/proposed.yaml
-.venv-proposed/bin/python tools/run.py build-cache --config configs/proposed.yaml
+.venv-proposed/bin/python -m tools.run prepare --config "$CONFIG"
+.venv-proposed/bin/python -m tools.run build-cache --config "$CONFIG"
 ```
 
-Use `--cache-stage` to build an individual stage:
+Use `--cache-stage` to select an individual stage.
 
 | Stage | Dependency |
 | --- | --- |
@@ -40,8 +50,10 @@ Use `--cache-stage` to build an individual stage:
 | `fafa-query` | Detections, reference images, query text and FAFA assets |
 | `fafa` | Both FAFA stages |
 
-Detection and scene extraction can run independently. Re-run an interrupted
-stage with the same settings to continue construction.
+Detection and scene extraction can run independently. Both FAFA stages share
+the detection cache. Query extraction can run before image extraction.
+When both are available, their feature signatures must agree. Re-run an
+interrupted stage with the same settings to continue construction.
 
 ## Reuse and invalidation
 
@@ -64,17 +76,15 @@ and stricter labels for context supervision. See the
 The cache key includes the alignment version, `supervision.head_iou`,
 `supervision.match_offset`, detection identity and train head annotations.
 Training recomputes labels when this key changes. To prepare all train labels
-before training, run from the repository root with the active proposed runtime.
+before training, use the same experiment YAML.
 
 ```bash
-python -m tools.run prepare-supervision --config configs/proposed.yaml
+.venv-proposed/bin/python -m tools.run prepare-supervision --config "$CONFIG"
 ```
 
-Changing only annotation alignment reuses the existing detection, scene and FAFA
-feature caches because box coordinates and crop order remain unchanged. Start a
-new training run with a fresh `output.dir`: exact resume checks source hashes and
-rejects checkpoints from the previous matcher implementation. Preparing labels
-does not update weights in an existing checkpoint.
+You can reuse visual feature caches when only annotation alignment changes.
+Train in a fresh `output.dir` to use the new labels. Exact resume checks
+supervision provenance and source hashes.
 
 ## Supported detection inputs
 
@@ -84,9 +94,9 @@ head coordinates, the head mask, detector settings and pinned model provenance.
 FAFA image features, FAFA query features and train alignment each bind this
 detection identity.
 
-Build new detection and FAFA caches when switching from Grounding DINO or from
-BPJDet v2. The default detection path is `cache/detections`. If that path holds
-an older cache, archive it under a separate path before building. A compatible
-scene cache can be reused. Archived BPJDet v2 caches can still serve retrieval
-with their original checkpoint and FAFA features. See the
+Build new detection and FAFA caches when switching from Grounding DINO or
+BPJDet v2. If `data.detection_cache` points to an older cache, archive it under
+a separate path before building. Reuse the scene cache if compatible with the
+experiment configuration. Archived BPJDet v2 caches can serve retrieval with
+their original checkpoint and FAFA features. See the
 [feature contracts](feature_contracts.md).
