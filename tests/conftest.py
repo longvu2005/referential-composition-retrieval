@@ -163,7 +163,6 @@ def objective_batch():
         supervision=supervision,
         identity_image_ids=[{"a", "n"}],
         fafa_pooling="subject_mean",
-        audit_context_members=True,
     )
     assert "fafa_query" in batch and "fafa_targets" in batch
     batch = {

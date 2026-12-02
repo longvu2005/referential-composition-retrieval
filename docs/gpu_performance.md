@@ -53,12 +53,6 @@ next batch or chunk. Native target prefetch also has an internal memory cap.
    FDA and context reuse one top-k body vector per matched reference crop.
    Backward checkpointing recomputes only the neural context path.
 
-Verified member recovery adds a separate, chunked training context pass for
-the candidates of recovered pairs. Its reference membership and target
-assignments are rebuilt from conservative train annotations. It can reuse the
-native cache, but still adds transfer and compute work for that route; measure
-the enabled configuration when estimating training memory and throughput.
-
 Each prefetched batch carries the sampling/identity generator states following
 that batch. Checkpoints commit the states of the consumed batch, even when the
 worker has already sampled the next one. Cancellation and errors join the worker;
@@ -146,9 +140,8 @@ CPU annotation layouts replace CUDA boolean-index operations whose output size
 would require a host wait. A batch layout checks tensor identity/mutation
 versions and falls back when callers edit its supervision. The identity loss
 masks unknown observations at fixed size, including the empty/sole-known cases,
-without a CUDA nonzero operation. Verified and recovered context annotations
-stay on CPU; each route shares its assignment between native binding, coverage
-and the neural context scorer.
+without a CUDA nonzero operation. Native binding, predicted coverage and
+the neural context scorer share the same target assignment.
 
 Standalone score/loss APIs continue to reject invalid inputs before returning.
 Training collects their numerical predicates and rejects failures before any

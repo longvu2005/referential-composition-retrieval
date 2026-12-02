@@ -414,7 +414,10 @@ def test_training_warmup_and_validation_selected_checkpoint(
     assert all("train_fine_queries_dual" not in row for row in history[:warmup])
     for row in history[warmup:]:
         assert row["train_fine_queries_dual"] == 1
-        assert row["train_fine_active_fraction_dual"] == 0.0
+        assert (
+            row["train_fine_effective_fraction_dual"]
+            == row["train_context_active_fraction"]
+        )
     evaluated = [row for row in history if "val_checkpoint_score" in row]
     assert [row["epoch"] for row in evaluated] == evaluated_epochs
     assert [
@@ -448,8 +451,9 @@ def test_training_warmup_and_validation_selected_checkpoint(
     assert last["training_state"]["progress"]["epoch"] == 3
     assert last["training_state"]["progress"]["phase"] == "epoch_end"
     cache_path = Path(cfg["cache"]["supervision_cache"])
-    supplemental = json.loads(cache_path.read_text())["supplemental_identities"]
-    assert supplemental == {image: ["p1"] for image in ("q", "a", "n")}
+    supervision = json.loads(cache_path.read_text())
+    assert supervision["identities"] == {"q": ["p1"], "a": ["p1"]}
+    assert supervision["supplemental_identities"] == {}
     assert wandb_run.finished
 
 
@@ -1270,7 +1274,7 @@ def test_context_slots_replace_only_base_same_id_draws(available, top_quota):
         assert result == baseline
 
 
-def test_training_logs_replaced_and_verified_context_negatives(tiny_training_run):
+def test_training_logs_replaced_and_used_context_negatives(tiny_training_run):
     cfg, cache, _, _ = tiny_training_run
     data = training.load_rcr_data(None)
     for n in range(40):
@@ -1307,9 +1311,7 @@ def test_rejection_adds_wrong_id_gradient_without_changing_other_targets(
     batch["hard_identity_negative_mask"][0, 2] = True
     # Equal native evidence/coverage gives a zero base margin. Exercise an active hinge.
     with torch.no_grad():
-        context, _, _, _ = _context_scores(
-            model, _encode(model, batch), batch, (2, 2), 3
-        )
+        context, _, _ = _context_scores(model, _encode(model, batch), batch, (2, 2), 3)
         if context[0, 2] < context[0, 0]:
             model.reasoner.score[-1].weight.neg_()
     settings = _only_loss("context")
@@ -1675,19 +1677,20 @@ def test_partial_sampling_keeps_gt_masks_and_prefetch_mined_provenance(tiny_rank
     )
     assert sampled.hard_identity_ids == [{"vn", "vq"}]
     assert sampled.partial_id_count == 2
+
+    def load_ids(ids, width):
+        # Context candidates need only image-level labels. Grounding and identity
+        # supervision still read the reference and the Full Positive crops.
+        assert set(ids) <= {"q", "a"}
+        return [["A"] * width for _ in ids]
+
     options = dict(
-        supervision=SimpleNamespace(
-            load_ids=lambda ids, width=None, supplemental=False: [
-                [None if supplemental and image == "n" else "A"] * (width or 1)
-                for image in ids
-            ]
-        ),
+        supervision=SimpleNamespace(load_ids=load_ids),
         identity_image_ids=[set(identity)],
         hard_identity_image_ids=sampled.hard_identity_ids,
         fafa_pooling="subject_mean",
         defer_native_targets=True,
         defer_target_scenes=True,
-        audit_context_members=True,
     )
     visual = prepare_visual_batch([sample], sampled.images, cache, **options)
     batch = build_batch(
@@ -1707,10 +1710,7 @@ def test_partial_sampling_keeps_gt_masks_and_prefetch_mined_provenance(tiny_rank
             image in {"vq", "vn"}
         )
         assert bool(batch["target_identity_mask"][0, col, 0]) == (image == "a")
-        assert (batch["context_target_identity_labels"][0, col, 0] >= 0) == (
-            image in {"a", "n"}
-        )
-        assert batch["context_target_multi_head_crops"][0, col, 0] == (image == "n")
+        assert (batch["target_identity_labels"][0, col, 0] >= 0) == (image == "a")
     rejected = batch["context_layout"]["rejection_rows"].tolist()
     assert {sampled.images[0][i] for i in rejected} == {"a", "n", "vq", "vn"}
 
@@ -1925,7 +1925,7 @@ def test_semantic_gradient_uses_detached_base_margin(objective_batch, monkeypatc
     monkeypatch.setattr(
         losses,
         "_context_scores",
-        lambda *args, **kwargs: (context, coverage, binding, torch.full((1, 3, 1), -1)),
+        lambda *args, **kwargs: (context, coverage, binding),
     )
     value, parts = compute_loss(
         model,
@@ -1953,9 +1953,6 @@ def test_context_hinge_reuses_scores_and_detaches_binding_and_coverage(
     objective_batch, monkeypatch, weight, temperature, covered
 ):
     model, batch = objective_batch
-    # Only one of two annotated members is visible in a clean reference crop.
-    # Predicted partial pairs are valid, while full correspondence recovery is not.
-    batch["context_required_member_counts"].fill_(2)
     batch["hard_identity_negative_mask"][0, 2] = covered != "unmined"
     with torch.no_grad():
         model.binding_log_scale.fill_(math.log(math.expm1(2)))
@@ -1976,7 +1973,7 @@ def test_context_hinge_reuses_scores_and_detaches_binding_and_coverage(
 
     def score(*args, **kwargs):
         calls.append(kwargs)
-        return context, coverage, binding, torch.zeros(1, 3, 1, dtype=torch.long)
+        return context, coverage, binding
 
     monkeypatch.setattr(losses, "_context_scores", score)
     value, parts = compute_loss(
@@ -2026,7 +2023,7 @@ def test_context_loss_uses_scaled_context_and_full_score_for_rejection(
     batch["fafa_targets"][:, 0].neg_()
     batch["hard_identity_negative_mask"][0, 2] = True
     query = _encode(model, batch)
-    raw_context, coverage, binding, _ = _context_scores(model, query, batch, (2, 2), 64)
+    raw_context, coverage, binding = _context_scores(model, query, batch, (2, 2), 64)
     details = model.score_target(
         query.repeat_candidates(3),
         batch["target_scene"].flatten(0, 1),
@@ -2077,260 +2074,65 @@ def test_context_loss_uses_scaled_context_and_full_score_for_rejection(
     assert parts["context_fda_error"].item() == 1
 
 
-@pytest.mark.parametrize("corruption", ["incorrect_id", "unknown_id", "multi_head"])
-def test_verified_members_filter_only_semantic_loss_and_log_pair_counts(
-    objective_batch, monkeypatch, corruption
+def test_semantic_context_counts_all_covered_same_id_pairs(
+    objective_batch, monkeypatch
 ):
     model, batch = objective_batch
-    roles = torch.tensor([[[1, 1, 0, 0], [0, 0, 1, 0]]] * 2).bool()
-    memberships = roles.clone()
-    memberships[1, 0, 3] = True  # Selected bystander influences the query tokens.
-    query = SimpleNamespace(
-        logits=memberships.float(),
-        identity=torch.ones(2, 4, 8),
-        membership=memberships.float(),
-        subjects=torch.ones(2, 2, dtype=torch.bool),
-    )
-    monkeypatch.setattr(model, "encode_query", lambda *args, **kwargs: query)
-    raw = torch.tensor([[0.4, 0.6, 0.2, 0.3, 1.0, 1.2]] * 2, requires_grad=True)
-    # The third negative adds a real, unverified match to an otherwise clean subset.
-    assignment = torch.tensor(
+    positive = torch.tensor([[1, 1, 0, 0, 0, 0, 0]] * 3, dtype=torch.bool)
+    same_id = torch.tensor([[1, 1, 1, 1, 1, 1, 0]] * 3, dtype=torch.bool)
+    coverage = torch.tensor(
         [
-            [0, -1, 2, -1],
-            [0, 1, 2, -1],
-            [0, -1, 2, -1],
-            [0, 1, 2, -1],
-            [0, 1, 2, -1],
-            [0, 1, 2, -1],
+            [0.5, 0.1, 1.0, 0.25, 0.01, 0.0, 1.0],
+            [0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 0.5, 0.5, 0.5, 1.0],
         ]
-    ).expand(2, -1, -1)
-    monkeypatch.setattr(
-        losses,
-        "_context_scores",
-        lambda *args, **kwargs: (
-            raw,
-            torch.ones_like(raw),
-            torch.zeros_like(raw),
-            assignment,
-        ),
     )
-    # Isolate verification of the predicted route; the recovery tests below
-    # exercise annotation-driven routes and their independent completeness gate.
-    monkeypatch.setattr(
-        losses,
-        "_recovered_context_members",
-        lambda *args, **kwargs: (
-            torch.zeros_like(query.membership),
-            torch.full_like(assignment, -1),
-            torch.zeros(2, 6, dtype=torch.bool),
-        ),
-    )
-    multi_head = torch.zeros(2, 6, 4, dtype=torch.bool)
-    multi_head[0, 4, 1] = corruption == "multi_head"
-    target_labels = torch.tensor([[[0, 1, 2, 3]] * 5 + [[-1] * 4]] * 2)
-    target_labels[0, 4, 1] = {"incorrect_id": 3, "unknown_id": -1, "multi_head": 1}[
-        corruption
-    ]
+    binding = torch.tensor([[0.45, 0.35, 0.5, 0.35, 0.1, 0.9, 0.9]] * 3)
+    raw = torch.linspace(-1, 1, positive.numel()).reshape_as(positive).requires_grad_()
     batch.update(
-        query_person_mask=torch.ones(2, 4, dtype=torch.bool),
-        target_mask=torch.ones(2, 6, 4, dtype=torch.bool),
-        target_boxes=torch.tensor(
-            [[0.0, 0, 0.2, 1], [0.3, 0, 0.5, 1], [0.6, 0, 0.8, 1], [0.9, 0, 1, 1]]
-        )[None, None].expand(2, 6, -1, -1),
-        query_identity_labels=torch.tensor([[0, 1, 2, 3]] * 2),
-        grounding_targets=roles,
-        context_required_member_counts=torch.tensor([[2, 1]] * 2),
-        context_target_identity_labels=target_labels,
-        context_query_multi_head_crops=torch.zeros(2, 4, dtype=torch.bool),
-        context_target_multi_head_crops=multi_head,
-        positive_mask=torch.tensor([[True, True, False, False, False, False]] * 2),
-        identity_positive_mask=torch.tensor(
-            [[True, True, True, True, True, False]] * 2
-        ),
-        hard_identity_negative_mask=torch.tensor(
-            [[False, False, False, False, False, True]] * 2
+        positive_mask=positive,
+        identity_positive_mask=same_id,
+        semantic_context_mask=torch.tensor(
+            [[0, 0, 1, 1, 0, 1, 0]] * 3, dtype=torch.bool
         ),
     )
-    batch["semantic_context_mask"] = torch.tensor(
-        [[False, False, True, True, True, False]] * 2
+    monkeypatch.setattr(
+        losses, "_context_scores", lambda *a, **kw: (raw, coverage, binding)
     )
-    settings = {
+    value, parts = compute_loss(
+        model,
+        batch,
+        (2, 2),
         **_only_loss("context"),
-        "context_rejection_weight": 0.5,
-    }
-    filtered, after = compute_loss(model, batch, (2, 2), **settings)
-    expected = torch.nn.functional.softplus(raw[0, 2:4] - raw[0, :2]).mean()
-    torch.testing.assert_close(after["context_semantic"], expected)
-    assert after["context_active_fraction"] == 0.5
-    filtered_grad = torch.autograd.grad(filtered, raw)[0]
-    assert (filtered_grad[:, 5] > 0).all()
-    assert (filtered_grad[:, 4] == 0).all()
-
-    assert after["semantic_context_used"].item() == 2
+        context_score_weight=0.1,
+        coverage_score_weight=0.04,
+    )
+    scores = (
+        model.binding_scale.detach() * binding + 0.04 * coverage + 0.1 * raw
+    ) / 0.1
+    # The first query contributes 2 x 3 pairs, the second 1 x 1, the third none.
+    first = torch.nn.functional.softplus(scores[0, 2:5] - scores[0, :2, None]).mean()
+    second = torch.nn.functional.softplus(scores[1, 2] - scores[1, 0])
+    expected = (first + second) / 2
+    torch.testing.assert_close(value, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(value, raw)[0], torch.autograd.grad(expected, raw)[0]
+    )
+    assert parts["context_active_fraction"].item() == pytest.approx(2 / 3)
+    assert parts["context_fda_error"].item() == pytest.approx(4 / 7)
+    assert parts["semantic_context_used"].item() == 3
     totals = {}
     training._record_fine_counts(
         totals,
-        [{"case_type": "DUAL"}, {"case_type": "RELATIONAL"}],
-        after["fine_pair_counts"],
+        [{"case_type": case} for case in ("DUAL", "RELATIONAL", "DUAL")],
+        parts["fine_pair_counts"],
     )
     reported = training._fine_epoch_metrics(totals)
-    assert reported["fine_active_fraction"] == 0.5
-    assert reported["fine_active_fraction_dual"] == 1.0
-    assert reported["fine_active_fraction_relational"] == 0.0
-    assert reported["fine_unfiltered_pairs_dual"] == 6
-    assert reported["fine_matched_pairs_dual"] == 4
-    assert reported["fine_owner_pairs_relational"] == 0
-    assert reported["fine_full_pairs_dual"] == reported["fine_partial_pairs_dual"] == 1
-    assert reported["fine_multi_head_query_crops_dual"] == 0
-    assert reported["fine_multi_head_target_matches_dual"] == (
-        corruption == "multi_head"
-    )
-
-
-@pytest.mark.parametrize(
-    "owners",
-    [[[0]], [[0, 1]], [[0], [1, 2]], [[0, 1], [2]]],
-    ids=["individual", "group", "dual", "relational"],
-)
-def test_verified_context_requires_clean_reference_and_target_for_every_subject(owners):
-    k = sum(map(len, owners))
-    membership = torch.zeros(1, len(owners), k, dtype=torch.bool)
-    for role, people in enumerate(owners):
-        membership[0, role, people] = True
-    query = SimpleNamespace(membership=membership.float(), subjects=membership.any(-1))
-    ids = torch.arange(k)[None]
-    assignments = ids[:, None].repeat(1, 2, 1)
-    valid = torch.ones(1, 2, dtype=torch.bool)
-    pairs = torch.tensor([[[False, True], [False, False]]])
-    batch = dict(
-        query_identity_labels=ids,
-        grounding_targets=membership,
-        context_required_member_counts=membership.sum(-1),
-        context_query_multi_head_crops=torch.zeros_like(ids, dtype=torch.bool),
-        context_target_identity_labels=assignments.clone(),
-        context_target_multi_head_crops=torch.zeros_like(assignments, dtype=torch.bool),
-    )
-
-    def verified():
-        return losses._verified_context_pairs(query, batch, assignments, valid, pairs)[
-            0
-        ]
-
-    assert torch.equal(verified(), pairs)
-    batch["context_query_multi_head_crops"][0, 0] = True
-    assert not verified().any()
-    batch["context_query_multi_head_crops"].zero_()
-    batch["context_target_multi_head_crops"][0, 1, 0] = True
-    assert not verified().any()
-
-
-def _recovery_annotations():
-    roles = torch.tensor([[[True, True, False], [False, False, True]]])
-    query = SimpleNamespace(
-        membership=roles.flip(1).float(), subjects=torch.ones(1, 2, dtype=torch.bool)
-    )
-    batch = {
-        "query_identity_labels": torch.tensor([[10, 20, 30]]),
-        "query_person_mask": torch.ones(1, 3, dtype=torch.bool),
-        "grounding_targets": roles,
-        "context_required_member_counts": torch.tensor([[2, 1]]),
-        "context_query_multi_head_crops": torch.zeros(1, 3, dtype=torch.bool),
-        "context_target_identity_labels": torch.tensor([[[30, 10, 20]] * 2]),
-        "context_target_multi_head_crops": torch.zeros(1, 2, 3, dtype=torch.bool),
-        "target_mask": torch.ones(1, 2, 3, dtype=torch.bool),
-        "target_boxes": torch.tensor(
-            [[0.0, 0, 0.2, 1], [0.4, 0, 0.6, 1], [0.8, 0, 1, 1]]
-        )[None, None].expand(1, 2, -1, -1),
-    }
-    return query, batch
-
-
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        None,
-        "query_unknown",
-        "query_duplicate",
-        "query_multi_head",
-        "query_overlap",
-        "query_padded",
-        "group_incomplete",
-        "target_duplicate",
-        "target_multi_head",
-        "target_unknown",
-        "target_padded",
-    ],
-)
-def test_context_recovery_requires_unique_complete_group_correspondences(invalid):
-    query, batch = _recovery_annotations()
-    if invalid == "query_unknown":
-        batch["query_identity_labels"][0, 1] = -1
-    elif invalid == "query_duplicate":
-        batch["query_identity_labels"][0, 1] = 10
-    elif invalid == "query_multi_head":
-        batch["context_query_multi_head_crops"][0, 1] = True
-    elif invalid == "query_overlap":
-        batch["grounding_targets"][0, 1, 1] = True
-    elif invalid == "query_padded":
-        batch["query_person_mask"][0, 1] = False
-    elif invalid == "group_incomplete":
-        batch["context_required_member_counts"][0, 0] = 3
-    elif invalid == "target_duplicate":
-        batch["context_target_identity_labels"][0, 0, 2] = 10
-    elif invalid == "target_multi_head":
-        batch["context_target_multi_head_crops"][0, 0, 1] = True
-    elif invalid == "target_unknown":
-        batch["context_target_identity_labels"][0, 0, 1] = -1
-    elif invalid == "target_padded":
-        batch["target_mask"][0, 0, 1] = False
-    membership, indices, complete = losses._recovered_context_members(query, batch)
-    if invalid is None:
-        torch.testing.assert_close(membership.bool(), batch["grounding_targets"])
-        assert complete.tolist() == [[True, True]]
-        assert indices.tolist() == [[[1, 2, 0], [1, 2, 0]]]
-    elif invalid.startswith("target"):
-        assert complete.tolist() == [[False, True]]
-        assert indices.tolist() == [[[-1, -1, -1], [1, 2, 0]]]
-    else:
-        assert not complete.any() and not membership.any()
-        assert (indices == -1).all()
-
-
-def test_context_routes_average_pairs_within_queries_without_cross_route_scores():
-    predicted = torch.tensor([[1.0, 2.0, 9.0], [4.0, 2.0, 3.0]], requires_grad=True)
-    recovered = torch.tensor([[3.0, 99.0, 1.0], [0.0, 2.0, 3.0]], requires_grad=True)
-    pairs = torch.zeros(2, 3, 3, dtype=torch.bool)
-    pairs[0, 0, 1] = True
-    pairs[1, 0, 1:] = True
-    recovered_pairs = torch.zeros_like(pairs)
-    recovered_pairs[0, 0, 2] = True
-    value = losses._routed_retrieval_loss(predicted, pairs, recovered, recovered_pairs)
-    expected = (
-        torch.nn.functional.softplus(torch.tensor([1.0, -2.0])).mean()
-        + torch.nn.functional.softplus(torch.tensor([-2.0, -1.0])).mean()
-    ) / 2
-    torch.testing.assert_close(value, expected)
-    value.backward()
-    assert predicted.grad[0, 2] == 0
-    assert recovered.grad[0, 1] == 0 and not recovered.grad[1].any()
-    with pytest.raises(ValueError, match="disjoint"):
-        losses._routed_retrieval_loss(predicted, pairs, recovered, pairs)
-
-
-def test_context_recovery_handles_empty_detections_and_rejects_missing_safety_labels():
-    query, batch = _recovery_annotations()
-    for name in (
-        "context_target_identity_labels",
-        "context_target_multi_head_crops",
-        "target_mask",
-    ):
-        batch[name] = batch[name][..., :0]
-    batch["target_boxes"] = batch["target_boxes"][..., :0, :]
-    _, indices, complete = losses._recovered_context_members(query, batch)
-    assert not complete.any() and (indices == -1).all()
-    del batch["context_query_multi_head_crops"]
-    with pytest.raises(ValueError, match="context_query_multi_head_crops"):
-        losses._recovered_context_members(query, batch)
+    assert reported["fine_effective_pairs"] == 7
+    assert reported["fine_effective_pairs_dual"] == 6
+    assert reported["fine_effective_queries"] == 2
+    assert reported["fine_effective_fraction_dual"] == 0.5
+    assert reported["fine_effective_fraction_relational"] == 1
 
 
 def _two_subject_context_batch(batch):
@@ -2358,10 +2160,6 @@ def _two_subject_context_batch(batch):
         ].requires_grad_(),
         target_boxes=boxes[:, None].expand(-1, 3, -1, -1),
         target_mask=torch.ones(1, 3, 2, dtype=torch.bool),
-        context_required_member_counts=torch.tensor([[1, 1]]),
-        context_target_identity_labels=torch.tensor([[[0, 1], [1, 0], [-1, -1]]]),
-        context_query_multi_head_crops=torch.zeros(1, 2, dtype=torch.bool),
-        context_target_multi_head_crops=torch.zeros(1, 3, 2, dtype=torch.bool),
         positive_mask=torch.tensor([[True, False, False]]),
         identity_positive_mask=torch.tensor([[True, True, False]]),
         hard_identity_negative_mask=torch.tensor([[False, False, True]]),
@@ -2371,83 +2169,61 @@ def _two_subject_context_batch(batch):
     return batch
 
 
-@pytest.mark.parametrize("failure", ["ownership", "matching"])
-def test_context_recovery_rebuilds_reference_and_learns_when_prediction_is_wrong(
-    objective_batch, monkeypatch, failure
+@pytest.mark.parametrize("evidence", ["wrong_owner", "different_members", "no_match"])
+def test_semantic_context_uses_predicted_correspondences(
+    objective_batch, monkeypatch, evidence
 ):
     model, original = objective_batch
     batch = _two_subject_context_batch(original)
     logits = torch.tensor([[[20.0, -20.0], [-20.0, 20.0]]])
-    if failure == "ownership":
+    if evidence == "wrong_owner":
         logits = logits.flip(1)
+    elif evidence == "different_members":
+        # The positive retains person A, the negative retains person B.
+        batch["target_mask"][0, :2, 1] = False
     else:
         model.fine_matching["identity_threshold"] = 1.0
-        batch["target_persons"] = torch.randn_like(
-            batch["target_persons"]
-        ).requires_grad_()
+        batch["target_persons"] = torch.randn_like(batch["target_persons"])
     monkeypatch.setattr(model.grounding, "forward", lambda *args, **kwargs: logits)
-    settings = {
-        **_only_loss("context"),
-        "context_rejection_weight": 0.5,
-        "context_batch_size": 1,
-    }
-    query = _encode(model, batch)
-    predicted = _context_scores(model, query, batch, (2, 2), 1)
-    total, after = compute_loss(model, batch, (2, 2), **settings)
-    assert after["context_semantic"] > 0 and after["context_active_fraction"] == 1
-    counts = dict(
-        zip(losses.FINE_COUNT_FIELDS, after["fine_pair_counts"][0], strict=True)
-    )
-    assert counts["fine_recovered_pairs"] == counts["fine_effective_pairs"] == 1
-    assert counts["fine_active_queries"] == 0
-
-    # Verify the objective against a complete reassignment of both endpoints,
-    # including FDA and coverage; predicted base margins are not reused.
-    recovered = model.reassign_query(
-        query,
-        batch["query_persons"],
-        batch["query_person_mask"],
-        batch["grounding_targets"].float(),
-        **{
-            key: batch[key]
-            for key in (
-                "change",
-                "subject_pos",
-                "change_mask",
-                "subject_token_mask",
-                "subject_ids",
-            )
-        },
-    )
-    if failure == "ownership":
-        assert not torch.equal(recovered.reference, query.reference)
-    assignments = torch.tensor([[[0, 1], [1, 0], [-1, -1]]])
-    context, coverage, binding, _ = _context_scores(
+    with torch.no_grad():
+        query = _encode(model, batch)
+        if evidence == "wrong_owner":
+            assert not torch.equal(query.membership > 0, batch["grounding_targets"])
+        raw, coverage, binding = _context_scores(model, query, batch, (2, 2), 1)
+        expected_coverage = {
+            "wrong_owner": 1.0,
+            "different_members": 0.5,
+            "no_match": 0.0,
+        }[evidence]
+        torch.testing.assert_close(coverage[0, :2], torch.full((2,), expected_coverage))
+        scores = (model.binding_scale * binding + 0.04 * coverage + 0.1 * raw) / 0.1
+        expected = (
+            torch.nn.functional.softplus(scores[0, 1] - scores[0, 0])
+            if expected_coverage
+            else torch.tensor(0.0)
+        )
+    value, parts = compute_loss(
         model,
-        recovered,
         batch,
         (2, 2),
-        1,
-        eligible=batch["identity_positive_mask"],
-        assignments=assignments,
+        **_only_loss("context"),
+        context_batch_size=1,
+        coverage_score_weight=0.04,
+        context_score_weight=0.1,
     )
-    expected_scores = model.binding_scale * binding + 0.04 * coverage + 0.1 * context
-    expected = retrieval_loss(
-        expected_scores / 0.1,
-        batch["positive_mask"],
-        batch["identity_positive_mask"],
+    torch.testing.assert_close(value, expected)
+    assert parts["context_active_fraction"].item() == (expected_coverage > 0)
+    value.backward()
+    grad = batch["target_scene"].grad[0]
+    assert (
+        bool(grad[0].abs().sum())
+        == bool(grad[1].abs().sum())
+        == (expected_coverage > 0)
     )
-    torch.testing.assert_close(after["context_semantic"], expected)
-    total.backward()
-    assert _has_gradient(model.reasoner) and _has_gradient(model.reasoning_binding)
-    assert model.context_token_output.weight.grad.abs().sum() > 0
-    assert batch["target_scene"].grad[0, :2].abs().sum() > 0
-    after_prediction = _context_scores(model, _encode(model, batch), batch, (2, 2), 1)
-    for first, second in zip(predicted, after_prediction, strict=True):
-        torch.testing.assert_close(first, second)
+    assert not grad[2].any()
 
 
-def test_recovered_person_token_context_has_finite_checkpointed_cpu_amp_gradients(
+def test_predicted_person_token_context_has_finite_checkpointed_cpu_amp_gradients(
     objective_batch, monkeypatch
 ):
     _, original = objective_batch
@@ -2456,7 +2232,7 @@ def test_recovered_person_token_context_has_finite_checkpointed_cpu_amp_gradient
         identity_dim=6,
         num_heads=2,
         native_input_dim=5,
-        fine_matching={"identity_threshold": 1.0},
+        fine_matching={"identity_threshold": -1.0},
     ).eval()
     batch = _two_subject_context_batch(original)
     monkeypatch.setattr(
@@ -2479,59 +2255,6 @@ def test_recovered_person_token_context_has_finite_checkpointed_cpu_amp_gradient
         parameter.grad is None or torch.isfinite(parameter.grad).all()
         for parameter in model.parameters()
     )
-
-
-def test_context_recovery_adds_only_missing_pairs_and_keeps_each_route_gradient(
-    objective_batch, monkeypatch
-):
-    model, original = objective_batch
-    batch = _two_subject_context_batch(original)
-    batch["target_persons"] = batch["target_persons"].detach().clone()
-    batch["target_persons"][:, 2] = batch["target_persons"][:, 1]
-    batch["target_persons"].requires_grad_()
-    batch["context_target_identity_labels"][:, 2] = torch.tensor([0, 1])
-    batch["identity_positive_mask"].fill_(True)
-    batch["hard_identity_negative_mask"].fill_(False)
-    monkeypatch.setattr(
-        model.grounding,
-        "forward",
-        lambda *args, **kwargs: torch.tensor([[[20.0, -20.0], [-20.0, 20.0]]]),
-    )
-    routes = []
-    routed_loss = losses._routed_retrieval_loss
-
-    def observe(scores, pairs, recovered_scores, recovered_pairs):
-        scores.retain_grad()
-        recovered_scores.retain_grad()
-        routes.append((scores, pairs, recovered_scores, recovered_pairs))
-        return routed_loss(scores, pairs, recovered_scores, recovered_pairs)
-
-    monkeypatch.setattr(losses, "_routed_retrieval_loss", observe)
-    value, parts = compute_loss(
-        model,
-        batch,
-        (2, 2),
-        **{
-            **_only_loss("context"),
-            "context_batch_size": 1,
-        },
-    )
-    assert len(routes) == 1
-    scores, pairs, recovered_scores, recovered_pairs = routes[0]
-    assert pairs.nonzero().tolist() == [[0, 0, 1]]
-    assert recovered_pairs.nonzero().tolist() == [[0, 0, 2]]
-    expected = torch.nn.functional.softplus(
-        torch.stack(
-            (
-                scores[0, 1] - scores[0, 0],
-                recovered_scores[0, 2] - recovered_scores[0, 0],
-            )
-        )
-    ).mean()
-    torch.testing.assert_close(parts["context_semantic"], expected)
-    value.backward()
-    assert scores.grad[0, 1] > 0 and scores.grad[0, 2] == 0
-    assert recovered_scores.grad[0, 1] == 0 and recovered_scores.grad[0, 2] > 0
 
 
 def test_context_schedule_warms_up_then_enables_semantic_and_rejection(

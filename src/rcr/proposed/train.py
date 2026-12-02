@@ -232,13 +232,9 @@ def _fine_epoch_metrics(totals):
     metrics = {}
     for suffix, row in groups.items():
         metrics.update({f"{name}{suffix}": value for name, value in row.items()})
-        metrics[f"fine_active_fraction{suffix}"] = (
-            row["fine_active_queries"] / row["fine_queries"]
+        metrics[f"fine_effective_fraction{suffix}"] = (
+            row["fine_effective_queries"] / row["fine_queries"]
         )
-        for stage in ("recovered", "effective"):
-            metrics[f"fine_{stage}_fraction{suffix}"] = (
-                row[f"fine_{stage}_queries"] / row["fine_queries"]
-            )
     return metrics
 
 
@@ -515,9 +511,9 @@ def _train(cfg, output, resumed):
     )
     supervision.prepare(
         train_samples,
-        all_train=use_extra_identities or context_enabled,
-        supplemental=context_enabled
-        or (use_extra_identities and identity_settings["hard_negative_fraction"] > 0),
+        all_train=use_extra_identities,
+        supplemental=use_extra_identities
+        and identity_settings["hard_negative_fraction"] > 0,
     )
     identity_sampler = (
         IdentityCropSampler(supervision, identity_settings)
@@ -936,7 +932,6 @@ def _train(cfg, output, resumed):
                 "fafa_pooling": fafa_pooling,
                 "defer_native_targets": True,
                 "load_target_context": fafa_pooling is not None,
-                "audit_context_members": fafa_pooling is not None,
                 "defer_target_scenes": fafa_pooling is not None,
                 "preserve_storage": device.type == "cuda",
                 "pack_target_persons": True,

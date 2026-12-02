@@ -2,7 +2,7 @@
 
 import math
 from copy import deepcopy
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 
 import torch
 import torch.nn.functional as F
@@ -436,51 +436,6 @@ class RCRModel(nn.Module):
             text, change_mask, mentions, subjects
         )
         return reference, mask, prior, condition
-
-    def reassign_query(
-        self,
-        query,
-        query_persons,
-        person_mask,
-        membership,
-        *,
-        change,
-        subject_pos,
-        change_mask,
-        subject_token_mask,
-        subject_ids,
-    ):
-        """Rebuild all composed evidence for an explicitly supplied membership.
-
-        Training supplies verified detections here; ordinary retrieval keeps
-        predicted ownership. Native query features retain their public Subject
-        and reference-crop indexing, so FDA can use the same reassignment.
-        """
-        if membership.shape != query.membership.shape:
-            raise ValueError("replacement membership must match query membership")
-        membership = membership.detach().masked_fill(~query.subjects[..., None], 0)
-        if person_mask is not None:
-            query_persons = query_persons.masked_fill(~person_mask[..., None], 0)
-            membership = membership.masked_fill(~person_mask[:, None], 0)
-        semantic = self.encode_semantic(query_persons)
-        reference, mask, prior, condition = self._encode_condition(
-            semantic,
-            membership,
-            query.subjects,
-            change,
-            subject_pos,
-            change_mask,
-            subject_token_mask,
-            subject_ids,
-        )
-        return replace(
-            query,
-            reference=reference,
-            mask=mask,
-            prior=prior,
-            condition=condition,
-            membership=membership,
-        )
 
     def encode_grounded_identity(
         self,

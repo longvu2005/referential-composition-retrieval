@@ -300,7 +300,7 @@ def fafa_evidence(
     ):
         raise ValueError("incompatible FAFA query/target/matching shapes")
     with torch.autocast(query.device.type, enabled=False):
-        # Both predicted and recovered assignments have one owner per reference crop.
+        # Each selected reference crop has one predicted Subject owner.
         member = matching.membership.masked_fill(~matching.subjects[..., None], 0)
         confidence, owner = member.max(1)
         present = matching.matched & (confidence > 0)

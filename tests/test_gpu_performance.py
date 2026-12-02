@@ -799,7 +799,6 @@ def _dense_context(model, query, batch, patch_hw, size, **kwargs):
         raw.view(shape),
         matching.coverage.view(shape),
         binding.view(shape),
-        matching.indices.unflatten(0, shape),
     )
 
 

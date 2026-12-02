@@ -86,7 +86,7 @@ resolves competition between these body slots. The chosen annotation supplies
 the canonical ID. Slots without a usable assignment have an unknown ID.
 
 Grounding and base identity learning use canonical IDs. Supplemental IDs for
-context verification and conservative mining require exactly one annotated head
+conservative crop mining require exactly one annotated head
 center inside the body, counting all annotations. Unknown slots are excluded
 from supervised identity and grounding labels. At retrieval time all boxes,
 head validity, membership and cross-image assignments come from model predictions.
@@ -245,42 +245,23 @@ pooling, matching coverage `C`, and raw context `H`:
 D = model.binding_scale * B + a_train * C
 F = D + b_train * H
 
-L_sem = retrieval_loss((stopgrad(D) + b_train * H) / tau_c, P, I & (C > 0), pair_mask)
+L_sem = retrieval_loss((stopgrad(D) + b_train * H) / tau_c, P, I & (C > 0))
 L_ctx = L_sem + rho_effective * L_rej
 ```
 
 `P` is Full Positives, `I` is identity positives, and `N` is hard identity
 negatives. `retrieval_loss(S,P,V)` uses every positive/negative pair within `V`
 and contributes `softplus(S_negative - S_positive)`. It averages pairs within
-each query, then queries with at least one valid pair. Semantic context starts
-with same-ID pairs with positive coverage. At equal raw context margins, a
-negative with a larger base advantage induces a larger gradient through H.
+each query, then queries with at least one valid pair.
 
-A predicted assignment verifies a
-member if the reference and target crops have the same annotated ID and the
-reference crop belongs to its predicted Subject. A pair must verify the same
-set of distinct member IDs in both images for every active Subject, with at
-least one member per Subject. All selected reference crops must be unambiguous
-and assigned to their annotated Subject. Every real target match must have the
-same known identity in a single-head crop. Equal partial sets within a group
-are valid when the remaining members map to null in both images.
-Those pairs use the predicted assignment.
-
-The loss also recovers additional
-same-ID positive/negative pairs rejected by that predicted route, including
-pairs with zero predicted coverage. Recovery requires complete reference
-membership and complete target correspondence for both images using existing
-train detections. Unknown labels, multi-head crops, ambiguous duplicate
-correspondences, overlapping Subject ownership and incomplete GROUP membership
-are excluded. Target duplicate suppression is applied before constructing the
-teacher, so a recovered correspondence cannot use a suppressed crop. It never creates boxes or reads validation/test annotations.
-
-Recovery rebuilds the reference membership, composed query, masks, priors and
-Subject conditions, then recomputes `B`, `C` and `H` using that same verified
-assignment. Each pair belongs to exactly one route. The loss sums both routes'
-pair losses, divides by their combined pair count within each query, and then
-averages active queries. Rejection, ordinary retrieval and mining use predicted
-assignments.
+In each sampled row, the semantic loss pairs every Full Positive with every
+nonpositive image that also contains all requested identities according to
+the image labels. Both images must have strictly
+positive predicted coverage. Even if different Subjects or group members are
+matched in the two images, the pair uses the model's predicted query membership
+and target assignments for `B`, `C` and `H`. A query with missing or incorrect
+crop ID labels can still contribute. At equal raw context margins, a negative
+with a larger base advantage induces a larger gradient through `H`.
 
 The rejection objective is a hinge. For each Full
 Positive `p` and mined wrong-ID negative `n`, both with `C > 0`, it computes:
@@ -319,10 +300,9 @@ fixed-shape tensor operations with deferred numerical checks. It introduces no
 device scalar reads, dynamic boolean indexing or extra scorer/cache calls.
 The GPU input path keeps sparse eligible rows from `context_layout`, chunked
 `SceneTargetBatch` scene loads and assignment-based `NativeTargetBatch.load_matched`
-FAFA loads. Each route computes its top-k body vectors once for FDA and context.
-Matching and cache I/O stay outside activation checkpointing;
-backward recomputes the neural context path. Recovery adds a context pass only
-for candidates participating in recoverable pairs. See
+FAFA loads. FDA and context share the top-k body vectors from each predicted match.
+Matching and cache I/O run once per chunk. During backpropagation, activation
+checkpointing recomputes the neural context path. See
 [GPU performance](gpu_performance.md) for profiling and runtime settings.
 
 Base mining omits context from the score. The sampler reserves top-ranked

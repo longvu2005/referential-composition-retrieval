@@ -11,11 +11,6 @@ from rcr.common.tensor_checks import check_tensor, checked
 from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.cache.store import SceneTargetBatch
 from rcr.proposed.identity import identity_similarity, select_identity_observations
-from rcr.proposed.matching import (
-    PersonMatching,
-    gather_matched,
-    unique_box_mask,
-)
 from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
@@ -25,19 +20,6 @@ from rcr.proposed.scores import (
 )
 
 FINE_COUNT_FIELDS = (
-    "fine_unfiltered_queries",
-    "fine_unfiltered_pairs",
-    "fine_owner_pairs",
-    "fine_matched_pairs",
-    "fine_full_pairs",
-    "fine_partial_pairs",
-    "fine_active_queries",
-    "fine_labeled_query_crops",
-    "fine_multi_head_query_crops",
-    "fine_labeled_target_matches",
-    "fine_multi_head_target_matches",
-    "fine_recovered_pairs",
-    "fine_recovered_queries",
     "fine_effective_pairs",
     "fine_effective_queries",
 )
@@ -143,8 +125,6 @@ def retrieval_loss(
     scores: Tensor,
     positive: Tensor,
     valid_mask: Tensor | None = None,
-    *,
-    pair_mask: Tensor | None = None,
 ):
     """Mean pairwise softplus per query, then mean over queries with both labels.
 
@@ -157,39 +137,18 @@ def retrieval_loss(
         if valid_mask is None
         else valid_mask.bool()
     )
+    return _pairwise_loss(scores, valid, _ranking_pairs(positive.bool(), valid))
+
+
+def _pairwise_loss(scores, valid, pairs):
     scores = scores.float().masked_fill(~valid, 0)
     check_tensor(
         torch.isfinite(scores).all(), "ranking loss requires finite eligible scores"
     )
-    pairs = _ranking_pairs(positive.bool(), valid)
-    if pair_mask is not None:
-        pairs &= pair_mask
     difference = scores[:, None, :] - scores[:, :, None]
     pair_loss = F.softplus(difference).masked_fill(~pairs, 0)
     counts = pairs.sum((1, 2))
     per_query = pair_loss.sum((1, 2)) / counts.clamp_min(1)
-    return per_query.sum() / (counts > 0).sum().clamp_min(1)
-
-
-@checked
-def _routed_retrieval_loss(scores, pairs, recovered_scores, recovered_pairs):
-    """Average disjoint prediction/recovery pairs once within each query.
-
-    A candidate may occur under both correspondences. Its score stays with its
-    route; mixing candidate-level scores would change otherwise valid pairs.
-    """
-    check_tensor(~(pairs & recovered_pairs).any(), "context routes must be disjoint")
-    sums = []
-    for values, mask in ((scores, pairs), (recovered_scores, recovered_pairs)):
-        valid = mask.any(1) | mask.any(2)
-        values = values.float().masked_fill(~valid, 0)
-        check_tensor(
-            torch.isfinite(values).all(), "ranking loss requires finite eligible scores"
-        )
-        difference = values[:, None, :] - values[:, :, None]
-        sums.append(F.softplus(difference).masked_fill(~mask, 0).sum((1, 2)))
-    counts = pairs.sum((1, 2)) + recovered_pairs.sum((1, 2))
-    per_query = (sums[0] + sums[1]) / counts.clamp_min(1)
     return per_query.sum() / (counts > 0).sum().clamp_min(1)
 
 
@@ -233,13 +192,8 @@ def _context_scores(
     *,
     eligible=None,
     positions_cpu=None,
-    assignments=None,
 ):
-    """Score candidate rows on predicted or train-verified correspondences.
-
-    The fixed-assignment route uses the supplied query membership for every
-    score component. It is called only by the train-only recovery objective.
-    """
+    """Score eligible candidates with predicted query membership and target matches."""
     queries, candidates = batch["positive_mask"].shape
     pairs = queries * candidates
     names = [
@@ -275,10 +229,6 @@ def _context_scores(
             if masks_cpu.shape[1]
             else torch.zeros(pairs, dtype=torch.long)
         )
-    fixed_assignments = (
-        None if assignments is None else assignments.detach().flatten(0, 1)
-    )
-    fixed_cpu = None if assignments is None else fixed_assignments.cpu()
 
     def score_pairs(indices, scene, persons, boxes, assignment, body):
         return model.score_aligned_context(
@@ -291,7 +241,7 @@ def _context_scores(
             heads=model.target_heads(persons),
         )
 
-    context, coverage, binding, assignment_chunks = [], [], [], []
+    context, coverage, binding = [], [], []
     for start in range(0, len(positions_cpu), batch_size):
         cpu_rows = positions_cpu[start : start + batch_size]
         rows = positions[start : start + batch_size]
@@ -313,34 +263,10 @@ def _context_scores(
         indices = rows // candidates
         selected = query.index_select(indices)
         with torch.no_grad():
-            if fixed_assignments is None:
-                target_identity = model.encode_identity(
-                    persons.masked_fill(~mask[..., None], 0)
-                )
-                matching = model.match_target(
-                    selected,
-                    target_identity,
-                    boxes,
-                    mask,
-                )
-            else:
-                assigned = fixed_assignments.index_select(0, rows)
-                member = selected.membership.float().masked_fill(
-                    ~selected.subjects[..., None], 0
-                )
-                weights = member / member.sum(-1, keepdim=True).clamp_min(1e-6)
-                subject_coverage = (weights * (assigned >= 0)[:, None]).sum(-1)
-                total_coverage = subject_coverage.sum(-1) / selected.subjects.sum(
-                    -1
-                ).clamp_min(1)
-                matching = PersonMatching(
-                    assigned,
-                    member,
-                    selected.subjects,
-                    subject_coverage,
-                    total_coverage,
-                    fixed_cpu.index_select(0, cpu_rows),
-                )
+            target_identity = model.encode_identity(
+                persons.masked_fill(~mask[..., None], 0)
+            )
+            matching = model.match_target(selected, target_identity, boxes, mask)
         body, poolings = model.fafa_evidence(selected, native_chunk, matching)
         inputs = (
             indices,
@@ -357,7 +283,6 @@ def _context_scores(
         context.append(values)
         coverage.append(matching.coverage)
         binding.append(poolings[pooling])
-        assignment_chunks.append(matching.indices)
     shape = (queries, candidates)
     if not context:
         zero = query.reference.sum() * 0
@@ -365,173 +290,14 @@ def _context_scores(
             zero.expand(shape),
             zero.detach().expand(shape),
             zero.detach().expand(shape),
-            torch.full((*shape, query.identity.shape[1]), -1, device=device),
         )
 
-    def scatter(chunks, fill=0):
+    def scatter(chunks):
         values = torch.cat(chunks)
-        output = values.new_full((pairs, *values.shape[1:]), fill)
+        output = values.new_zeros(pairs)
         return output.index_copy(0, positions, values).unflatten(0, shape)
 
-    return (
-        scatter(context),
-        scatter(coverage),
-        scatter(binding),
-        scatter(assignment_chunks, -1),
-    )
-
-
-@torch.no_grad()
-def _verified_context_pairs(query, batch, assignments, valid, pairs):
-    """Validate all input people and require equal matched IDs per Subject."""
-    query_ids = batch["query_identity_labels"]
-    annotations = torch.stack(
-        (
-            batch["context_target_identity_labels"],
-            batch["context_target_multi_head_crops"],
-        ),
-        dim=-1,
-    )
-    assigned = gather_matched(
-        annotations.flatten(0, 1), assignments.flatten(0, 1)
-    ).unflatten(0, valid.shape)
-    labeled_target = valid[:, :, None] & (assignments >= 0) & (assigned[..., 0] >= 0)
-    target_multi = assigned[..., 1].bool()
-    correct_id = (
-        labeled_target & ~target_multi & (query_ids[:, None] == assigned[..., 0])
-    )
-
-    active = query.subjects.bool()
-    selected = (query.membership > 0) & active[..., None]
-    selected_crops = selected.any(1)
-    query_multi = batch["context_query_multi_head_crops"]
-    labeled_query = selected_crops & ((query_ids >= 0) | query_multi)
-
-    same_id = query_ids[:, :, None] == query_ids[:, None, :]
-    unique = (same_id & selected_crops[:, None]).sum(-1) == 1
-    clean_crops = (query_ids >= 0) & ~query_multi & unique
-    annotated = batch["grounding_targets"].bool() & active[..., None]
-    clean_crops &= annotated.sum(1) == 1
-    owners = selected & annotated & clean_crops[:, None]
-    has_owners = (
-        (owners.any(-1) | ~active).all(-1)
-        & active.any(-1)
-        & (owners == selected).all((1, 2))
-        & (selected.sum(1) <= 1).all(-1)
-    )
-    owner_pairs = pairs & has_owners[:, None, None]
-
-    # Once each selected ID is unique, crop slots identify the member sets.
-    members = owners[:, None] & correct_id[:, :, None]
-    counts = members.sum(-1)
-    # Nulls are allowed, but every real target token must depict the assigned ID.
-    clean_matches = (~selected_crops[:, None] | (assignments < 0) | correct_id).all(-1)
-    supported = ((counts > 0) | ~active[:, None]).all(-1) & clean_matches
-    matched_pairs = owner_pairs & supported[:, :, None] & supported[:, None, :]
-
-    member_sets = members.flatten(2)
-    equal = (member_sets[:, :, None] == member_sets[:, None, :]).all(-1)
-    verified_pairs = matched_pairs & equal
-    complete = (
-        (counts == batch["context_required_member_counts"][:, None]) | ~active[:, None]
-    ).all(-1)
-    full_pairs = verified_pairs & complete[:, :, None] & complete[:, None, :]
-    diagnostics = {
-        "fine_unfiltered_queries": pairs.any((1, 2)),
-        "fine_unfiltered_pairs": pairs.sum((1, 2)),
-        "fine_owner_pairs": owner_pairs.sum((1, 2)),
-        "fine_matched_pairs": matched_pairs.sum((1, 2)),
-        "fine_full_pairs": full_pairs.sum((1, 2)),
-        "fine_partial_pairs": (verified_pairs & ~full_pairs).sum((1, 2)),
-        "fine_active_queries": verified_pairs.any((1, 2)),
-        "fine_labeled_query_crops": labeled_query.sum(1),
-        "fine_multi_head_query_crops": (labeled_query & query_multi).sum(1),
-        "fine_labeled_target_matches": labeled_target.sum((1, 2)),
-        "fine_multi_head_target_matches": (labeled_target & target_multi).sum((1, 2)),
-        "fine_recovered_pairs": torch.zeros_like(verified_pairs.sum((1, 2))),
-        "fine_recovered_queries": torch.zeros_like(verified_pairs.any((1, 2))),
-        "fine_effective_pairs": verified_pairs.sum((1, 2)),
-        "fine_effective_queries": verified_pairs.any((1, 2)),
-    }
-    return verified_pairs, torch.stack(
-        [diagnostics[key] for key in FINE_COUNT_FIELDS], dim=1
-    )
-
-
-@torch.no_grad()
-def _recovered_context_members(query, batch, *, duplicate_iou=0.9):
-    """Recover complete train correspondences from conservative crop labels.
-
-    The reference must contain every annotated member exactly once, with one
-    Subject owner. Each target must contain one unambiguous single-head crop for
-    each such identity. An absent, padded, unknown, multi-head or duplicate-ID
-    observation never becomes a teacher match. No box is added or moved.
-    """
-    required = {
-        "query_identity_labels",
-        "query_person_mask",
-        "grounding_targets",
-        "context_required_member_counts",
-        "context_query_multi_head_crops",
-        "context_target_identity_labels",
-        "context_target_multi_head_crops",
-        "target_mask",
-        "target_boxes",
-    }
-    if missing := required - batch.keys():
-        raise ValueError(
-            "context recovery requires complete member annotations: "
-            + ", ".join(sorted(missing))
-        )
-    device = query.membership.device
-    labels = batch["query_identity_labels"].to(device)
-    target_labels = batch["context_target_identity_labels"].to(device)
-    subjects = query.subjects.bool()
-    safe = (
-        batch["query_person_mask"].to(device).bool()
-        & (labels >= 0)
-        & ~batch["context_query_multi_head_crops"].to(device).bool()
-    )
-    # A duplicate observed ID or overlapping annotated Subject cannot supply a
-    # unique physical member. Reject it rather than pick an arbitrary crop/role.
-    same_id = labels[:, :, None] == labels[:, None, :]
-    unique = (same_id & safe[:, None]).sum(-1) == 1
-    annotated = batch["grounding_targets"].to(device).bool() & subjects[..., None]
-    owners = annotated & (annotated.sum(1) == 1)[:, None]
-    members = owners & (safe & unique)[:, None]
-    counts = batch["context_required_member_counts"].to(device)
-    complete_subjects = ((members.sum(-1) == counts) & (counts > 0)) | ~subjects
-    complete_query = complete_subjects.all(-1) & subjects.any(-1)
-    members &= complete_query[:, None, None]
-    selected = members.any(1)
-    target_mask = batch["target_mask"].to(device).bool()
-    target_boxes = batch["target_boxes"].to(device)
-    retained = unique_box_mask(
-        target_boxes.flatten(0, 1),
-        target_mask.flatten(0, 1),
-        threshold=duplicate_iou,
-    ).unflatten(0, target_mask.shape[:2])
-    target_safe = (
-        retained
-        & (target_labels >= 0)
-        & ~batch["context_target_multi_head_crops"].to(device).bool()
-    )
-    matches = (
-        (labels[:, None, :, None] == target_labels[:, :, None])
-        & target_safe[:, :, None]
-        & selected[:, None, :, None]
-    )
-    complete = complete_query[:, None] & (
-        (matches.sum(-1) == 1) | ~selected[:, None]
-    ).all(-1)
-    shape = (*target_labels.shape[:2], labels.shape[1])
-    indices = (
-        matches.long().argmax(-1)
-        if target_labels.shape[-1]
-        else torch.full(shape, -1, device=device, dtype=torch.long)
-    )
-    indices.masked_fill_(~(complete[..., None] & selected[:, None]), -1)
-    return members.to(query.membership.dtype), indices, complete
+    return scatter(context), scatter(coverage), scatter(binding)
 
 
 def _fda_pair_error(binding: Tensor, pairs: Tensor) -> Tensor:
@@ -564,11 +330,7 @@ def compute_loss(
     coverage_score_weight: float = DEFAULT_COVERAGE_WEIGHT,
     context_batch_size: int = 64,
 ):
-    """Train retrieval and context with verified and recovered correspondences.
-
-    Grounding, identity objectives, rejection and inference keep their predicted
-    route. Train-only labels may recover otherwise unavailable semantic pairs.
-    """
+    """Train semantic context on covered, same-ID candidates using predicted matches."""
     if (
         context_weight
         and not {"fafa_query", "fafa_targets", "fafa_pooling"} <= batch.keys()
@@ -577,9 +339,6 @@ def compute_loss(
             "context ranking requires native FAFA tokens in the batch; "
             "build it with fafa_pooling"
         )
-    audit_context = "context_target_identity_labels" in batch
-    if context_weight and not audit_context:
-        raise ValueError("verified context requires context member annotations")
     if context_weight:
         query = model.encode_query(
             batch["query_scene"],
@@ -754,7 +513,7 @@ def compute_loss(
         eligible = identity_positive
         if context_rejection_weight:
             eligible = eligible | batch["hard_identity_negative_mask"]
-        raw_context, coverage, binding, assignments = _context_scores(
+        raw_context, coverage, binding = _context_scores(
             model,
             query,
             batch,
@@ -780,112 +539,21 @@ def compute_loss(
         )
         valid = identity_positive & (coverage > 0)
         pairs = _ranking_pairs(positive.bool(), valid)
-        pair_options = {}
-        if audit_context:
-            verified_pairs, fine_counts = _verified_context_pairs(
-                query, batch, assignments, valid, pairs
-            )
-            pairs = verified_pairs
-            pair_options["pair_mask"] = pairs
-        # Train H against the binding and coverage margin of each verified pair.
+        # Train H against the predicted binding and coverage margin.
         with torch.no_grad():
             base = binding_scale.float() * binding.float() + scores["coverage_bonus"]
         semantic_scores = (base + scores["context_contribution"]) / context_temperature
-        semantic = retrieval_loss(
-            semantic_scores,
-            positive,
-            valid,
-            **pair_options,
-        )
+        semantic = _pairwise_loss(semantic_scores, valid, pairs)
         fda_error = _fda_pair_error(binding, pairs)
-        effective_pairs = pairs
-        members, recovered_assignments, complete = _recovered_context_members(
-            query, batch, duplicate_iou=model.fine_matching["duplicate_iou"]
-        )
-        # Prediction coverage must not gate recovery: absent selected roles
-        # and all-null predicted matching are precisely the lost supervision.
-        recovered_pairs = (
-            _ranking_pairs(positive.bool(), identity_positive.bool())
-            & ~pairs
-            & complete[:, :, None]
-            & complete[:, None, :]
-        )
-        needed = recovered_pairs.any(1) | recovered_pairs.any(2)
-        recovered_rows = needed.detach().cpu().flatten().nonzero().flatten()
-        if len(recovered_rows):
-            recovered_query = model.reassign_query(
-                query,
-                batch["query_persons"],
-                batch["query_person_mask"],
-                members,
-                **{
-                    key: batch.get(key)
-                    for key in (
-                        "change",
-                        "subject_pos",
-                        "change_mask",
-                        "subject_token_mask",
-                        "subject_ids",
-                    )
-                },
-            )
-            recovered_h, recovered_c, recovered_b, _ = _context_scores(
-                model,
-                recovered_query,
-                batch,
-                patch_hw,
-                context_batch_size,
-                eligible=needed,
-                positions_cpu=recovered_rows,
-                assignments=recovered_assignments,
-            )
-            recovered_scores = linear_score_components(
-                recovered_b,
-                recovered_h,
-                recovered_c,
-                binding_scale,
-                context_score_weight,
-                coverage_score_weight,
-            )
-            with torch.no_grad():
-                recovered_base = (
-                    binding_scale.float() * recovered_b.float()
-                    + recovered_scores["coverage_bonus"]
-                )
-            semantic = _routed_retrieval_loss(
-                semantic_scores,
-                pairs,
-                (recovered_base + recovered_scores["context_contribution"])
-                / context_temperature,
-                recovered_pairs,
-            )
-            wrong = ((binding[:, None, :] >= binding[:, :, None]) & pairs).sum()
-            recovered_wrong = (
-                (recovered_b[:, None, :] >= recovered_b[:, :, None]) & recovered_pairs
-            ).sum()
-            fda_error = (
-                (wrong + recovered_wrong)
-                / (pairs.sum() + recovered_pairs.sum()).clamp_min(1)
-            ).detach()
-        effective_pairs = pairs | recovered_pairs
-        for name, values in (
-            ("fine_recovered_pairs", recovered_pairs.sum((1, 2))),
-            ("fine_recovered_queries", recovered_pairs.any((1, 2))),
-        ):
-            fine_counts[:, FINE_COUNT_FIELDS.index(name)] = values
-        if fine_counts is not None:
-            fine_counts[:, FINE_COUNT_FIELDS.index("fine_effective_pairs")] = (
-                effective_pairs.sum((1, 2))
-            )
-            fine_counts[:, FINE_COUNT_FIELDS.index("fine_effective_queries")] = (
-                effective_pairs.any((1, 2))
-            )
+        counts = pairs.sum((1, 2))
+        active = counts > 0
+        fine_counts = torch.stack((counts, active), dim=1)
         if "semantic_context_mask" in batch:
             semantic_context_used = (
-                effective_pairs.any(1) & batch["semantic_context_mask"]
+                pairs.any(1) & batch["semantic_context_mask"]
             ).sum()
         context = semantic
-        context_active = effective_pairs.any((1, 2)).float().mean()
+        context_active = active.float().mean()
         if context_rejection_weight:
             hard = batch["hard_identity_negative_mask"].bool()
             check_tensor(

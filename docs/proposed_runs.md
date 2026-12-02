@@ -139,22 +139,14 @@ resume restores those pools and the consumed generator state.
 | `train_candidate_partial_id` | All selected partial-ID images, including mined and random draws |
 | `train_candidate_rejection_context` | Actual selections from the wrong-ID context slot |
 | `train_candidate_semantic_context` | Actual same-ID context replacements |
-| `train_candidate_semantic_context_used` | Replacements participating in a verified or recovered semantic pair |
-| `train_fine_active_fraction` | Fraction of sampled query rows with predicted-route verified pairs |
-| `train_fine_recovered_pairs`, `train_fine_recovered_queries` | Additional comparisons and query rows supported by verified correspondence recovery |
-| `train_fine_effective_pairs`, `train_fine_effective_fraction` | Union of predicted and recovered comparisons used for semantic training |
+| `train_candidate_semantic_context_used` | Context replacements paired with at least one Full Positive in the semantic loss |
+| `train_fine_effective_pairs` | Full Positive / same-ID negative pairs with positive predicted coverage on both images |
+| `train_fine_effective_queries`, `train_fine_effective_fraction` | Count and fraction of sampled query rows with at least one such pair |
 
-These are epoch totals/fractions over sampled rows, including repeated draws.
-Recovered query rows may already have predicted-route pairs. Recovery can add
-pairs at zero predicted coverage, so the effective count can exceed
-`fine_unfiltered_pairs`, which requires positive predicted coverage. The `_dual`
-and `_relational` suffixes and W&B `epoch/fine_*` counters follow the same rules.
-
-To locate losses of supervision, compare unfiltered same-ID pairs, correctly
-owned pairs, pairs with verified members, and pairs with equal verified member
-sets. Multi-head query-crop and target-match counters count ambiguous
-evidence. Correspondence recovery uses conservatively aligned train
-detections that survive target suppression.
+Epoch totals include repeated draws. A replacement paired with two positives
+counts once in `train_candidate_semantic_context_used` and twice in
+`train_fine_effective_pairs`. Case-specific counters such as
+`train_fine_effective_pairs_relational` use the same eligibility rule.
 
 ## Retrieve and evaluate
 
