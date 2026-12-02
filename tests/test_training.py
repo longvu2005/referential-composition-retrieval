@@ -283,7 +283,11 @@ def test_train_supervision_invalidates_legacy_alignment_and_reuses_new_cache(tmp
 
     def load_geometry(index):
         reads.append(index)
-        return {"boxes_pixel": torch.tensor([[0, 0, 10, 10]])}
+        return {
+            "boxes_pixel": torch.tensor([[0.0, 0.0, 10.0, 10.0]]),
+            "head_boxes_pixel": torch.tensor([[1.0, 1.0, 2.5, 3.0]]),
+            "head_valid": torch.tensor([True]),
+        }
 
     cache = SimpleNamespace(
         detection_cache_id="fixed-detections",
@@ -291,7 +295,7 @@ def test_train_supervision_invalidates_legacy_alignment_and_reuses_new_cache(tmp
         load_geometry=load_geometry,
     )
     legacy_signature = {
-        "version": "train-head-alignment-v3",
+        "version": "train-head-alignment-v5",
         "detection_cache_id": cache.detection_cache_id,
         "images": [["q", "train/q.jpg", heads]],
     }
@@ -323,6 +327,16 @@ def test_train_supervision_invalidates_legacy_alignment_and_reuses_new_cache(tmp
     assert reads == [0]
     with pytest.raises(ValueError, match="non-train"):
         second.load_ids(["v"])
+
+    changed = TrainSupervision(data, cache, cache_file=path, settings={"head_iou": 0.8})
+    changed.prepare(samples, all_train=True, supplemental=True)
+    assert changed.key != first.key
+    assert (
+        changed.load_ids(["q"])
+        == changed.load_ids(["q"], supplemental=True)
+        == [[None]]
+    )
+    assert reads == [0, 0]
 
 
 @pytest.mark.parametrize("empty", [False, True])

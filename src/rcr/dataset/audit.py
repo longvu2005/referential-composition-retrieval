@@ -139,7 +139,7 @@ def audit_data(data) -> dict:
     return {"splits": report, "identity_overlap": overlap}
 
 
-def audit_detection(data, cache) -> dict:
+def audit_detection(data, cache, *, settings=None) -> dict:
     """Read query/positive cache entries once; report ALL required ID coverage.
 
     Coverage measures diagnostic GT alignment, not detector localization accuracy.
@@ -157,6 +157,7 @@ def audit_detection(data, cache) -> dict:
             labels = align_identities(
                 item,
                 data.gt_head_boxes_by_image.get(image_id, []),
+                settings=settings,
             )
             detected[image_id] = {
                 str(identity) for identity in labels if identity is not None

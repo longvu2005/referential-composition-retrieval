@@ -157,7 +157,73 @@ def test_observed_owner_and_single_head_fallback_use_only_verified_ids():
     assert labels == ["left", "right", None, "single"]
     assert supplemental_identities(item, truth, labels) == [None, None, None, "single"]
     observed[1] = observed[0]
-    assert align_identities(item, truth) == [None, None, None, "single"]
+    labels = align_identities(item, truth)
+    assert labels[:2].count("left") == 1 and labels[:2].count(None) == 1
+    assert labels[2:] == [None, "single"]
+
+
+def test_observed_head_assignment_maximizes_weight_over_the_image():
+    item = {
+        "boxes_pixel": torch.tensor([[0.0, 0.0, 14.0, 20.0]]).repeat(2, 1),
+        "head_boxes_pixel": torch.tensor(
+            [[0.0, 0.0, 10.0, 10.0], [0.0, 0.0, 8.0, 10.0]]
+        ),
+        "head_valid": torch.tensor([True, True]),
+    }
+    truth = [
+        dict(identity_id="left", x=0, y=0, width=10, height=10),
+        dict(identity_id="right", x=3, y=0, width=10, height=10),
+    ]
+    # Taking both eligible pairs wins with the default offset. The larger
+    # offset makes one strong match and one null the optimal assignment.
+    assert align_identities(item, truth) == ["right", "left"]
+    assert align_identities(item, truth, settings={"match_offset": 0.40}) == [
+        "left",
+        None,
+    ]
+    assert align_identities(item, truth, settings={"head_iou": 0.80}) == [
+        "left",
+        None,
+    ]
+    item["boxes_pixel"][0, 2] = 7
+    assert align_identities(item, truth) == ["left", None]
+
+
+def test_headless_fallback_uses_the_single_unclaimed_gt_center():
+    item = {
+        "boxes_pixel": torch.tensor(
+            [
+                [0.0, 0.0, 3.0, 20.0],
+                [0.0, 0.0, 10.0, 20.0],
+                [11.0, 0.0, 14.95, 20.0],
+                [13.0, 0.0, 18.0, 20.0],
+            ]
+        ),
+        "head_boxes_pixel": torch.tensor(
+            [
+                [0.0, 0.0, 2.0, 2.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [13.7, 0.0, 15.7, 2.0],
+                [0.0, 0.0, 0.0, 0.0],
+            ]
+        ),
+        "head_valid": torch.tensor([True, False, True, False]),
+    }
+    truth = [
+        dict(identity_id=name, x=x, y=0, width=2, height=2)
+        for name, x in (("matched", 0), ("free", 6), ("reserved", 14))
+    ]
+    # "free" is the only GT still available in slot 1. The observed IoU
+    # claim on "reserved" blocks fallback even though its center is outside
+    # the linked body.
+    labels = align_identities(item, truth)
+    assert labels == ["matched", "free", None, None]
+    assert supplemental_identities(item, truth, labels) == [
+        "matched",
+        None,
+        None,
+        None,
+    ]
 
 
 def test_cross_image_identity_uses_heads_only_when_both_exist():

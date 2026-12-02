@@ -9,9 +9,12 @@ import torch
 from torch import Tensor
 from tqdm import tqdm
 
+from rcr.common.config import supervision_settings
 from rcr.common.data import load_rcr_data, split_image_ids, split_samples
 from rcr.common.detection import DetectionCache
 from rcr.common.io import atomic_write_text
+
+ALIGNMENT_VERSION = "train-head-alignment-v6"
 
 
 def _head_boxes(heads):
@@ -100,13 +103,9 @@ def head_identity(head):
     return str(value) if value is not None and str(value).strip() else None
 
 
-def _observed_head_ids(item, heads):
-    """Verify a predicted owner by a unique GT-head IoU match on train only."""
-    persons = item["boxes_pixel"]
-    predicted = item["head_boxes_pixel"].double()
-    observed = item["head_valid"]
-    truth = _head_boxes(heads)
-    inside = _head_centers_inside(truth, persons).T
+def head_box_iou(predicted: Tensor, truth: Tensor) -> Tensor:
+    """Return the predicted-head by GT-head IoU matrix in double precision."""
+    predicted, truth = predicted.double(), truth.double()
     intersection = (
         (
             torch.minimum(predicted[:, None, 2:], truth[:, 2:])
@@ -118,42 +117,66 @@ def _observed_head_ids(item, heads):
     area = (predicted[:, 2:] - predicted[:, :2]).prod(-1)
     gt_area = (truth[:, 2:] - truth[:, :2]).prod(-1)
     union = area[:, None] + gt_area - intersection
-    overlaps = (intersection >= 0.5 * union) & observed[:, None]
-    # Competing heads or GT outside this body contradict a reliable owner.
-    eligible = (
-        overlaps
-        & inside
-        & (overlaps.sum(1, keepdim=True) == 1)
-        & (overlaps.sum(0, keepdim=True) == 1)
-    )
-    labels = [None] * len(persons)
-    for slot, gt in eligible.nonzero().tolist():
-        labels[slot] = head_identity(heads[gt])
-
-    # Only headless slots with exactly one annotated head may use geometry.
-    # Reserve every competing observed claim, including ambiguous ones.
-    fallback = ((~observed) & (inside.sum(1) == 1)).nonzero().flatten()
-    for index, gt in enumerate(
-        match_heads_to_persons(truth, persons[fallback]).tolist()
-    ):
-        if gt >= 0 and not overlaps[:, gt].any():
-            labels[fallback[index].item()] = head_identity(heads[gt])
-    return labels
+    return intersection / union.clamp_min(torch.finfo(union.dtype).tiny)
 
 
-def align_identities(item, heads):
-    """Label existing detections; never create, remove or move a person box."""
+def _match_observed_heads(item, truth, *, head_iou, match_offset):
+    persons = item["boxes_pixel"].to(device="cpu", dtype=torch.float64)
+    predicted = item["head_boxes_pixel"].cpu()
+    observed = item["head_valid"].cpu()
+    matches = torch.full((len(persons),), -1, dtype=torch.long)
+    inside = _head_centers_inside(truth, persons).T
+    iou = head_box_iou(predicted, truth)
+    claims = (iou >= head_iou) & observed[:, None]
+    weights = iou - match_offset
+    eligible = claims & inside & (weights > 0)
+    slots = eligible.any(1).nonzero().flatten()
+    if len(slots):
+        from scipy.optimize import linear_sum_assignment
+
+        real = weights[slots].masked_fill(~eligible[slots], -torch.inf)
+        # Each linked slot may stay unmatched with utility zero.
+        nulls = real.new_full((len(slots), len(slots)), -torch.inf)
+        nulls.diagonal().zero_()
+        row, column = linear_sum_assignment(
+            torch.cat((real, nulls), dim=1).numpy(), maximize=True
+        )
+        row, column = torch.from_numpy(row), torch.from_numpy(column)
+        assigned = column < len(truth)
+        matches[slots[row[assigned]]] = column[assigned]
+
+    # An observed IoU claim reserves the annotation, including when geometry
+    # or competition prevents that claim from becoming a match.
+    available = ~claims.any(0)
+    available[matches[matches >= 0]] = False
+    remaining = available.nonzero().flatten()
+    fallback = ((~observed) & (inside[:, remaining].sum(1) == 1)).nonzero().flatten()
+    if len(fallback):
+        choice = match_heads_to_persons(truth[remaining], persons[fallback])
+        assigned = choice >= 0
+        matches[fallback[assigned]] = remaining[choice[assigned]]
+    return matches
+
+
+@torch.no_grad()
+def head_alignment(item, heads, *, settings=None):
+    """Return the GT index and canonical identity for each detector slot."""
+    settings = supervision_settings({} if settings is None else settings)
     persons = item["boxes_pixel"]
-    labels = [None] * len(persons)
     if not len(persons) or not heads:
-        return labels
+        return [-1] * len(persons), [None] * len(persons)
+    truth = _head_boxes(heads)
     if "head_valid" in item:
-        return _observed_head_ids(item, heads)
-    for person, head in enumerate(
-        match_heads_to_persons(_head_boxes(heads), persons).tolist()
-    ):
-        if head >= 0:
-            labels[person] = head_identity(heads[head])
+        matches = _match_observed_heads(item, truth, **settings).tolist()
+    else:
+        matches = match_heads_to_persons(truth, persons).tolist()
+    labels = [head_identity(heads[i]) if i >= 0 else None for i in matches]
+    return matches, labels
+
+
+def align_identities(item, heads, *, settings=None):
+    """Label existing detections; never create, remove or move a person box."""
+    _, labels = head_alignment(item, heads, settings=settings)
     return labels
 
 
@@ -164,8 +187,7 @@ def supplemental_identities(item, heads, labels):
         return [None] * len(persons)
     persons = persons.detach().to(device="cpu", dtype=torch.float64)
     inside = _head_centers_inside(_head_boxes(heads), persons)
-    # Canonical fallback may still label a crop containing several heads. Keep
-    # it out of conservative supervision, using the same original-head count.
+    # Count every annotated head, including those assigned to another slot.
     single = inside.sum(0) == 1
     return [
         identity if valid else None
@@ -176,8 +198,9 @@ def supplemental_identities(item, heads, labels):
 class TrainSupervision:
     """Train-only alignment, optionally reused across runs with identical inputs."""
 
-    def __init__(self, data, cache, *, cache_file=None):
+    def __init__(self, data, cache, *, cache_file=None, settings=None):
         self.cache = cache
+        self.settings = supervision_settings({} if settings is None else settings)
         allowed = split_image_ids(data, "train")
         self.heads = {i: data.gt_head_boxes_by_image.get(i, []) for i in allowed}
         self._ids = {}
@@ -195,7 +218,8 @@ class TrainSupervision:
         if not detection_id:
             raise ValueError("persistent supervision requires a detection cache ID")
         signature = {
-            "version": "train-head-alignment-v5",
+            "version": ALIGNMENT_VERSION,
+            "settings": self.settings,
             "detection_cache_id": detection_id,
             "images": [
                 [i, data.images_by_id[i]["path"], self.heads[i]] for i in allowed
@@ -246,7 +270,9 @@ class TrainSupervision:
                 raise RuntimeError(f"train labels were not prepared for {image_id}")
             item = self.cache.load_geometry(self.cache.by_id[image_id])
             if missing:
-                self._ids[image_id] = align_identities(item, self.heads[image_id])
+                self._ids[image_id] = align_identities(
+                    item, self.heads[image_id], settings=self.settings
+                )
             if supplemental:
                 self._supplemental_ids[image_id] = supplemental_identities(
                     item, self.heads[image_id], self._ids[image_id]
@@ -339,6 +365,7 @@ def prepare_train_supervision(cfg):
         data,
         cache,
         cache_file=cache_file,
+        settings=cfg.get("supervision", {}),
     )
     supervision.prepare(
         split_samples(data, "train"),

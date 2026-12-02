@@ -49,4 +49,5 @@ fresh evaluation and validation selection under the
 [benchmark protocol](benchmark_protocol.md).
 
 Optional `--detection-cache` adds GT-to-detection coverage diagnostics using the
-independent detection cache.
+independent detection cache. Pass `--config` with the experiment YAML to use
+its GT head matching settings.

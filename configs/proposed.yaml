@@ -32,6 +32,9 @@ cache:
   supervision_cache: cache/train-supervision.json
   mmap_shards: false
   text_lru_mib: 768
+supervision:
+  head_iou: 0.30
+  match_offset: 0.30
 model:
   text_model: openai/clip-vit-base-patch32
   text_lora:
@@ -58,7 +61,7 @@ model:
     duplicate_iou: 1.0  # Slots are already deduplicated using body and head evidence.
 train:
   epochs: 25
-  context_warmup_epochs: 4  # Enable context after four epochs with text adaptation.
+  context_warmup_epochs: 6  # Enable context after four epochs with text adaptation.
   batch_size: 24
   candidates: 32
   context_batch_size: 64
@@ -79,7 +82,7 @@ train:
     semantic_hard_fraction: 0.50
     semantic_top_quota: 2
     semantic_context_quota: 2
-    warmup_epochs: 6
+    warmup_epochs: 10
     refresh_every_epochs: 4
     pool_size: 128
     partial_id_quota: 6

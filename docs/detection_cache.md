@@ -56,15 +56,15 @@ Visual extraction and train annotation alignment remain separate.
 
 ### Train annotation alignment
 
-The supervision cache uses `train-head-alignment-v5`. It verifies observed
-head boxes against train annotations, permits a single-head fallback for
-headless bodies and stores stricter labels for context supervision. See the
+The supervision cache uses `train-head-alignment-v6`. It uses partial Hungarian
+assignment for observed heads, geometric fallback for eligible headless slots,
+and stricter labels for context supervision. See the
 [method](proposed_method.md#annotation-alignment).
 
-The cache key includes the alignment version, detection identity and train head
-annotations. Training automatically recomputes labels when this key changes;
-labels from the previous matcher are not reused. To prepare all train labels
-before training, run from the repository root with the active proposed runtime:
+The cache key includes the alignment version, `supervision.head_iou`,
+`supervision.match_offset`, detection identity and train head annotations.
+Training recomputes labels when this key changes. To prepare all train labels
+before training, run from the repository root with the active proposed runtime.
 
 ```bash
 python -m tools.run prepare-supervision --config configs/proposed.yaml

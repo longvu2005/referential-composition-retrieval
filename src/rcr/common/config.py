@@ -89,6 +89,19 @@ def checkpoint_settings(settings: dict) -> dict:
     return {"every_steps": value}
 
 
+def supervision_settings(settings: dict) -> dict:
+    """Resolve the GT head match threshold and its unmatched score offset."""
+    if not isinstance(settings, dict) or settings.keys() - {"head_iou", "match_offset"}:
+        raise ValueError("supervision accepts only head_iou and match_offset")
+    head_iou = settings.get("head_iou", 0.50)
+    offset = settings.get("match_offset", 0.30)
+    if type(head_iou) not in (int, float) or not 0 < head_iou <= 1:
+        raise ValueError("supervision.head_iou must be in (0, 1]")
+    if type(offset) not in (int, float) or not 0 <= offset <= 1:
+        raise ValueError("supervision.match_offset must be in [0, 1]")
+    return {"head_iou": float(head_iou), "match_offset": float(offset)}
+
+
 def validate_training_schedule(cfg: dict) -> None:
     """Reject no-op training, bad seeds and invalid intervals before any writes."""
     obsolete = (
@@ -130,6 +143,7 @@ def validate_training_schedule(cfg: dict) -> None:
     if type(minimum) not in (int, float) or not 0 <= minimum < 1:
         raise ValueError("optimizer.min_lr_ratio must be in [0, 1)")
     evaluation = cfg.get("evaluation", {})
+    supervision_settings(cfg.get("supervision", {}))
     checkpoint_settings(cfg.get("checkpointing", {}))
     calibration_settings(evaluation.get("calibration", {}))
     if evaluation.get("enabled", False):

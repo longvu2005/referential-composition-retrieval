@@ -508,6 +508,7 @@ def _train(cfg, output, resumed):
         data,
         cache,
         cache_file=cache_cfg.get("supervision_cache"),
+        settings=cfg.get("supervision", {}),
     )
     identity_settings = cfg["train"]["identity_sampling"]
     use_extra_identities = (

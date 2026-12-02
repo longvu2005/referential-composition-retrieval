@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from rcr.common.config import load_config
 from rcr.common.data import load_rcr_data
 from rcr.common.io import load_jsonl, sha256_file, write_json, write_jsonl
 from rcr.dataset.audit import audit_data, audit_detection
@@ -30,6 +31,7 @@ def main():
         "--detection-cache",
         help="Shared pixel-box cache; no scene or FAFA features needed",
     )
+    parser.add_argument("--config", help="YAML settings for detection coverage")
     parser.add_argument("--output", default="runs/data_audit.json")
     args = parser.parse_args()
     data = load_rcr_data(args.final_dir, args.image_root)
@@ -71,9 +73,13 @@ def main():
     if args.detection_cache:
         from rcr.common.detection import DetectionCache
 
+        settings = (
+            load_config(args.config).get("supervision", {}) if args.config else {}
+        )
         report["detection"] = audit_detection(
             data,
             DetectionCache(args.detection_cache),
+            settings=settings,
         )
     write_json(args.output, report)
     if args.review_queue:

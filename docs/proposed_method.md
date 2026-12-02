@@ -66,14 +66,19 @@ truth annotations provide training supervision and evaluation labels.
 
 ### Annotation alignment
 
-Training verifies the predicted head against annotated heads. A canonical ID
-requires head IoU of at least 0.5, a unique match in both directions, and the
-annotated head center inside the associated body. A body containing multiple
-people can receive a canonical ID when its predicted head verifies the owner.
-A slot with an observed but unverified head remains unknown. A headless slot
-can receive a geometric match only if it contains exactly one annotated head
-center and no observed head has claimed that annotation. Competing headless
-slots share the one-to-one assignment.
+Training compares BPJDet's linked heads with the annotated heads in each image.
+A pair is eligible when its IoU reaches `supervision.head_iou` (0.50) and the
+annotated head center lies inside the corresponding body. Partial Hungarian
+assignment maximizes the sum of `IoU - supervision.match_offset` (offset 0.30)
+across the eligible pairs. Each slot and GT head can occur in one pair, and
+leaving a slot unmatched has utility zero.
+
+An IoU claim at the threshold reserves the GT head for the observed stage, even
+when that claim loses the assignment or its center lies outside the linked body.
+For a body without a detected head, fallback requires exactly one GT head
+center among the unassigned and unclaimed annotations. The geometric assignment
+resolves competition between these body slots. The chosen annotation supplies
+the canonical ID. Slots without a usable assignment have an unknown ID.
 
 Grounding and base identity learning use canonical IDs. Context verification
 and conservative mining further require exactly one annotated head center
