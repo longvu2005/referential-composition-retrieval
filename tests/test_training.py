@@ -486,8 +486,8 @@ def test_each_objective_trains_its_intended_modules(objective_batch, component):
     )
     if component == "context":
         assert parts["context_active_fraction"].item() == 1
-        assert batch["target_persons"].grad[0, 2].count_nonzero() == 0
-        assert batch["target_persons"].grad[0, :2].abs().sum() > 0
+        assert batch["target_scene"].grad[0, 2].count_nonzero() == 0
+        assert batch["target_scene"].grad[0, :2].abs().sum() > 0
     if component == "state":
         assert batch["target_global"].grad[0, 2].count_nonzero() == 0
         assert batch["target_global"].grad[0, :2].abs().sum() > 0
@@ -524,7 +524,12 @@ def test_binding_split_copies_warmed_state_and_preserves_grounding_optimizer(
 ):
     _, batch = objective_batch
     model = training.RCRModel(
-        dim=8, identity_dim=6, num_heads=2, dropout=0.1, shared_binding=True
+        dim=8,
+        identity_dim=6,
+        num_heads=2,
+        dropout=0.1,
+        shared_binding=True,
+        native_input_dim=5,
     )
     binding = model.grounding.binding
     binding.register_buffer("warmup_updates", torch.tensor(3))
@@ -1300,9 +1305,16 @@ def test_rejection_adds_wrong_id_gradient_without_changing_other_targets(
 ):
     model, batch = objective_batch
     batch["hard_identity_negative_mask"][0, 2] = True
+    # Equal native evidence/coverage gives a zero base margin. Exercise an active hinge.
+    with torch.no_grad():
+        context, _, _, _ = _context_scores(
+            model, _encode(model, batch), batch, (2, 2), 3
+        )
+        if context[0, 2] < context[0, 0]:
+            model.reasoner.score[-1].weight.neg_()
     settings = _only_loss("context")
     semantic_only, semantic_parts = compute_loss(model, batch, (2, 2), **settings)
-    semantic_grad = torch.autograd.grad(semantic_only, batch["target_persons"])[0]
+    semantic_grad = torch.autograd.grad(semantic_only, batch["target_scene"])[0]
     total, parts = compute_loss(
         model, batch, (2, 2), **{**settings, "context_rejection_weight": 0.2}
     )
@@ -1312,7 +1324,7 @@ def test_rejection_adds_wrong_id_gradient_without_changing_other_targets(
         total.detach(), semantic_only.detach() + 0.2 * parts["context_rejection"]
     )
     assert semantic_grad[0, 2].count_nonzero() == 0
-    assert batch["target_persons"].grad[0, 2].abs().sum() > 0
+    assert batch["target_scene"].grad[0, 2].abs().sum() > 0
     assert parts["context_rejection_active_fraction"] == 1
     assert all(p.grad is None for p in model.identity_head.parameters())
     assert batch["identity_positive_mask"].tolist() == [[True, True, False]]
@@ -2360,20 +2372,10 @@ def _two_subject_context_batch(batch):
 
 
 @pytest.mark.parametrize("failure", ["ownership", "matching"])
-@pytest.mark.parametrize("person_tokens", [False, True])
 def test_context_recovery_rebuilds_reference_and_learns_when_prediction_is_wrong(
-    objective_batch, monkeypatch, failure, person_tokens
+    objective_batch, monkeypatch, failure
 ):
     model, original = objective_batch
-    if person_tokens:
-        model = training.RCRModel(
-            dim=8,
-            identity_dim=6,
-            num_heads=2,
-            context_person_tokens=True,
-            native_input_dim=5,
-            fine_matching={"identity_threshold": -1.0},
-        ).eval()
     batch = _two_subject_context_batch(original)
     logits = torch.tensor([[[20.0, -20.0], [-20.0, 20.0]]])
     if failure == "ownership":
@@ -2438,9 +2440,8 @@ def test_context_recovery_rebuilds_reference_and_learns_when_prediction_is_wrong
     torch.testing.assert_close(after["context_semantic"], expected)
     total.backward()
     assert _has_gradient(model.reasoner) and _has_gradient(model.reasoning_binding)
-    if person_tokens:
-        assert model.context_token_output.weight.grad.abs().sum() > 0
-    assert batch["target_persons"].grad[0, :2].abs().sum() > 0
+    assert model.context_token_output.weight.grad.abs().sum() > 0
+    assert batch["target_scene"].grad[0, :2].abs().sum() > 0
     after_prediction = _context_scores(model, _encode(model, batch), batch, (2, 2), 1)
     for first, second in zip(predicted, after_prediction, strict=True):
         torch.testing.assert_close(first, second)
@@ -2454,7 +2455,6 @@ def test_recovered_person_token_context_has_finite_checkpointed_cpu_amp_gradient
         dim=8,
         identity_dim=6,
         num_heads=2,
-        context_person_tokens=True,
         native_input_dim=5,
         fine_matching={"identity_threshold": 1.0},
     ).eval()
@@ -3286,7 +3286,7 @@ def test_incompatible_resume_leaves_run_untouched(
     [
         ("train.sampling.partial_id_quota", 7),
         ("train.sampling.rejection_mining_context_weight", 0.006),
-        ("model.context_person_tokens", False),
+        ("model.fda_k", 4),
         ("model.fine_matching.identity_threshold", 0.3),
     ],
 )

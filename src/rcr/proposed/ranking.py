@@ -23,7 +23,6 @@ from rcr.proposed.scores import (
     MINING_CONTEXT_WEIGHT,
     POOLING_MODES,
     combine_scores,
-    fafa_binding_scores,
     identity_scores_batched,
     linear_score_components,
     pool_fafa_scores,
@@ -530,15 +529,13 @@ def _score_packed_targets(
         raise ValueError("fine retrieval requires native FAFA query features")
     packed, boxes, mask = prepared
     positions = packed.positions.to(device, non_blocking=True)
-    values, identities = model.encode_persons(
-        packed.values.to(device, non_blocking=True).float()
-    )
+    persons = packed.values.to(device, non_blocking=True).float()
+    heads, identities = model.encode_target_persons(persons)
 
     def unpack(values):
         output = values.new_zeros((mask.numel(), values.shape[-1]))
         return output.index_copy_(0, positions, values).unflatten(0, mask.shape)
 
-    semantic = unpack(values)
     target_identity = unpack(identities)
     boxes = boxes.to(device, non_blocking=True)
     mask_device = mask.to(device, non_blocking=True)
@@ -595,25 +592,7 @@ def _score_packed_targets(
             indices_cpu.index_select(0, rows),
         )
     native = NativeTargetBatch(cache, targets[rows], mask.shape[1])
-    aligned_tokens = (
-        model.load_context_tokens(
-            native,
-            chosen_matching.indices,
-            device,
-            indices_cpu=chosen_matching.indices_cpu,
-        )
-        if compute_context and model.context_person_tokens
-        else None
-    )
-    poolings = fafa_binding_scores(
-        chosen.fafa,
-        native,
-        matching=chosen_matching,
-        k=model.fda_k,
-        missing_penalty=model.fine_matching["missing_penalty"],
-        return_poolings=True,
-        aligned_targets=aligned_tokens,
-    )
+    body, poolings = model.fafa_evidence(chosen, native, chosen_matching)
     for mode, values in poolings.items():
         components[f"binding_{mode}"].index_copy_(0, selected, values)
     if compute_context:
@@ -623,12 +602,12 @@ def _score_packed_targets(
         context = model.score_aligned_context(
             chosen,
             scene,
-            semantic.index_select(0, selected),
+            body,
             boxes.index_select(0, selected),
             chosen_matching.indices,
             cache.patch_hw,
             layout=state.layout,
-            aligned_tokens=aligned_tokens,
+            heads=None if heads is None else unpack(heads).index_select(0, selected),
         )
         components["context"].index_copy_(0, selected, context)
     return components

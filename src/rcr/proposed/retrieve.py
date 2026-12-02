@@ -26,11 +26,8 @@ from rcr.proposed.cache.build import (
 from rcr.proposed.cache.native import checkpoint_native_metadata
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
 from rcr.proposed.contracts import (
-    ARCHITECTURE_VERSION,
-    BASELINE_ARCHITECTURE_VERSION,
     DEFAULT_OWNER_MODE,
     FIXED_FINE_KEYS,
-    LEGACY_MATCHING_ARCHITECTURE_VERSION,
     SELECTED_RETRIEVAL_KEYS,
     validate_checkpoint_contract,
 )
@@ -48,40 +45,6 @@ from rcr.proposed.ranking import (
     retrieve_rankings,
 )
 from rcr.proposed.scores import FINE_SCORE_MODE
-
-
-def _checkpoint_model_state(checkpoint: dict) -> dict:
-    """Discard a legacy copy of the identity head only when it is redundant."""
-    state = checkpoint["model"]
-    if checkpoint["architecture_version"] != LEGACY_MATCHING_ARCHITECTURE_VERSION:
-        return state
-    matching = {
-        key.removeprefix("matching_head."): value
-        for key, value in state.items()
-        if key.startswith("matching_head.")
-    }
-    identity = {
-        key.removeprefix("identity_head."): value
-        for key, value in state.items()
-        if key.startswith("identity_head.")
-    }
-    if (
-        not matching
-        or matching.keys() != identity.keys()
-        or any(
-            value.dtype != identity[key].dtype or not torch.equal(value, identity[key])
-            for key, value in matching.items()
-        )
-    ):
-        raise ValueError(
-            "v7 checkpoint requires a separate matching head. Use the original "
-            "code to reproduce its rankings or train a new checkpoint."
-        )
-    return {
-        key: value
-        for key, value in state.items()
-        if not key.startswith("matching_head.")
-    }
 
 
 def retrieve(
@@ -110,7 +73,7 @@ def retrieve(
     if cfg.get("selected_checkpoint_sha256", checkpoint_sha256) != checkpoint_sha256:
         raise ValueError("checkpoint changed since val selection; rerun the sweep")
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    architecture = validate_checkpoint_contract(checkpoint)
+    validate_checkpoint_contract(checkpoint)
     train_cfg = checkpoint["config"]
     if train_cfg.get("retrieval", {}).get("fine_score_mode") != FINE_SCORE_MODE:
         raise ValueError("checkpoint uses an obsolete fine scorer; train a new run")
@@ -120,7 +83,7 @@ def retrieve(
     model_cfg["text_lora"] = text_lora_settings(model_cfg.get("text_lora"))
     validate_text_encoder_state(checkpoint["text_encoder"], model_cfg["text_lora"])
     model_cfg["fine_matching"] = matching_settings(model_cfg.get("fine_matching"))
-    model_state = _checkpoint_model_state(checkpoint)
+    model_state = checkpoint["model"]
     background = model_cfg["fine_matching"]["background_logit"]
     trained_owner_mode = model_cfg["fine_matching"]["owner_mode"]
     settings = retrieval_settings(
@@ -157,9 +120,7 @@ def retrieve(
         selected_matching = cfg.get("model", {}).get("fine_matching") or {}
         selected_owner_mode = selected_matching.get(
             "owner_mode",
-            "raw_logit"
-            if architecture == BASELINE_ARCHITECTURE_VERSION
-            else DEFAULT_OWNER_MODE,
+            DEFAULT_OWNER_MODE,
         )
         if selected_owner_mode != trained_owner_mode:
             raise ValueError("owner mode differs from validation selection")
@@ -194,9 +155,7 @@ def retrieve(
     cache = GalleryCache(**gallery_cache_options(cfg))
     check_cache_config(cache, cfg)
     body_head = getattr(cache, "body_head", False)
-    if body_head != (checkpoint.get("person_views", "body") == "body_head") or (
-        body_head and architecture != ARCHITECTURE_VERSION
-    ):
+    if body_head != (checkpoint.get("person_views", "body") == "body_head"):
         raise ValueError("checkpoint and FAFA cache person views differ")
     cache.validate_gallery(data.gallery_ids)
     cache.validate_samples(samples)
@@ -218,9 +177,7 @@ def retrieve(
             raise ValueError(f"retrieval {key} differs from training")
     if cache.global_dim != checkpoint.get("global_dim"):
         raise ValueError("retrieval CLIP global dimensions differ from training")
-    if model_cfg.get("context_person_tokens", False) and (
-        checkpoint.get("native_input_dim") != cache.native.dim
-    ):
+    if checkpoint.get("native_input_dim") != cache.native.dim:
         raise ValueError("retrieval native token dimensions differ from training")
     if (cache.scene_dim, cache.person_dim) != (
         checkpoint.get("input_dim", dim),
@@ -276,9 +233,6 @@ def retrieve(
         device=device,
         elapsed_seconds=perf_counter() - started,
     )
-    if architecture != ARCHITECTURE_VERSION:
-        # Retain the original checkpoint identity and record the inference model.
-        metadata["inference_architecture_version"] = ARCHITECTURE_VERSION
     # rankings.pt remains sufficient when copied without sibling logs/configs.
     output["provenance"] = metadata
     directory = output_directory(cfg)

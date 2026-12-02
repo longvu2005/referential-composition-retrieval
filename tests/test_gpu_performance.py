@@ -566,7 +566,13 @@ def test_warmup_skips_target_scene_reads_with_identical_loss_and_gradients(
     device, monkeypatch
 ):
     cache = TinyCache()
-    model = RCRModel(dim=8, identity_dim=6, num_heads=2, state_dim=4).to(device)
+    model = RCRModel(
+        dim=8,
+        identity_dim=6,
+        num_heads=2,
+        state_dim=4,
+        native_input_dim=cache.native.dim,
+    ).to(device)
     reference = deepcopy(model)
     text = TextEncoder(TextBackbone(), dim=8).to(device)
     reference_text = deepcopy(text)
@@ -778,6 +784,7 @@ def _dense_context(model, query, batch, patch_hw, size, **kwargs):
         batch["target_boxes"].flatten(0, 1),
         patch_hw,
         batch["target_mask"].flatten(0, 1),
+        fafa_targets=batch["fafa_targets"].flatten(0, 1),
     )
     binding = fafa_binding_scores(
         repeated.fafa,
@@ -1018,9 +1025,9 @@ def test_sparse_eval_retrieval_preserves_topm_artifacts_and_cpu_replay(
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("prefetch", [0, 1])
 @pytest.mark.parametrize("case", ["mixed", "missing", "mining"])
-@pytest.mark.parametrize("person_tokens", [False, True])
+@pytest.mark.parametrize("body_head", [False, True])
 def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
-    device, prefetch, case, person_tokens, monkeypatch
+    device, prefetch, case, body_head, monkeypatch
 ):
     torch.manual_seed(1812)
     cache = TinyCache()
@@ -1028,6 +1035,10 @@ def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
     cache.persons = (
         torch.randn(6, 5, 8).half().masked_fill(~cache.mask[..., None], torch.nan)
     )
+    if body_head:
+        head = torch.randn_like(cache.persons)
+        valid = cache.mask & (torch.arange(5) % 2 == 0)
+        cache.persons = torch.cat((cache.persons, head, valid[..., None]), -1)
     low = torch.arange(5).float() / 10
     cache.boxes = torch.stack((low, low, low + 0.08, low + 0.08), -1)[None].expand(
         6, -1, -1
@@ -1038,20 +1049,18 @@ def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
             dim=8,
             identity_dim=6,
             num_heads=2,
-            context_person_tokens=person_tokens,
+            body_head=body_head,
+            person_input_dim=cache.persons.shape[-1],
             native_input_dim=cache.native.dim,
             fine_matching={"identity_threshold": 1.0 if case == "missing" else -1.0},
         )
         .eval()
         .to(device)
     )
-    if person_tokens:
-        with torch.no_grad():
-            model.context_token_output.weight.normal_(std=0.2)
     semantic = model.encode_semantic(cache.persons[:1, :3].to(device).float())
     membership = torch.tensor([[[0.8, 0.6, 0], [0, 0, 0.7]]], device=device)
     subjects = torch.ones(1, 2, device=device, dtype=torch.bool)
-    reference, mask, prior, condition, subject_condition = model._encode_condition(
+    reference, mask, prior, condition = model._encode_condition(
         semantic,
         membership,
         subjects,
@@ -1063,7 +1072,7 @@ def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
     )
     query = QueryEncoding(
         torch.zeros_like(membership),
-        model.identity_head(semantic),
+        model.encode_identity(cache.persons[:1, :3].to(device).float()),
         reference,
         mask,
         prior,
@@ -1071,7 +1080,6 @@ def test_eval_packs_people_and_skips_unmatched_evidence_without_changing_scores(
         torch.randn(1, 2, 3, 5, device=device),
         membership,
         subjects,
-        subject_condition,
     )
     targets = torch.tensor([4, 1, 2, 3, 5, 1])  # Repeated images and non-count order.
     context = case != "mining"
@@ -1206,7 +1214,13 @@ def test_gallery_device_cache_honors_budget():
     cache.persons = torch.randn(512, 8, 8)
     cache.mask = torch.ones(512, 8, dtype=torch.bool)
     cache.scenes = torch.randn(512, 4, 8)
-    model = RCRModel(dim=8, identity_dim=128, state_dim=128, num_heads=2).cuda().eval()
+    model = (
+        RCRModel(
+            dim=8, identity_dim=128, state_dim=128, num_heads=2, native_input_dim=5
+        )
+        .cuda()
+        .eval()
+    )
     indices = torch.arange(512)
     with TransferAudit() as fallback:
         batches, state = ranking._encode_gallery(
@@ -1239,7 +1253,9 @@ def test_gallery_device_cache_honors_budget():
 def test_gallery_residency_is_decided_before_projection(monkeypatch):
     cache = TinyCache()
     cache.mask = torch.ones(512, 8, dtype=torch.bool)
-    model = RCRModel(dim=8, identity_dim=128, state_dim=128, num_heads=2)
+    model = RCRModel(
+        dim=8, identity_dim=128, state_dim=128, num_heads=2, native_input_dim=5
+    )
     cuda = torch.device("cuda")
     indices = torch.arange(512)
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda *a: 0)

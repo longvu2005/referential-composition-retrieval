@@ -13,7 +13,6 @@ from rcr.common.tensor_checks import check_tensor, checked
 from rcr.proposed.identity import identity_similarity
 from rcr.proposed.matching import (
     PersonMatching,
-    gather_matched,
 )
 
 if TYPE_CHECKING:
@@ -255,61 +254,65 @@ def fafa_binding_scores(
     return_poolings: bool = False,
     aligned_targets: Tensor | None = None,
 ) -> Tensor | dict[str, Tensor]:
-    """Compute native FDA once and pool the assigned person pairs.
-
-    ``aligned_targets`` reuses the frozen token rows already gathered for context;
-    its second axis follows reference detections, including null assignments.
-    """
-    from rcr.proposed.cache.native import MatchedTargetTokens, NativeTargetBatch
-
+    """Return the binding score from the shared FAFA evidence."""
     if pooling not in POOLING_MODES:
         raise ValueError(f"unknown FAFA pooling: {pooling!r}")
+    _, scores = fafa_evidence(
+        query,
+        targets,
+        matching=matching,
+        k=k,
+        missing_penalty=missing_penalty,
+        aligned_targets=aligned_targets,
+    )
+    return scores if return_poolings else scores[pooling]
+
+
+@torch.no_grad()
+def fafa_evidence(
+    query: Tensor,
+    targets: Tensor | NativeTargetBatch,
+    *,
+    matching: PersonMatching,
+    k: int = 6,
+    missing_penalty: float = 1.1,
+    aligned_targets: Tensor | None = None,
+) -> tuple[Tensor, dict[str, Tensor]]:
+    """One native body vector per assigned crop, shared by context and FDA."""
+    from rcr.proposed.cache.native import load_context_tokens
+
     if not math.isfinite(missing_penalty) or missing_penalty <= 1:
         raise ValueError("missing_penalty must exceed 1 for normalized FDA scores")
     if type(k) is not int or k < 1:
         raise ValueError("fda_k must be a positive integer")
-    prealigned = aligned_targets is not None or isinstance(targets, NativeTargetBatch)
-    if aligned_targets is not None:
-        targets = aligned_targets
-    elif prealigned:
-        indices = matching.indices_cpu
-        if indices is None:
-            indices = matching.indices.detach().cpu()
-        loaded = targets.load_matched(indices)
-        targets = (
-            loaded.to_aligned(query.device)
-            if isinstance(loaded, MatchedTargetTokens)
-            else loaded.to(query.device, non_blocking=True)
+    aligned = aligned_targets
+    if aligned is None:
+        aligned = load_context_tokens(
+            targets, matching.indices, query.device, indices_cpu=matching.indices_cpu
         )
     if (
         query.ndim != 4
-        or targets.ndim != 4
         or query.shape[:3] != matching.membership.shape
-        or query.shape[0] != targets.shape[0]
-        or query.shape[-1] != targets.shape[-1]
-        or targets.shape[2] < 1
-        or (prealigned and targets.shape[1] != query.shape[2])
+        or aligned.ndim != 4
+        or aligned.shape[:2] != matching.indices.shape
+        or aligned.shape[-1] != query.shape[-1]
+        or aligned.shape[2] < 1
     ):
         raise ValueError("incompatible FAFA query/target/matching shapes")
-    with torch.no_grad(), torch.autocast(query.device.type, enabled=False):
-        member = matching.membership
-        selected = member > 0
-        length, dim = targets.shape[-2:]
-        # Gather first: unused/padded detections (even NaN/Inf) cannot enter FDA.
-        aligned = (
-            targets.detach().float()
-            if prealigned
-            else gather_matched(targets.detach().flatten(2), matching.indices)
-            .float()
-            .reshape(targets.shape[0], query.shape[2], length, dim)
+    with torch.autocast(query.device.type, enabled=False):
+        # Both predicted and recovered assignments have one owner per reference crop.
+        member = matching.membership.masked_fill(~matching.subjects[..., None], 0)
+        confidence, owner = member.max(1)
+        present = matching.matched & (confidence > 0)
+        dim = query.shape[-1]
+        q = query.gather(1, owner[:, None, :, None].expand(-1, 1, -1, dim)).squeeze(1)
+        q = F.normalize(q.float().masked_fill(~present[..., None], 0), dim=-1)
+        u = F.normalize(
+            aligned.float().masked_fill(~present[..., None, None], 0), dim=-1
         )
-        aligned = aligned.masked_fill(~matching.matched[..., None, None], 0)
-        query = query.detach().float().masked_fill(~selected[..., None], 0)
-        similarity = torch.einsum(
-            "bsqd,bqld->bsql",
-            F.normalize(query, dim=-1),
-            F.normalize(aligned, dim=-1),
-        )
-        fda = similarity.topk(min(k, length), dim=-1).values.mean(-1)
-        scores = pool_fafa_scores(fda, matching, missing_penalty)
-        return scores if return_poolings else scores[pooling]
+        similarity = torch.einsum("bqd,bqld->bql", q, u)
+        indices = similarity.topk(min(k, u.shape[2]), dim=-1).indices
+        body = u.gather(2, indices[..., None].expand(-1, -1, -1, dim)).mean(2)
+        # Keep the vector magnitude: q dot mean(u) equals mean of the top-k cosines.
+        fda = (q * body).sum(-1)
+        return body, pool_fafa_scores(fda[:, None], matching, missing_penalty)

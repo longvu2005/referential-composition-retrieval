@@ -14,6 +14,7 @@ import torch
 from torch import Tensor
 
 from rcr.proposed.cache.person_encoder import text_policy
+from rcr.proposed.matching import gather_matched
 
 NATIVE_VERSION = "fafa-multimodal-fda-v1"
 
@@ -72,6 +73,31 @@ class NativeTargetBatch:
         shape = (*indices.shape, *values.shape[2:])
         selected = values.gather(1, indices.clamp_min(0)[..., None, None].expand(shape))
         return selected.masked_fill((indices < 0)[..., None, None], 0)
+
+
+def load_context_tokens(fafa_targets, indices, device, *, indices_cpu=None):
+    """Load only assigned frozen native tokens, reusable by both FDA and H."""
+    if isinstance(fafa_targets, NativeTargetBatch):
+        if len(fafa_targets.image_indices) != indices.shape[0]:
+            raise ValueError("native FAFA targets must match candidate images")
+        if indices_cpu is None:
+            indices_cpu = indices.detach().cpu()
+        fafa_targets = fafa_targets.load_matched(indices_cpu)
+        if isinstance(fafa_targets, MatchedTargetTokens):
+            return fafa_targets.to_aligned(device).detach()
+        return fafa_targets.to(device, non_blocking=True).detach()
+    if isinstance(fafa_targets, MatchedTargetTokens):
+        return fafa_targets.to_aligned(device).detach()
+    if not isinstance(fafa_targets, Tensor) or fafa_targets.ndim != 4:
+        raise ValueError("context person pooling requires native FAFA target tokens")
+    if fafa_targets.shape[0] != indices.shape[0]:
+        raise ValueError("native FAFA targets must match candidate images")
+    # Gather on the cache tensor's device before transfer; padded detections
+    # (including non-finite placeholders) cannot contaminate the token read.
+    aligned = gather_matched(
+        fafa_targets.detach().flatten(2), indices.to(fafa_targets.device)
+    ).reshape(*indices.shape, *fafa_targets.shape[2:])
+    return aligned.to(device, non_blocking=True)
 
 
 def subject_conditions(sample: dict) -> list[str]:

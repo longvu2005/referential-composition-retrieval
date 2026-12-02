@@ -22,8 +22,8 @@ overlapping bodies with distinct retained heads. A retained body without a
 linked head uses its body view alone.
 
 Frozen FAFA encodes each body and its observed head with the same image encoder.
-A shared projection maps the two pooled views into the model space. Grounding
-and context use their arithmetic mean when the head exists and the body alone
+A shared projection maps the two pooled views into the model space. Reference grounding
+and composition use their arithmetic mean when the head exists and the body alone
 otherwise. Native target tokens and text-conditioned query tokens for FDA come
 from the full body crop. Geometry throughout reasoning uses the body box.
 Frozen CLIP ViT-B/32 supplies scene patches and the global image embedding.
@@ -144,21 +144,27 @@ X = LN_inject(R + Dropout([0_CLS, 0_text, {o_ik}]))
 produces `e_k` once per aligned reference detection. The model routes the
 result into the Subject-person slots.
 
-The context path also reads the native
-FAFA target tokens already used for FDA. It averages the composed text states
-at each Subject's marked mentions to obtain a condition `a_s`, then uses the
-owner of reference crop `k` to attend over its matched target's native tokens.
-The attention is a scaled cosine read; a learned projection maps the result
-back into the semantic feature space and adds it to the existing pooled person
-feature before `reasoning_binding`. The output projection starts at zero, so
-this addition initially preserves the original context input. There are two
-bias-free projection matrices and no extra reasoner or scene encoder.
+For each matched reference crop `k`, its owning Subject `s` supplies the
+cached, text-conditioned FAFA query `q_sk`. Let `u_jl` be native body token
+`l` of the assigned target detection `j = pi(k)`. Normalize each query and
+token in FP32, then compute one body vector per matched reference crop.
 
-The pooled hidden feature and native projected tokens may have different
-dimensions. The native dimension comes from the cache and is recorded in the
-checkpoint. Null, unselected and padded person slots do not contribute tokens.
-The same per-Subject read supports one-Subject queries and individual GROUP
-members.
+```text
+K      = indices of the min(model.fda_k, number of tokens) largest q_sk · u_jl
+b_k    = mean(u_jl for l in K)
+f_sk   = q_sk · b_k
+body_k = LayerNorm(W_body b_k)
+p_k    = (body_k + person_proj(head_j)) / 2   if head_valid_j
+       = body_k                               otherwise
+```
+
+The default `model.fda_k` is 6. Taking the dot product with the unnormalized
+mean gives the mean of the selected cosine scores, up to FP32 rounding.
+Subject pooling aggregates these scalars for binding. Target scene binding
+receives `p_k` in each matched member's slot. Group members retain separate
+vectors and the two-Subject cases retain their assigned roles. FAFA query and
+body features are frozen. The context loss trains the body projection and
+its LayerNorm after warmup.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
 `reasoning_binding` refer to the same `EvidenceBinding` instance. Warmup
@@ -313,7 +319,7 @@ fixed-shape tensor operations with deferred numerical checks. It introduces no
 device scalar reads, dynamic boolean indexing or extra scorer/cache calls.
 The GPU input path keeps sparse eligible rows from `context_layout`, chunked
 `SceneTargetBatch` scene loads and assignment-based `NativeTargetBatch.load_matched`
-FAFA loads. Each route shares its gathered native tokens between FDA and context.
+FAFA loads. Each route computes its top-k body vectors once for FDA and context.
 Matching and cache I/O stay outside activation checkpointing;
 backward recomputes the neural context path. Recovery adds a context pass only
 for candidates participating in recoverable pairs. See

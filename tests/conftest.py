@@ -150,6 +150,7 @@ def objective_batch():
         identity_dim=6,
         state_dim=4,
         num_heads=2,
+        native_input_dim=cache.native.dim,
         fine_matching={"selection_threshold": 0.0001, "identity_threshold": -1.0},
     ).eval()
     batch = build_batch(
@@ -180,7 +181,13 @@ def objective_batch():
 def tiny_ranker():
     torch.manual_seed(19)
     cache = TinyCache()
-    model = RCRModel(dim=8, identity_dim=6, num_heads=2, state_dim=4)
+    model = RCRModel(
+        dim=8,
+        identity_dim=6,
+        num_heads=2,
+        state_dim=4,
+        native_input_dim=cache.native.dim,
+    )
     text = TextEncoder(TextBackbone(), dim=8)
     samples = [_sample("train", "q", "a"), _sample("val", "vq", "va")]
     settings = dict(

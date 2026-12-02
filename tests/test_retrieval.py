@@ -2,7 +2,6 @@
 
 import copy
 import json
-from dataclasses import replace
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +22,6 @@ from rcr.proposed.contracts import (
     ARCHITECTURE_VERSION,
     BASELINE_ARCHITECTURE_VERSION,
     CALIBRATED_RETRIEVAL_KEYS,
-    LEGACY_MATCHING_ARCHITECTURE_VERSION,
     SELECTED_RETRIEVAL_KEYS,
 )
 from rcr.proposed.matching import (
@@ -671,7 +669,7 @@ def test_no_person_slots_use_null_endpoints_without_empty_softmax(aligned_reason
 
 
 def test_aligned_evidence_is_bound_once_and_injected_into_the_assigned_slots():
-    model = RCRModel(dim=4, identity_dim=2, num_heads=2).eval()
+    model = RCRModel(dim=4, identity_dim=2, num_heads=2, native_input_dim=4).eval()
     with torch.no_grad():
         model.null_person.fill_(0.25)
     calls, injected = [], []
@@ -702,7 +700,10 @@ def test_aligned_evidence_is_bound_once_and_injected_into_the_assigned_slots():
     )
     assert len(calls) == 1 and calls[0][0].shape == (1, 3, 4)
     torch.testing.assert_close(
-        calls[0][0], torch.stack((semantic[0, 2], torch.zeros(4), semantic[0, 0]))[None]
+        calls[0][0],
+        model.context_token_norm(model.context_token_output(semantic)).masked_fill(
+            torch.tensor([False, True, False])[None, :, None], 0
+        ),
     )
     args, kwargs = injected[0]
     target, selected, matched = args[1], args[2], kwargs["matched_mask"]
@@ -738,7 +739,7 @@ def test_target_builder_uses_center_size_projection_and_target_normalization():
 
 def test_pair_condition_is_cached_per_query():
     torch.manual_seed(7)
-    model = RCRModel(dim=4, identity_dim=2, num_heads=2).eval()
+    model = RCRModel(dim=4, identity_dim=2, num_heads=2, native_input_dim=4).eval()
     calls = []
     model.reasoner.condition_attn.register_forward_pre_hook(
         lambda module, args: calls.append(args[0].detach().clone())
@@ -779,15 +780,18 @@ def _person_token_case():
         dim=8,
         identity_dim=6,
         num_heads=2,
-        context_person_tokens=True,
+        body_head=True,
+        person_input_dim=17,
         native_input_dim=5,
         fine_matching={"identity_threshold": -1.0},
     ).eval()
-    persons = torch.randn(1, 3, 8)
+    persons = torch.cat(
+        (torch.randn(1, 3, 16), torch.tensor([[[1.0], [0.0], [1.0]]])), -1
+    )
     boxes = torch.tensor([[[0.0, 0, 0.2, 1], [0.4, 0, 0.6, 1], [0.8, 0, 1, 1]]])
     membership = torch.tensor([[[0.8, 0.7, 0], [0, 0, 0.9]]])
     subjects = torch.ones(1, 2, dtype=torch.bool)
-    reference, mask, prior, condition, subject_condition = model._encode_condition(
+    reference, mask, prior, condition = model._encode_condition(
         model.encode_semantic(persons),
         membership,
         subjects,
@@ -807,7 +811,6 @@ def _person_token_case():
         fafa=torch.randn(1, 2, 3, 5),
         membership=membership,
         subjects=subjects,
-        subject_condition=subject_condition,
     )
     target = dict(
         scene=torch.randn(1, 4, 8),
@@ -820,59 +823,39 @@ def _person_token_case():
     return model, query, target
 
 
-def test_person_token_residual_starts_at_baseline_and_only_changes_context():
+@pytest.mark.parametrize("length", [1, 4, 6, 11])
+def test_shared_topk_vector_reproduces_fda_and_drives_matched_head_fusion(length):
     model, query, target = _person_token_case()
-    baseline = copy.deepcopy(model)
-    baseline.context_person_tokens = False
-    expected = baseline.score_target(query, **target, return_details=True)
-    initialized = model.score_target(query, **target, return_details=True)
-    for key in expected:
-        torch.testing.assert_close(initialized[key], expected[key], rtol=0, atol=0)
-
-    # The zero-initialized residual has a live learning signal on its first step.
-    initialized["context"].sum().backward(retain_graph=True)
-    assert model.context_token_output.weight.grad.abs().sum() > 0
-    assert target["fafa_targets"].grad is None
-    model.zero_grad(set_to_none=True)
-    with torch.no_grad():
-        model.context_token_output.weight.normal_(std=0.4)
-    trained = model.score_target(query, **target, return_details=True)
-    assert not torch.equal(trained["context"], expected["context"])
-    for key in ("binding", "coverage", "subject_coverage", "matched_indices"):
-        torch.testing.assert_close(trained[key], expected[key], rtol=0, atol=0)
-    torch.testing.assert_close(
-        model.encode_identity(target["persons"]),
-        baseline.encode_identity(target["persons"]),
-        rtol=0,
-        atol=0,
-    )
-    trained["context"].sum().backward()
-    assert model.context_token_query.weight.grad.abs().sum() > 0
-    assert target["fafa_targets"].grad is None
-
-
-def test_person_token_read_follows_subject_owner_and_keeps_group_members():
-    model, query, target = _person_token_case()
-    with torch.no_grad():
-        model.context_token_query.weight.copy_(torch.eye(5, 8))
-        model.context_token_output.weight.copy_(torch.eye(8, 5))
-    query = replace(query, subject_condition=torch.eye(8)[:2][None])
-    target["fafa_targets"] = torch.eye(5)[:3].expand(1, 3, -1, -1).clone()
+    native = torch.randn(1, 3, length, 5, requires_grad=True)
+    target["fafa_targets"] = native
+    target["persons"] = target["persons"][:, [2, 0, 1]]
+    target["boxes"] = target["boxes"][:, [2, 0, 1]]
     observed = []
     hook = model.reasoning_binding.register_forward_pre_hook(
         lambda _module, args: observed.append(args[1].detach().clone())
     )
-    model.score_target(query, **target)
-    changed = replace(query, subject_condition=query.subject_condition.flip(1))
-    model.score_target(changed, **target)
+    result = model.score_target(query, **target, return_details=True)
     hook.remove()
-    semantic = model.encode_semantic(target["persons"])
-    first, second = (row - semantic for row in observed)
-    torch.testing.assert_close(first[:, 0], first[:, 1])
-    assert not torch.allclose(first[:, 0], first[:, 2])
-    torch.testing.assert_close(first[:, 0], second[:, 2])
-    torch.testing.assert_close(first[:, 2], second[:, 0])
-    assert not torch.allclose(observed[0][:, 0], observed[0][:, 1])
+    assert result["matched_indices"].tolist() == [[1, 2, 0]]
+    fda = torch.zeros_like(query.membership)
+    expected_persons = []
+    for i, owner in enumerate((0, 0, 1)):
+        j = int(result["matched_indices"][0, i])
+        q = torch.nn.functional.normalize(query.fafa[0, owner, i], dim=0)
+        tokens = torch.nn.functional.normalize(native[0, j].detach(), dim=-1)
+        values, top = (tokens @ q).topk(min(model.fda_k, length))
+        fda[0, owner, i] = values.mean()  # Original mean of top-k cosines.
+        body = model.context_token_norm(model.context_token_output(tokens[top].mean(0)))
+        person = target["persons"][0, j]
+        if person[-1]:
+            body = (body + model.person_proj(person[8:16])) / 2
+        expected_persons.append(body)
+    weights = query.membership / query.membership.sum(-1, keepdim=True)
+    torch.testing.assert_close(result["binding"], (weights * fda).sum(-1).mean(-1))
+    torch.testing.assert_close(observed[0][0], torch.stack(expected_persons))
+    result["context"].sum().backward()
+    assert model.context_token_output.weight.grad.abs().sum() > 0
+    assert native.grad is None
 
 
 def test_person_tokens_dense_and_packed_agree_and_skip_null_padding():
@@ -914,25 +897,6 @@ def test_person_tokens_dense_and_packed_agree_and_skip_null_padding():
         native[:, :0], torch.full_like(indices, -1), "cpu"
     )
     assert empty.shape == (1, 3, 4, 5) and not empty.any()
-
-
-def test_subject_token_condition_supports_single_subject_and_repeated_mentions():
-    model, _, _ = _person_token_case()
-    membership = torch.ones(1, 1, 2)
-    mentions = torch.tensor([[[True, False, True, True]]])
-    change_mask = torch.tensor([[True, True, True, False]])
-    reference, _, _, pairs, subjects = model._encode_condition(
-        torch.randn(1, 2, 8),
-        membership,
-        torch.ones(1, 1, dtype=torch.bool),
-        torch.randn(1, 4, 8),
-        torch.tensor([[0]]),
-        change_mask,
-        mentions,
-        torch.tensor([[1]]),
-    )
-    assert pairs.shape == (1, 0, 8) and subjects.shape == (1, 1, 8)
-    torch.testing.assert_close(subjects[:, 0], reference[:, [1, 3]].mean(1))
 
 
 # Configured calibration grid and frozen coefficients.
@@ -1591,7 +1555,7 @@ def test_token_checkpoint_rejects_native_dimension_mismatch_before_text(
 
 
 @pytest.mark.parametrize(
-    "architecture", ["fafa-aligned-pair-cls-v5", "fafa-aligned-pair-cls-v4"]
+    "architecture", [f"fafa-aligned-pair-cls-v{v}" for v in range(4, 10)]
 )
 def test_legacy_checkpoint_cannot_claim_person_token_pooling(
     saved_pipeline, monkeypatch, architecture
@@ -1685,34 +1649,14 @@ def test_shared_identity_head_drives_coarse_and_fine_matching(
     )
 
 
-@pytest.mark.parametrize(
-    "architecture,legacy_schema",
-    [
-        (ARCHITECTURE_VERSION, False),
-        (BASELINE_ARCHITECTURE_VERSION, False),
-        (BASELINE_ARCHITECTURE_VERSION, True),
-        (LEGACY_MATCHING_ARCHITECTURE_VERSION, False),
-    ],
-)
+@pytest.mark.parametrize("legacy_schema", [False, True])
 def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
-    saved_pipeline, tmp_path, architecture, legacy_schema
+    saved_pipeline, tmp_path, legacy_schema
 ):
     cfg, _, _ = saved_pipeline
     current = retrieve.retrieve(cfg)
     checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
-    checkpoint["architecture_version"] = architecture
-    if architecture == ARCHITECTURE_VERSION:
-        checkpoint["config"]["model"].pop("text_lora")
-    else:
-        checkpoint["config"]["model"]["text_lora"] = {"enabled": False}
-    if architecture == LEGACY_MATCHING_ARCHITECTURE_VERSION:
-        checkpoint["model"].update(
-            {
-                key.replace("identity_head.", "matching_head."): value.clone()
-                for key, value in checkpoint["model"].items()
-                if key.startswith("identity_head.")
-            }
-        )
+    checkpoint["config"]["model"].pop("text_lora")
     torch.save(checkpoint, cfg["checkpoint"])
     digest = sha256_file(cfg["checkpoint"])
     baseline = retrieve.retrieve(cfg)
@@ -1727,11 +1671,7 @@ def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
         "fused_topm_scores",
     ):
         torch.testing.assert_close(baseline[key], current[key], rtol=0, atol=0)
-    assert baseline["provenance"]["architecture_version"] == architecture
-    assert (
-        baseline["provenance"].get("inference_architecture_version", architecture)
-        == ARCHITECTURE_VERSION
-    )
+    assert baseline["provenance"]["architecture_version"] == ARCHITECTURE_VERSION
     if legacy_schema:
         for item in (baseline, baseline["provenance"]):
             item["score_schema_version"] = item["schema_version"] = 4
@@ -1765,28 +1705,18 @@ def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
     assert sha256_file(path) == source_digest
 
 
-@pytest.mark.parametrize(
-    "incompatible", ["adapter_settings", "adapter_weights", "matcher"]
-)
+@pytest.mark.parametrize("incompatible", ["adapter_settings", "adapter_weights"])
 def test_retrieval_rejects_incompatible_checkpoint_components(
     saved_pipeline, monkeypatch, incompatible
 ):
     cfg, _, _ = saved_pipeline
     checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
-    if incompatible == "matcher":
-        checkpoint["architecture_version"] = LEGACY_MATCHING_ARCHITECTURE_VERSION
-        state = checkpoint["model"]
-        state["matching_head.proj.weight"] = state["identity_head.proj.weight"].clone()
-        state["matching_head.proj.bias"] = state["identity_head.proj.bias"] + 0.01
-        expected = "requires a separate matching head"
+    if incompatible == "adapter_settings":
+        checkpoint["config"]["model"]["text_lora"] = {"enabled": True}
+        expected = "LoRA settings differ"
     else:
-        checkpoint["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
-        if incompatible == "adapter_settings":
-            checkpoint["config"]["model"]["text_lora"] = {"enabled": True}
-            expected = "LoRA settings differ"
-        else:
-            checkpoint["text_encoder"]["lora"] = {"weights": {}}
-            expected = "LoRA is disabled"
+        checkpoint["text_encoder"]["lora"] = {"weights": {}}
+        expected = "LoRA is disabled"
     torch.save(checkpoint, cfg["checkpoint"])
     monkeypatch.setattr(
         retrieve,
@@ -1794,34 +1724,6 @@ def test_retrieval_rejects_incompatible_checkpoint_components(
         lambda *args, **kwargs: pytest.fail("loaded an incompatible checkpoint"),
     )
     with pytest.raises(ValueError, match=expected):
-        retrieve.retrieve(cfg)
-
-
-@pytest.mark.parametrize("field", ["owner_mode", "pooling"])
-@pytest.mark.parametrize("missing", [False, True])
-def test_v6_import_rejects_changed_or_ambiguous_legacy_defaults(
-    saved_pipeline, monkeypatch, field, missing
-):
-    cfg, _, _ = saved_pipeline
-    checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
-    checkpoint["architecture_version"] = BASELINE_ARCHITECTURE_VERSION
-    config = checkpoint["config"]
-    section = (
-        config["model"]["fine_matching"]
-        if field == "owner_mode"
-        else config["retrieval"]
-    )
-    if missing:
-        del section[field]
-    else:
-        section[field] = "raw_logit" if field == "owner_mode" else "penalized"
-    torch.save(checkpoint, cfg["checkpoint"])
-    monkeypatch.setattr(
-        retrieve,
-        "load_text_modules",
-        lambda *args, **kwargs: pytest.fail("loaded an incompatible legacy scorer"),
-    )
-    with pytest.raises(ValueError, match=f"v6 checkpoint requires explicit {field}"):
         retrieve.retrieve(cfg)
 
 

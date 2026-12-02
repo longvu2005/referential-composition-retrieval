@@ -1,9 +1,7 @@
 """Checkpoint names and validation selection fields; no model runtime imports."""
 
-ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v9"
-BODY_ONLY_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v8"
+ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v10"
 BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
-LEGACY_MATCHING_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v7"
 
 DEFAULT_OWNER_MODE = "crop_log_softmax"
 OWNER_MODES = (DEFAULT_OWNER_MODE,)
@@ -29,32 +27,9 @@ SELECTED_RETRIEVAL_KEYS = (
 
 
 def validate_checkpoint_contract(checkpoint: dict) -> str:
-    """Accept the current contract and check legacy inference settings.
-
-    A missing v6 owner or pooling setting had different defaults. Retrieval
-    also checks that legacy model weights can use the shared identity head.
-    """
-    architecture = checkpoint.get("architecture_version")
-    if architecture not in (
-        ARCHITECTURE_VERSION,
-        BODY_ONLY_ARCHITECTURE_VERSION,
-        BASELINE_ARCHITECTURE_VERSION,
-        LEGACY_MATCHING_ARCHITECTURE_VERSION,
-    ):
+    """Context weights trained with an older person representation are incompatible."""
+    if checkpoint.get("architecture_version") != ARCHITECTURE_VERSION:
         raise ValueError(
             "unsupported checkpoint architecture. Train with configs/proposed.yaml."
         )
-    if architecture == BASELINE_ARCHITECTURE_VERSION:
-        config = checkpoint["config"]
-        matching = config.get("model", {}).get("fine_matching") or {}
-        if matching.get("owner_mode") != DEFAULT_OWNER_MODE:
-            raise ValueError(
-                "v6 checkpoint requires explicit owner_mode=crop_log_softmax; "
-                "a missing legacy owner_mode means raw_logit"
-            )
-        if config.get("retrieval", {}).get("pooling") != "subject_mean":
-            raise ValueError(
-                "v6 checkpoint requires explicit pooling=subject_mean; "
-                "a missing legacy pooling means penalized"
-            )
-    return architecture
+    return ARCHITECTURE_VERSION

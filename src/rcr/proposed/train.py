@@ -327,7 +327,6 @@ def _make_checkpoint(
                 **cfg["model"],
                 "text_lora": dict(text_encoder.lora),
                 "fine_matching": dict(model.fine_matching),
-                "context_person_tokens": model.context_person_tokens,
             },
         },
         "dim": dim,
@@ -592,9 +591,7 @@ def _train(cfg, output, resumed):
         global_dim=cache.global_dim,
         person_input_dim=person_dim,
         body_head=getattr(cache, "body_head", False),
-        native_input_dim=(
-            cache.native.dim if model_cfg.get("context_person_tokens", False) else None
-        ),
+        native_input_dim=cache.native.dim,
         shared_binding=True,
     ).to(device)
 

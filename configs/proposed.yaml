@@ -46,7 +46,6 @@ model:
   dropout: 0.1
   identity_dim: 128
   fda_k: 6
-  context_person_tokens: true
   state_dim: 512
   coarse_beta: 0.4
   num_heads: 6

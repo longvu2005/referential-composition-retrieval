@@ -34,8 +34,8 @@ FAFA image format 8 stores pooled body and head features followed by a
 `head_valid` bit per detection. Missing head features are zero. FAFA image and
 query features bind to the detection cache identity. The image cache preserves
 the detection slot order and head-valid mask. Query features use the same
-reference body slots with the query text. The native context token reader uses
-the same body tokens as FDA.
+reference body slots with the query text. Binding and context use the same
+query-selected mean of native target body tokens.
 
 The pinned CLIP ViT-B/32 pair requires `image_encoder.scene_size` of
 `[224, 224]`, giving 49 scene patches, and a text context of 77 positions.
@@ -54,20 +54,11 @@ enabled it also records the adapter settings and weights. Retrieval uses the
 checkpoint's text settings, pinned CLIP base weights and sibling `tokenizer/`
 files.
 
-The current checkpoint architecture version is `fafa-aligned-pair-cls-v9`. It
-records the person view layout, one identity head shared by body and head, and
-the native input dimension for person context tokens. Retrieval checks dimensions
-and cache identities before loading the model weights. Historical v9 checkpoints
-remain usable with their matching BPJDet v2 detections and original FAFA caches.
-
-Existing v8 body-only checkpoints use their original detections and FAFA features.
-Those without text adapters load as frozen-text models. V6
-checkpoints require explicit `crop_log_softmax` ownership and `subject_mean`
-pooling. V7 checkpoints require exact equality between the saved fine matching
-and identity heads. Compatible v6 and v7 checkpoints can restore saved LoRA
-weights and retain their original SHA256 and architecture in ranking provenance.
-V7 checkpoints with independently fitted matching weights require their original
-code to reproduce retrieval.
+Checkpoint architecture `fafa-aligned-pair-cls-v10` records the native body
+dimension and the weights that project its top-k mean into context space.
+Retrieval checks dimensions and cache identities before loading the weights.
+Train a fresh checkpoint with the existing compatible feature caches. Earlier
+checkpoints require the source revision that trained their context weights.
 
 Saved rankings with compatible `subject_mean` evidence remain usable for CPU
 replay and calibration under schemas 4 and 5. Replay uses the original assignments,

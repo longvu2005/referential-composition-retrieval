@@ -20,7 +20,6 @@ from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
-    fafa_binding_scores,
     identity_scores_paired,
     linear_score_components,
 )
@@ -281,18 +280,15 @@ def _context_scores(
     )
     fixed_cpu = None if assignments is None else fixed_assignments.cpu()
 
-    def score_pairs(indices, scene, persons, boxes, mask, assignment, tokens):
-        selected = query.index_select(indices)
-        padding = ~mask[..., None]
-        semantic = model.encode_semantic(persons.masked_fill(padding, 0))
+    def score_pairs(indices, scene, persons, boxes, assignment, body):
         return model.score_aligned_context(
-            selected,
+            query.index_select(indices),
             scene,
-            semantic,
-            boxes.masked_fill(padding, 0),
+            body,
+            boxes,
             assignment,
             patch_hw,
-            **({"aligned_tokens": tokens} if tokens is not None else {}),
+            heads=model.target_heads(persons),
         )
 
     context, coverage, binding, assignment_chunks = [], [], [], []
@@ -345,35 +341,22 @@ def _context_scores(
                     total_coverage,
                     fixed_cpu.index_select(0, cpu_rows),
                 )
-        tokens = (
-            model.load_context_tokens(
-                native_chunk,
-                matching.indices,
-                device,
-                indices_cpu=matching.indices_cpu,
-            )
-            if model.context_person_tokens
-            else None
+        body, poolings = model.fafa_evidence(selected, native_chunk, matching)
+        inputs = (
+            indices,
+            scene,
+            persons.masked_fill(~mask[..., None], 0),
+            boxes,
+            matching.indices,
+            body,
         )
-        offset = fafa_binding_scores(
-            selected.fafa,
-            native_chunk
-            if isinstance(native_chunk, NativeTargetBatch) or tokens is not None
-            else native_chunk.to(device, non_blocking=True),
-            matching=matching,
-            k=model.fda_k,
-            missing_penalty=model.fine_matching["missing_penalty"],
-            pooling=pooling,
-            **({"aligned_targets": tokens} if tokens is not None else {}),
-        )
-        inputs = (indices, scene, persons, boxes, mask, matching.indices, tokens)
         if len(positions_cpu) > batch_size and torch.is_grad_enabled():
             values = checkpoint(score_pairs, *inputs, use_reentrant=False)
         else:
             values = score_pairs(*inputs)
         context.append(values)
         coverage.append(matching.coverage)
-        binding.append(offset)
+        binding.append(poolings[pooling])
         assignment_chunks.append(matching.indices)
     shape = (queries, candidates)
     if not context:

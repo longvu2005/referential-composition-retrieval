@@ -8,8 +8,8 @@ that change.
 The proposed RCR model injects aligned target evidence into individual person
 tokens and reasons jointly with ordered Subject-pair tokens. A CLS readout
 provides the context score. Native FAFA binding and identity coverage complete
-the fine score. Context reads native target body tokens using the composed
-Subject condition. See the [method and formulas](docs/proposed_method.md).
+the fine score. The native FAFA query selects the target body tokens used for
+both binding and context. Context also uses the matched head when observed. See the [method and formulas](docs/proposed_method.md).
 
 ```text
 dataset -> feature caches -> training -> retrieval -> evaluation
