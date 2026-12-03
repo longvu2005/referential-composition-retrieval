@@ -53,9 +53,9 @@ model:
   geo_dim: 32
   fine_matching:
     owner_mode: crop_log_softmax
-    background_logit: 0.1
+    background_logit: -3.5
     selection_threshold: 0.5
-    identity_threshold: 0.5
+    identity_threshold: 0.2
     missing_penalty: 1.1
     duplicate_iou: 1.0  # Slots are already deduplicated using body and head evidence.
 train:
