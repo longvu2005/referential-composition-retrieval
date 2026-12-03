@@ -8,6 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
+from rcr.proposed.contracts import DEFAULT_TAU_BG
 from rcr.proposed.identity import identity_similarity
 
 
@@ -93,17 +94,30 @@ def unique_box_mask(
     return torch.from_numpy(keep).to(mask.device, non_blocking=True)
 
 
-def ownership_log_probs(
-    logits: Tensor, subjects: Tensor | None = None, person_mask: Tensor | None = None
+def _ownership_logits(
+    logits: Tensor,
+    subjects: Tensor | None,
+    person_mask: Tensor | None,
+    tau_bg: float,
 ) -> Tensor:
-    """Per-crop log posterior with background first and padded owners masked."""
     foreground = logits.float()
     if subjects is not None:
         foreground = foreground.masked_fill(~subjects[:, :, None], -torch.inf)
     if person_mask is not None:
         foreground = foreground.masked_fill(~person_mask[:, None], -torch.inf)
-    background = foreground.new_zeros(foreground.shape[0], 1, foreground.shape[2])
-    return torch.cat((background, foreground), dim=1).log_softmax(dim=1)
+    background = foreground.new_full(
+        (foreground.shape[0], 1, foreground.shape[2]), tau_bg
+    )
+    return torch.cat((background, foreground), dim=1)
+
+
+def ownership_log_probs(
+    logits: Tensor, subjects: Tensor | None = None, person_mask: Tensor | None = None
+) -> Tensor:
+    """Per-crop log posterior with background first and padded owners masked."""
+    return _ownership_logits(logits, subjects, person_mask, DEFAULT_TAU_BG).log_softmax(
+        dim=1
+    )
 
 
 @torch.no_grad()
@@ -114,11 +128,13 @@ def exclusive_membership(
     boxes: Tensor | None = None,
     *,
     duplicate_iou: float = 0.9,
+    tau_bg: float = DEFAULT_TAU_BG,
 ) -> Tensor:
-    """Assign each crop to its MAP owner; background wins ties."""
-    log_prob = ownership_log_probs(logits, subjects, person_mask)
-    confidence, owner = log_prob.max(dim=1)
-    confidence = confidence.exp()
+    """Select crops above background and weight by the ownership posterior."""
+    scores = _ownership_logits(logits, subjects, person_mask, tau_bg)
+    owner = scores.argmax(dim=1)
+    log_prob = scores.log_softmax(dim=1)
+    confidence = log_prob.gather(1, owner[:, None]).squeeze(1).exp()
     selected = unique_box_mask(
         boxes, owner != 0, threshold=duplicate_iou, priority=confidence
     )

@@ -26,6 +26,7 @@ from rcr.proposed.cache.build import (
 from rcr.proposed.cache.native import checkpoint_native_metadata
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
 from rcr.proposed.contracts import (
+    DEFAULT_TAU_BG,
     FIXED_FINE_KEYS,
     SELECTED_RETRIEVAL_KEYS,
     validate_checkpoint_contract,
@@ -99,6 +100,8 @@ def retrieve(
             "selected config predates the scoring contract; rerun val calibration"
         )
     selected = cfg.get("selected_retrieval")
+    if isinstance(selected, dict):
+        selected = {"tau_bg": DEFAULT_TAU_BG, **selected}
     if selected is not None and (
         not isinstance(selected, dict) or set(selected) != set(SELECTED_RETRIEVAL_KEYS)
     ):

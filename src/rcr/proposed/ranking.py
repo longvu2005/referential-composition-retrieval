@@ -15,6 +15,7 @@ from tqdm import tqdm
 from rcr.common.data import inference_samples
 from rcr.common.runtime import evaluating
 from rcr.common.tensor_checks import check_tensor, checked, cpu_tensors
+from rcr.proposed.contracts import DEFAULT_TAU_BG
 from rcr.proposed.matching import PersonMatching
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
@@ -270,6 +271,7 @@ def score_configuration(settings: dict, binding_scale: float) -> dict:
                 "fine_coarse_weight",
                 "coarse_beta",
                 "top_m",
+                "tau_bg",
             )
         },
         "pooling": settings.get("pooling", "subject_mean"),
@@ -300,6 +302,7 @@ def retrieval_settings(cfg: dict, default_beta: float) -> dict:
         "query_batch_size",
         "gpu_cache_mib",
         "prefetch_batches",
+        "tau_bg",
     }
     if unknown:
         raise ValueError(f"unknown retrieval settings: {', '.join(sorted(unknown))}")
@@ -314,10 +317,15 @@ def retrieval_settings(cfg: dict, default_beta: float) -> dict:
         "query_batch_size": 1,
         "gpu_cache_mib": 512,
         "prefetch_batches": 1,
+        "tau_bg": DEFAULT_TAU_BG,
         **cfg,
     }
     if settings["coarse_beta"] is None:
         settings["coarse_beta"] = default_beta
+    if type(settings["tau_bg"]) not in (int, float) or not math.isfinite(
+        settings["tau_bg"]
+    ):
+        raise ValueError("retrieval.tau_bg must be finite")
     sizes = (
         "top_m",
         "fine_batch_size",
@@ -639,6 +647,7 @@ def retrieve_rankings(
     query_batch_size: int = 1,
     gpu_cache_mib: int = 512,
     prefetch_batches: int = 1,
+    tau_bg: float = DEFAULT_TAU_BG,
 ) -> dict[str, Any]:
     """Rank the gallery once for every query.
 
@@ -670,6 +679,7 @@ def retrieve_rankings(
             "query_batch_size": query_batch_size,
             "gpu_cache_mib": gpu_cache_mib,
             "prefetch_batches": prefetch_batches,
+            "tau_bg": tau_bg,
         },
         model.coarse_beta,
     )
@@ -727,6 +737,7 @@ def retrieve_rankings(
                 q_boxes.to(device, non_blocking=True),
                 patch_hw=cache.patch_hw,
                 query_person_mask=q_mask,
+                tau_bg=settings["tau_bg"],
                 fafa_query=cache.native_queries(batch_samples, q_persons.shape[1]).to(
                     device, non_blocking=True
                 ),

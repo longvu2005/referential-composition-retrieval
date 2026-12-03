@@ -293,6 +293,13 @@ def test_crop_posterior_selects_one_owner_and_keeps_group_members():
     torch.testing.assert_close(
         member[..., :1], exclusive_membership(logits[..., :1], subjects)
     )
+    tau_bg = -2.0
+    relaxed = exclusive_membership(logits, subjects, tau_bg=tau_bg)
+    expected = torch.cat((torch.full((1, 1, 5), tau_bg), logits), 1).softmax(1)
+    # The equality case still belongs to background. Previously selected crops
+    # retain their owner, with confidence renormalized against the new logit.
+    assert (relaxed > 0).tolist() == [[[True, True, True, True, False], [False] * 5]]
+    torch.testing.assert_close(relaxed[:, 0, :4], expected[:, 1, :4])
 
 
 def test_crop_posterior_uses_map_even_below_half_and_masks_padding():

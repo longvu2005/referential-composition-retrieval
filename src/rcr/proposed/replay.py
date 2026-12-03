@@ -9,7 +9,7 @@ import torch
 
 from rcr.common.io import save_results, sha256_file
 from rcr.evaluation.provenance import digest_json, runtime_metadata
-from rcr.proposed.contracts import SELECTED_RETRIEVAL_KEYS
+from rcr.proposed.contracts import DEFAULT_TAU_BG, selected_retrieval_values
 from rcr.proposed.ranking import (
     SCORE_EPS,
     SCORE_SCHEMA_VERSION,
@@ -42,6 +42,9 @@ def _validate_settings(config: dict) -> None:
             raise ValueError(f"{key} must be finite and nonnegative")
     if config.get("fine_score_mode") != FINE_SCORE_MODE:
         raise ValueError("unknown fine_score_mode")
+    tau_bg = config.get("tau_bg", DEFAULT_TAU_BG)
+    if type(tau_bg) not in (int, float) or not math.isfinite(tau_bg):
+        raise ValueError("tau_bg must be finite")
 
 
 def validate_artifact(output: dict) -> None:
@@ -244,7 +247,7 @@ def replay_rankings(
     metadata = deepcopy(output["provenance"])
     retrieval = {
         **metadata.get("retrieval", {}),
-        **{key: config[key] for key in SELECTED_RETRIEVAL_KEYS},
+        **selected_retrieval_values(config),
     }
     metadata.update(
         score_config=config,

@@ -15,6 +15,7 @@ from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.provenance import BENCHMARK_FIELDS, PROTOCOL, digest_json
 from rcr.proposed.contracts import (
     BASELINE_ARCHITECTURE_VERSION,
+    DEFAULT_TAU_BG,
     SELECTED_RETRIEVAL_KEYS,
 )
 
@@ -126,11 +127,12 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
             or run.get("score_schema_version") == 4
             else {}
         )
+        defaults = {"tau_bg": DEFAULT_TAU_BG, **legacy_pooling}
         selected_checkpoint = config.get("selected_checkpoint_sha256")
         selected_validation = config.get("selected_validation_sha256")
         selected_retrieval = config.get("selected_retrieval")
         if isinstance(selected_retrieval, dict):
-            selected_retrieval = {**legacy_pooling, **selected_retrieval}
+            selected_retrieval = {**defaults, **selected_retrieval}
         if (
             selected_checkpoint != run.get("checkpoint_sha256")
             or selected_validation != run.get("validation_sha256")
@@ -141,7 +143,7 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
                 f"{label}: proposed test requires validation-selected configuration"
             )
         retrieval = run.get("retrieval", config.get("retrieval", {}))
-        retrieval = {**legacy_pooling, **retrieval}
+        retrieval = {**defaults, **retrieval}
         if any(
             retrieval.get(key) != value for key, value in selected_retrieval.items()
         ):

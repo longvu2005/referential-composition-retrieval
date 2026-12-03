@@ -2,6 +2,7 @@
 
 ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v11"
 BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
+DEFAULT_TAU_BG = 0.0
 
 FIXED_FINE_KEYS = (
     "pooling",
@@ -20,7 +21,17 @@ SELECTED_RETRIEVAL_KEYS = (
     *CALIBRATED_RETRIEVAL_KEYS,
     "coarse_beta",
     "top_m",
+    "tau_bg",
 )
+
+
+def selected_retrieval_values(settings: dict) -> dict:
+    """Keep the selection fields recorded by the source scorer."""
+    return {
+        key: settings[key]
+        for key in SELECTED_RETRIEVAL_KEYS
+        if key != "tau_bg" or key in settings
+    }
 
 
 def validate_checkpoint_contract(checkpoint: dict) -> str:

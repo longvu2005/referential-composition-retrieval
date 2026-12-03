@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 
 from rcr.proposed.cache.native import NativeTargetBatch, load_context_tokens
-from rcr.proposed.contracts import ARCHITECTURE_VERSION
+from rcr.proposed.contracts import ARCHITECTURE_VERSION, DEFAULT_TAU_BG
 from rcr.proposed.matching import (
     PersonMatching,
     exclusive_membership,
@@ -345,6 +345,7 @@ class RCRModel(nn.Module):
         subject_ids: Tensor | None = None,
         *,
         fafa_query: Tensor | None = None,
+        tau_bg: float = DEFAULT_TAU_BG,
     ) -> QueryEncoding:
         if fafa_query is not None and (
             fafa_query.ndim != 4
@@ -375,6 +376,7 @@ class RCRModel(nn.Module):
             query_person_mask,
             query_boxes,
             duplicate_iou=self.fine_matching["duplicate_iou"],
+            tau_bg=tau_bg,
         )
         reference, mask, prior, condition = self._encode_condition(
             semantic,

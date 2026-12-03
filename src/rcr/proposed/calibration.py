@@ -29,7 +29,8 @@ from rcr.evaluation.runner import save_evaluation
 from rcr.proposed.contracts import (
     CALIBRATED_RETRIEVAL_KEYS,
     CALIBRATION_PARAMETERS,
-    SELECTED_RETRIEVAL_KEYS,
+    DEFAULT_TAU_BG,
+    selected_retrieval_values,
 )
 from rcr.proposed.ranking import normalize_fusion_rows
 from rcr.proposed.replay import replay_rankings, validate_artifact
@@ -127,7 +128,7 @@ def calibrate_rankings(
             row = {
                 "index": len(rows),
                 "split": "val",
-                **{key: output["score_config"][key] for key in SELECTED_RETRIEVAL_KEYS},
+                **selected_retrieval_values(output["score_config"]),
                 "coverage_weight": coverage,
                 "context_weight": context,
                 "fine_coarse_weight": weight,
@@ -196,22 +197,20 @@ def save_selection(
     """Publish a checkpoint-bound configuration and its already selected validation."""
     output = selection.output
     provenance = output["provenance"]
+    retrieval = selected_retrieval_values(output["score_config"])
+    if "tau_bg" in retrieval and "tau_bg" not in cfg["retrieval"]:
+        cfg = {**cfg, "retrieval": {**cfg["retrieval"], "tau_bg": DEFAULT_TAU_BG}}
     selected = override_config(
         cfg,
         {
             "output.dir": str(root / "selected"),
-            **{
-                f"retrieval.{key}": output["score_config"][key]
-                for key in SELECTED_RETRIEVAL_KEYS
-            },
+            **{f"retrieval.{key}": value for key, value in retrieval.items()},
         },
     )
     selected["split"] = "val"
     selected["selected_checkpoint_sha256"] = provenance["checkpoint_sha256"]
     selected["selected_validation_sha256"] = provenance["validation_sha256"]
-    selected["selected_retrieval"] = {
-        key: selected["retrieval"][key] for key in SELECTED_RETRIEVAL_KEYS
-    }
+    selected["selected_retrieval"] = retrieval
     # Replay works on saved scores. Carry historical matching metadata verbatim
     # so selected YAML for an older checkpoint is usable with its source revision.
     selected["model"]["fine_matching"] = dict(output["fine_matching"])
@@ -265,12 +264,14 @@ def _load_candidate(path: Path) -> dict:
             "checkpoint fingerprint differs from the validation-selected config"
         )
     score_config = source["score_config"]
+    retrieval = {"tau_bg": DEFAULT_TAU_BG, **cfg["retrieval"]}
     if (
         cfg.get("checkpoint") != provenance.get("checkpoint")
         or provenance.get("score_config") != score_config
+        or retrieval["tau_bg"] != score_config.get("tau_bg", DEFAULT_TAU_BG)
         or any(
-            cfg["retrieval"].get(key) != score_config[key]
-            for key in SELECTED_RETRIEVAL_KEYS
+            retrieval.get(key) != value
+            for key, value in selected_retrieval_values(score_config).items()
         )
         or provenance.get("binding_scale") != source["binding_scale"]
         or provenance.get("fine_matching") != source["fine_matching"]
