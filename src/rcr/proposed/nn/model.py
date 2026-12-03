@@ -298,6 +298,7 @@ class RCRModel(nn.Module):
         pooling: str = "subject_mean",
         context_weight: float = DEFAULT_CONTEXT_WEIGHT,
         coverage_weight: float = DEFAULT_COVERAGE_WEIGHT,
+        tau_bg: float = DEFAULT_TAU_BG,
     ) -> tuple[Tensor, Tensor]:
         query = self.encode_query(
             query_scene,
@@ -314,6 +315,7 @@ class RCRModel(nn.Module):
             subject_token_mask,
             subject_ids,
             fafa_query=fafa_query,
+            tau_bg=tau_bg,
         )
         return query.logits, self.score_target(
             query,

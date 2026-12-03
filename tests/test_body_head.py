@@ -15,6 +15,7 @@ from rcr.proposed import retrieve
 from rcr.proposed import train as training
 from rcr.proposed.identity import identity_similarity
 from rcr.proposed.matching import partial_identity_matching
+from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.replay import replay_rankings
 from rcr.proposed.supervision import align_identities, supplemental_identities
 
@@ -278,12 +279,22 @@ def body_head_run(tiny_training_run, monkeypatch):
     return cfg, cache
 
 
+@pytest.mark.parametrize("tau_bg", [0.0, -2.0])
 def test_full_model_freezes_base_and_replays_identical_candidates(
-    body_head_run, monkeypatch
+    body_head_run, monkeypatch, tau_bg
 ):
     cfg, cache = body_head_run
+    cfg["retrieval"]["tau_bg"] = tau_bg
     snapshots = []
     evaluate = training._evaluate
+    encode_query = RCRModel.encode_query
+
+    def check_gate(model, *args, **kwargs):
+        expected = 0.0 if model.binding_shared else tau_bg
+        assert kwargs["tau_bg"] == expected
+        return encode_query(model, *args, **kwargs)
+
+    monkeypatch.setattr(RCRModel, "encode_query", check_gate)
 
     def observe(
         samples,
@@ -343,12 +354,15 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
         for row in (checkpoint.parent / "history.jsonl").read_text().splitlines()
     ]
     assert [row["phase"] for row in history] == ["warmup", "context", "context"]
+    evidence_base = snapshots[1][1] if tau_bg else snapshots[0][1]
     for base, ranking, _ in snapshots[1:]:
         torch.testing.assert_close(base, snapshots[0][0], rtol=0, atol=0)
-        for key in ("coarse_topm", "coarse_topm_scores", "coverage", "fafa_binding"):
+        for key in ("coarse_topm", "coarse_topm_scores"):
             torch.testing.assert_close(
                 ranking[key], snapshots[0][1][key], rtol=0, atol=0
             )
+        for key in ("coverage", "fafa_binding"):
+            torch.testing.assert_close(ranking[key], evidence_base[key], rtol=0, atol=0)
     assert not torch.equal(snapshots[0][2], snapshots[-1][2])
     selected = yaml.safe_load((checkpoint.parent / "selected.yaml").read_text())
     assert torch.load(checkpoint, weights_only=True)["epoch"] > 1

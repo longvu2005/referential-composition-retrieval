@@ -10,6 +10,7 @@ from torch.utils.checkpoint import checkpoint
 from rcr.common.tensor_checks import check_tensor, checked
 from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.cache.store import SceneTargetBatch
+from rcr.proposed.contracts import DEFAULT_TAU_BG
 from rcr.proposed.identity import identity_similarity, select_identity_observations
 from rcr.proposed.matching import ownership_log_probs
 from rcr.proposed.nn.model import RCRModel
@@ -350,6 +351,7 @@ def compute_loss(
     context_score_weight: float = DEFAULT_CONTEXT_WEIGHT,
     coverage_score_weight: float = DEFAULT_COVERAGE_WEIGHT,
     context_batch_size: int = 64,
+    tau_bg: float = DEFAULT_TAU_BG,
 ):
     """Train semantic context on covered, same-ID candidates using predicted matches."""
     if (
@@ -376,6 +378,7 @@ def compute_loss(
             subject_token_mask=batch.get("subject_token_mask"),
             subject_ids=batch.get("subject_ids"),
             fafa_query=batch["fafa_query"],
+            tau_bg=tau_bg,
         )
         logits, query_identity = query.logits, query.identity
     else:

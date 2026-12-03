@@ -150,6 +150,10 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
             raise ReportError(
                 f"{label}: proposed retrieval settings differ from validation selection"
             )
+        gate = selected_retrieval["tau_bg"]
+        background = run.get("score_config", {}).get("ownership_background_logit", gate)
+        if config.get("selected_ownership_background_logit", gate) != background:
+            raise ReportError(f"{label}: ownership weights differ from validation")
     provenance = metrics.get("provenance")
     if not isinstance(provenance, dict):
         raise ReportError(

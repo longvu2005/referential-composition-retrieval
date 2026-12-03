@@ -8,7 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from rcr.proposed.contracts import DEFAULT_TAU_BG
+from rcr.proposed.contracts import DEFAULT_TAU_BG, OWNERSHIP_BACKGROUND_LOGIT
 from rcr.proposed.identity import identity_similarity
 
 
@@ -115,9 +115,9 @@ def ownership_log_probs(
     logits: Tensor, subjects: Tensor | None = None, person_mask: Tensor | None = None
 ) -> Tensor:
     """Per-crop log posterior with background first and padded owners masked."""
-    return _ownership_logits(logits, subjects, person_mask, DEFAULT_TAU_BG).log_softmax(
-        dim=1
-    )
+    return _ownership_logits(
+        logits, subjects, person_mask, OWNERSHIP_BACKGROUND_LOGIT
+    ).log_softmax(dim=1)
 
 
 @torch.no_grad()
@@ -130,15 +130,21 @@ def exclusive_membership(
     duplicate_iou: float = 0.9,
     tau_bg: float = DEFAULT_TAU_BG,
 ) -> Tensor:
-    """Select crops above background and weight by the ownership posterior."""
+    """Gate crops at tau_bg and weight them with the zero-background posterior."""
     scores = _ownership_logits(logits, subjects, person_mask, tau_bg)
-    owner = scores.argmax(dim=1)
-    log_prob = scores.log_softmax(dim=1)
-    confidence = log_prob.gather(1, owner[:, None]).squeeze(1).exp()
+    owner = scores.argmax(dim=1, keepdim=True)  # Background wins threshold ties.
+
+    # Keep duplicate suppression part of selection, with its original priority.
+    priority = None
+    if boxes is not None and duplicate_iou < 1:
+        priority = scores.log_softmax(dim=1).gather(1, owner).squeeze(1).exp()
     selected = unique_box_mask(
-        boxes, owner != 0, threshold=duplicate_iou, priority=confidence
+        boxes, owner.squeeze(1) != 0, threshold=duplicate_iou, priority=priority
     )
-    roles = torch.arange(1, log_prob.shape[1], device=logits.device)
+    scores[:, 0] = OWNERSHIP_BACKGROUND_LOGIT
+    confidence = scores.log_softmax(dim=1).gather(1, owner).squeeze(1).exp()
+    roles = torch.arange(1, scores.shape[1], device=logits.device)
+    owner = owner.squeeze(1)
     return (owner[:, None] == roles[None, :, None]) * (confidence * selected)[:, None]
 
 

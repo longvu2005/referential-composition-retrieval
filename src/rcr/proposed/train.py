@@ -41,7 +41,7 @@ from rcr.proposed.calibration import (
     save_selection,
     write_calibration,
 )
-from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS
+from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS, DEFAULT_TAU_BG
 from rcr.proposed.identity import IdentityCropSampler, identity_sampling_settings
 from rcr.proposed.losses import FINE_COUNT_FIELDS, compute_loss, loss_settings
 from rcr.proposed.matching import matching_settings
@@ -254,6 +254,10 @@ def _evaluate(
     state_trained,
 ):
     started = perf_counter()
+    base_validation = model.body_head and model.binding_shared
+    if base_validation:
+        # Select the base under the original warmup protocol.
+        cfg = {**cfg, "retrieval": {**cfg["retrieval"], "tau_bg": DEFAULT_TAU_BG}}
     directory = output / "evaluation" / f"epoch_{epoch:03d}"
     directory.mkdir(parents=True, exist_ok=True)
     pending = directory / "pending_validation.pt"
@@ -282,9 +286,7 @@ def _evaluate(
         )
         print("RCR_VALIDATION_CACHE " + str(pending), flush=True)
     # An untrained H must never choose the base checkpoint.
-    grid = (
-        {"context_weights": [0.0]} if model.body_head and model.binding_shared else {}
-    )
+    grid = {"context_weights": [0.0]} if base_validation else {}
     selection = calibrate_rankings(rankings, data, samples, cfg, **grid)
     selection.output["provenance"]["elapsed_seconds"] = perf_counter() - started
     write_json(
@@ -395,6 +397,7 @@ def _training_config(cfg):
         "selected_validation_sha256",
         "selected_retrieval",
         "selected_background_logit",
+        "selected_ownership_background_logit",
     ):
         cfg.pop(key, None)
     if not cfg["loss"]["state_weight"] and cfg["retrieval"]["coarse_beta"] != 0:
@@ -1086,6 +1089,7 @@ def _train(cfg, output, resumed):
                             context_batch_size=cfg["train"]["context_batch_size"],
                             context_score_weight=cfg["retrieval"]["context_weight"],
                             coverage_score_weight=cfg["retrieval"]["coverage_weight"],
+                            tau_bg=cfg["retrieval"]["tau_bg"],
                             **epoch_loss,
                         )
                     check_tensor(
@@ -1286,6 +1290,7 @@ def _train(cfg, output, resumed):
                     "split": "val",
                     "retrieval": {
                         **cfg["retrieval"],
+                        "tau_bg": validation.output["score_config"]["tau_bg"],
                         **{
                             key: progress.best[key] for key in CALIBRATED_RETRIEVAL_KEYS
                         },

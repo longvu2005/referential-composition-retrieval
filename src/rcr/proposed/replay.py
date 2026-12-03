@@ -9,7 +9,11 @@ import torch
 
 from rcr.common.io import save_results, sha256_file
 from rcr.evaluation.provenance import digest_json, runtime_metadata
-from rcr.proposed.contracts import DEFAULT_TAU_BG, selected_retrieval_values
+from rcr.proposed.contracts import (
+    DEFAULT_TAU_BG,
+    OWNERSHIP_BACKGROUND_LOGIT,
+    selected_retrieval_values,
+)
 from rcr.proposed.ranking import (
     SCORE_EPS,
     SCORE_SCHEMA_VERSION,
@@ -45,6 +49,11 @@ def _validate_settings(config: dict) -> None:
     tau_bg = config.get("tau_bg", DEFAULT_TAU_BG)
     if type(tau_bg) not in (int, float) or not math.isfinite(tau_bg):
         raise ValueError("tau_bg must be finite")
+    if (
+        config.get("ownership_background_logit", OWNERSHIP_BACKGROUND_LOGIT)
+        != OWNERSHIP_BACKGROUND_LOGIT
+    ):
+        raise ValueError("unsupported ownership_background_logit")
 
 
 def validate_artifact(output: dict) -> None:
@@ -264,6 +273,7 @@ def replay_rankings(
             "selected_validation_sha256",
             "selected_retrieval",
             "selected_background_logit",
+            "selected_ownership_background_logit",
         ):
             metadata["config"].pop(key, None)
     fused = [

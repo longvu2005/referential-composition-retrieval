@@ -211,6 +211,9 @@ def save_selection(
     selected["selected_checkpoint_sha256"] = provenance["checkpoint_sha256"]
     selected["selected_validation_sha256"] = provenance["validation_sha256"]
     selected["selected_retrieval"] = retrieval
+    selected["selected_ownership_background_logit"] = output["score_config"].get(
+        "ownership_background_logit", retrieval.get("tau_bg", DEFAULT_TAU_BG)
+    )
     # Replay works on saved scores. Carry historical matching metadata verbatim
     # so selected YAML for an older checkpoint is usable with its source revision.
     selected["model"]["fine_matching"] = dict(output["fine_matching"])

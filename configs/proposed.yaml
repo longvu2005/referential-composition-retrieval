@@ -101,7 +101,7 @@ loss:
   state_weight: 1.0
   state_temperature: 0.1
 retrieval:
-  tau_bg: 0.0
+  tau_bg: -2.0  # Crop acceptance gate; ownership weights use background 0.
   pooling: subject_mean
   fine_score_mode: linear
   coverage_weight: 0.06

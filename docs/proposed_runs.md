@@ -11,10 +11,14 @@ with `model.text_lora`. See the [method guide](proposed_method.md#features).
 `train.epochs` sets the run length. With context enabled, the
 `train.context_warmup_epochs` warmup trains grounding, identity, coarse ranking
 and state with text adaptation. Warmup validation selects the matching base
-with the context coefficient set to zero. The first context epoch restores
+with the context coefficient and crop acceptance threshold set to zero to
+reproduce the warmup selection protocol. The first context epoch restores
 that base when available, copies its binding for target-side reasoning and
 freezes the matching and text modules. The remaining epochs train composition
 and context. Validation selects the final checkpoint among those context epochs.
+Context training, fine mining, and retrieval apply `retrieval.tau_bg` as the
+crop acceptance threshold. The main config uses −2. Ownership weights use
+the zero-background softmax from training.
 
 `optimizer.text_lora_lr` sets the adapter learning rate and `optimizer.text_lr`
 sets the text token projection learning rate. Both follow the model's cosine

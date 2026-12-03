@@ -49,10 +49,12 @@ continues to read the scene conditioned on the composed query.
 
 For each valid crop, normalize over active Subjects and a background logit of
 zero. Coarse training, retrieval and mining pool with these soft probabilities.
-Fine matching assigns the crop to its highest-probability owner and uses the
-winning Subject's own probability as detached membership. Background wins ties,
-then Subject order resolves foreground ties. Several crops may belong to one
-Subject and a Subject may have no selected crop.
+For fine matching, choose the active Subject with the highest crop logit and
+accept the crop only if that logit exceeds `retrieval.tau_bg` (−2 in the main
+config). Use the winning Subject's probability from the zero-background
+softmax as detached membership. Subject order resolves foreground ties. Use
+this rule for context training, fine mining, and retrieval. Several crops may
+belong to one Subject and a Subject may have no selected crop.
 
 Membership and identity matching use predicted evidence at inference. Ground
 truth annotations provide training supervision and evaluation labels.

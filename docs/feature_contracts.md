@@ -62,7 +62,12 @@ checkpoints require the source revision that trained their context weights.
 
 Saved rankings with compatible `subject_mean` evidence remain usable for CPU
 replay and calibration under schemas 4 and 5. Replay uses the original assignments,
-raw B/C/H and provenance. Changing the assignment requires fresh retrieval.
+raw B/C/H and provenance. Changing the crop acceptance threshold or ownership
+weights requires fresh retrieval. An export records the ownership background
+in `score_config.ownership_background_logit`. Older exports without that field
+used the acceptance threshold for the posterior as well. Their stored scores
+can still be replayed. Refresh validation before using a historical selection
+with a nonzero ownership background for retrieval.
 
 Exact resume requires the current architecture and a complete `last.pt` with
 optimizer, RNG and progress. Source, configuration, inputs and runtime must

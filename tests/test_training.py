@@ -1635,9 +1635,16 @@ def test_rejection_context_mining_reuses_evidence_and_ranks_only_wrong_ids(
     monkeypatch.setattr(ranking, "identity_scores_batched", coarse)
     monkeypatch.setattr(ranking, "_score_target_components", evidence)
     monkeypatch.setattr(ranking, "fuse_fine_coarse_scores", observe_fusion)
+    encode_query = model.encode_query
+
+    def check_gate(*args, **kwargs):
+        assert kwargs["tau_bg"] == -2.0
+        return encode_query(*args, **kwargs)
+
+    monkeypatch.setattr(model, "encode_query", check_gate)
     options = dict(
         gallery_ids=gallery,
-        retrieval={**settings, "coarse_beta": 0},
+        retrieval={**settings, "coarse_beta": 0, "tau_bg": -2.0},
         pool_size=64,
         identity_image_ids={"train": set(identity["train"])},
         semantic_hard=True,

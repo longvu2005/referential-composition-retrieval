@@ -15,7 +15,7 @@ from tqdm import tqdm
 from rcr.common.data import inference_samples
 from rcr.common.runtime import evaluating
 from rcr.common.tensor_checks import check_tensor, checked, cpu_tensors
-from rcr.proposed.contracts import DEFAULT_TAU_BG
+from rcr.proposed.contracts import DEFAULT_TAU_BG, OWNERSHIP_BACKGROUND_LOGIT
 from rcr.proposed.matching import PersonMatching
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
@@ -276,6 +276,7 @@ def score_configuration(settings: dict, binding_scale: float) -> dict:
         },
         "pooling": settings.get("pooling", "subject_mean"),
         "binding_scale": binding_scale,
+        "ownership_background_logit": OWNERSHIP_BACKGROUND_LOGIT,
         "normalization": "per_query_coarse_topm_population",
         "normalization_dtype": "float32",
         "normalization_device": "cpu",
@@ -964,6 +965,7 @@ def mine_hard_negatives(
                         boxes.to(device),
                         patch_hw=cache.patch_hw,
                         query_person_mask=mask,
+                        tau_bg=settings["tau_bg"],
                         fafa_query=cache.native_queries(rows, people.shape[1]).to(
                             device
                         ),

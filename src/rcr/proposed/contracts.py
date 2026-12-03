@@ -3,6 +3,7 @@
 ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v11"
 BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
 DEFAULT_TAU_BG = 0.0
+OWNERSHIP_BACKGROUND_LOGIT = 0.0
 
 FIXED_FINE_KEYS = (
     "pooling",

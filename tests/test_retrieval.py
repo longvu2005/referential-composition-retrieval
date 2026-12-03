@@ -2,6 +2,7 @@
 
 import copy
 import json
+import math
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -295,11 +296,19 @@ def test_crop_posterior_selects_one_owner_and_keeps_group_members():
     )
     tau_bg = -2.0
     relaxed = exclusive_membership(logits, subjects, tau_bg=tau_bg)
-    expected = torch.cat((torch.full((1, 1, 5), tau_bg), logits), 1).softmax(1)
-    # The equality case still belongs to background. Previously selected crops
-    # retain their owner, with confidence renormalized against the new logit.
+    # The equality case still belongs to background. The gate changes only support.
     assert (relaxed > 0).tolist() == [[[True, True, True, True, False], [False] * 5]]
-    torch.testing.assert_close(relaxed[:, 0, :4], expected[:, 1, :4])
+    torch.testing.assert_close(relaxed[:, 0, :4], probs[:, 1, :4])
+    torch.testing.assert_close(relaxed[..., :3], member[..., :3], rtol=0, atol=0)
+
+
+def test_relaxed_ownership_keeps_duplicate_selection_priority():
+    logits = torch.tensor([[[0.0, 3.0], [-10.0, 2.4]]])
+    boxes = torch.tensor([[[0.0, 0.0, 1.0, 1.0]] * 2])
+    subjects = torch.tensor([[True, True]])
+    weights = exclusive_membership(logits, subjects, boxes=boxes, tau_bg=-2.0)
+    assert (weights > 0).tolist() == [[[True, False], [False, False]]]
+    assert weights[0, 0, 0] == pytest.approx(1 / (2 + math.exp(-10)))
 
 
 def test_crop_posterior_uses_map_even_below_half_and_masks_padding():
@@ -1428,6 +1437,7 @@ def test_calibration_freezes_full_scoring_config_and_retrieves_selected(
     saved_pipeline, tmp_path
 ):
     cfg, data, _ = saved_pipeline
+    cfg["retrieval"]["tau_bg"] = -2.0
     paths = []
     for name, beta in (("zero", 0.0), ("tuned", 0.4)):
         cfg["retrieval"]["coarse_beta"] = beta
@@ -1452,6 +1462,13 @@ def test_calibration_freezes_full_scoring_config_and_retrieves_selected(
     best = max(rows, key=lambda row: row["checkpoint_score"])
     expected = torch.load(root / "selected/val/rankings.pt", weights_only=True)
     assert expected["score_config"]["coarse_beta"] == best["coarse_beta"]
+    assert expected["score_config"]["ownership_background_logit"] == 0.0
+    assert selected["selected_retrieval"]["tau_bg"] == -2.0
+    assert selected["selected_ownership_background_logit"] == 0.0
+    old_selection = copy.deepcopy(selected)
+    del old_selection["selected_ownership_background_logit"]
+    with pytest.raises(ValueError, match="validation used different ownership weights"):
+        retrieve.retrieve(old_selection)
     assert (
         selected["selected_retrieval"]["fine_coarse_weight"]
         == best["fine_coarse_weight"]

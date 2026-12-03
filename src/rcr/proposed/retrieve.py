@@ -28,6 +28,7 @@ from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
 from rcr.proposed.contracts import (
     DEFAULT_TAU_BG,
     FIXED_FINE_KEYS,
+    OWNERSHIP_BACKGROUND_LOGIT,
     SELECTED_RETRIEVAL_KEYS,
     validate_checkpoint_contract,
 )
@@ -113,6 +114,15 @@ def retrieve(
     ):
         raise ValueError(
             "retrieval settings changed since val selection; rerun the sweep"
+        )
+    if (
+        selected is not None
+        and cfg.get("selected_ownership_background_logit", selected["tau_bg"])
+        != OWNERSHIP_BACKGROUND_LOGIT
+    ):
+        raise ValueError(
+            "validation used different ownership weights; retrieve validation "
+            "again and recalibrate before using the selected config"
         )
     if (
         selected is not None
