@@ -134,6 +134,7 @@ def prepare_visual_batch(
     identity_crops=(),
     identity_sampling=None,
     hard_identity_image_ids=None,
+    load_weak_grounding: bool = True,
     fafa_pooling: str | None = None,
     defer_native_targets: bool = False,
     load_target_context: bool = True,
@@ -371,6 +372,10 @@ def prepare_visual_batch(
         ),
         "positive_mask": positive_mask,
     }
+    if load_weak_grounding and getattr(cache, "body_head", False):
+        batch["grounding_disjoint_heads"] = supervision.disjoint_head_mask(
+            samples, grounding_targets
+        )
     if load_target_context:
         batch["target_scene"] = (
             t_scene
@@ -462,6 +467,7 @@ def build_batch(
     identity_crops=(),
     identity_sampling=None,
     hard_identity_image_ids=None,
+    load_weak_grounding: bool = True,
     text_cache: QueryTextCache | None = None,
     fafa_pooling: str | None = None,
     defer_native_targets: bool = False,
@@ -486,6 +492,7 @@ def build_batch(
             identity_crops=identity_crops,
             identity_sampling=identity_sampling,
             hard_identity_image_ids=hard_identity_image_ids,
+            load_weak_grounding=load_weak_grounding,
             fafa_pooling=fafa_pooling,
             defer_native_targets=defer_native_targets,
             load_target_context=load_target_context,

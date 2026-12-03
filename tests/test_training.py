@@ -360,6 +360,69 @@ def test_bulk_supervision_preserves_member_labels_and_vocabulary_order(empty):
         assert vocabulary == {"B": 0, "A": 1, "C": 2, "D": 3}
 
 
+def test_disjoint_heads_use_every_annotated_group_member_and_reference_crop_order():
+    heads = [
+        {"identity_id": identity, "x": x, "y": 0, "width": 4, "height": 4}
+        for identity, x in [("A", 0), ("B", 10), ("A", 20)]
+    ]
+    data = SimpleNamespace(
+        gallery_ids=["q"],
+        images_by_id={"q": {"path": "train/q.jpg"}},
+        gt_head_boxes_by_image={"q": heads},
+    )
+    # The first head touches A at an edge; the next two overlap B and A.
+    item = {
+        "head_boxes_pixel": torch.tensor(
+            [[4, 0, 6, 3], [13, 0, 16, 3], [23, 0, 26, 3], [0, 0, 0, 0]]
+        ),
+        "head_valid": torch.tensor([True, True, True, False]),
+    }
+    cache = SimpleNamespace(by_id={"q": 0}, load_geometry=lambda _: item)
+    supervision = TrainSupervision(data, cache)
+    sample = {
+        "query_image_id": "q",
+        "subjects": [
+            {"identity_ids": ["A", "B"]},
+            {"identity_ids": ["A"]},
+            {"identity_ids": ["A", "missing"]},
+        ],
+    }
+    assert supervision.disjoint_head_mask([sample], torch.zeros(1, 3, 5)).tolist() == [
+        [
+            [True, False, False, False, False],
+            [True, True, False, False, False],
+            [False, False, False, False, False],
+        ]
+    ]
+
+
+def test_weak_grounding_gradients_preserve_known_labels_and_ignore_padding(
+    objective_batch, monkeypatch
+):
+    model, batch = objective_batch
+    logits = torch.zeros(1, 3, 6, requires_grad=True)
+    targets = torch.zeros_like(logits)
+    targets[0, [0, 2], 0] = 1
+    batch.update(
+        grounding_targets=targets,
+        query_person_mask=torch.tensor([[True, True, True, True, True, False]]),
+        query_identity_labels=torch.tensor([[0, 1, -1, -1, -1, -1]]),
+        subject_mask=torch.tensor([[True, True, False]]),
+        grounding_disjoint_heads=torch.tensor(
+            [True, True, True, True, False, True]
+        ).expand_as(targets),
+    )
+    monkeypatch.setattr(
+        model, "encode_grounded_identity", lambda *a, **kw: (logits, logits)
+    )
+    loss, _ = compute_loss(model, batch, (2, 2), **_only_loss("grounding"))
+    loss.backward()
+    assert loss.item() == pytest.approx(1.2 * math.log(2))
+    expected = torch.zeros_like(logits)
+    expected[0, 0] = torch.tensor([-0.25, 0.25, 0.05, 0.05, 0, 0])
+    torch.testing.assert_close(logits.grad, expected)
+
+
 @pytest.mark.parametrize(
     ("warmup", "every_epochs", "evaluated_epochs"),
     [(0, 1, [1, 2, 3]), (1, 1, [1, 2, 3]), (2, 2, [2, 3])],

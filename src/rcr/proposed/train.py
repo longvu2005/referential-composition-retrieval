@@ -928,6 +928,7 @@ def _train(cfg, output, resumed):
             )
             visual_options = {
                 "supervision": supervision,
+                "load_weak_grounding": bool(epoch_loss["grounding_weight"]),
                 "identity_sampling": identity_settings if crop_mining else None,
                 "fafa_pooling": fafa_pooling,
                 "defer_native_targets": True,

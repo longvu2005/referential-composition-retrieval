@@ -85,11 +85,18 @@ center among the unassigned and unclaimed annotations. The geometric assignment
 resolves competition between these body slots. The chosen annotation supplies
 the canonical ID. Slots without a usable assignment have an unknown ID.
 
-Grounding and base identity learning use canonical IDs. Supplemental IDs for
-conservative crop mining require exactly one annotated head
-center inside the body, counting all annotations. Unknown slots are excluded
-from supervised identity and grounding labels. At retrieval time all boxes,
-head validity, membership and cross-image assignments come from model predictions.
+Grounding balances positive and negative BCE on canonical IDs within each
+Subject. For Subjects with an aligned positive and head annotations for every
+member, an unknown reference crop supplies a weak negative if its observed
+head has zero intersection area with every annotated head of that Subject.
+Each Subject adds 0.2 times the mean BCE on its weak negatives to its
+known-ID loss. An empty weak set contributes zero. The loss averages
+over supervised Subjects within each query and then over supervised queries.
+
+Identity learning uses canonical IDs. Supplemental IDs for conservative crop
+mining require exactly one annotated head center inside the body, counting all
+annotations. At retrieval time all boxes, head validity, membership and
+cross-image assignments come from model predictions.
 
 ## Retrieval and reasoning
 

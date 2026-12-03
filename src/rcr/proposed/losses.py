@@ -61,13 +61,12 @@ def loss_settings(config: dict) -> dict:
     return settings
 
 
-def grounding_loss(logits: Tensor, targets: Tensor, mask: Tensor) -> Tensor:
-    """Balance foreground/background per Subject, then Subjects and queries.
-
-    Unknown/padded crops and Subjects with no aligned positive are masked by the
-    caller. They contribute neither loss nor gradient.
-    """
-    logits = logits.float().masked_fill(~mask, 0)
+def grounding_loss(
+    logits: Tensor, targets: Tensor, mask: Tensor, weak_negative: Tensor | None = None
+) -> Tensor:
+    """Balance known labels per Subject and add a separate mean over weak negatives."""
+    supervised = mask if weak_negative is None else mask | weak_negative
+    logits = logits.float().masked_fill(~supervised, 0)
     targets = targets.float().masked_fill(~mask, 0)
     loss = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
     positive, negative = mask & targets.bool(), mask & ~targets.bool()
@@ -76,6 +75,9 @@ def grounding_loss(logits: Tensor, targets: Tensor, mask: Tensor) -> Tensor:
         loss.masked_fill(~positive, 0).sum(-1) / p.clamp_min(1)
         + loss.masked_fill(~negative, 0).sum(-1) / n.clamp_min(1)
     ) / ((p > 0).long() + (n > 0)).clamp_min(1)
+    if weak_negative is not None:
+        weak_sum = loss.masked_fill(~weak_negative, 0).sum(-1)
+        subject = subject + 0.2 * weak_sum / weak_negative.sum(-1).clamp_min(1)
     valid_subject = mask.any(-1)
     per_query = subject.sum(-1) / valid_subject.sum(-1).clamp_min(1)
     return per_query.sum() / valid_subject.any(-1).sum().clamp_min(1)
@@ -406,11 +408,14 @@ def compute_loss(
     if grounding_weight:
         subjects = batch.get("subject_mask")
         targets = batch["grounding_targets"]
-        known = batch["query_person_mask"] & (batch["query_identity_labels"] >= 0)
-        mask = known[:, None] & targets.any(-1, keepdim=True)
+        known = batch["query_identity_labels"][:, None] >= 0
+        eligible = batch["query_person_mask"][:, None] & targets.any(-1, keepdim=True)
         if subjects is not None:
-            mask = mask & subjects[:, :, None]
-        ground = grounding_loss(logits, targets, mask)
+            eligible = eligible & subjects[:, :, None]
+        weak = batch.get("grounding_disjoint_heads")
+        if weak is not None:
+            weak = weak & eligible & ~known
+        ground = grounding_loss(logits, targets, eligible & known, weak)
 
     if identity_weight:
         layout = batch.get("identity_layout")

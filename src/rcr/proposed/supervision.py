@@ -205,6 +205,7 @@ class TrainSupervision:
         self.heads = {i: data.gt_head_boxes_by_image.get(i, []) for i in allowed}
         self._ids = {}
         self._supplemental_ids = {}
+        self._disjoint_heads = {}
         self._saved_count = (0, 0)
         self._prepared = False
         self.cache_file = Path(cache_file) if cache_file is not None else None
@@ -346,6 +347,33 @@ class TrainSupervision:
             padding = 0 if max_people is None else max_people - len(ids)
             result.append([*ids, *([None] * padding)])
         return result
+
+    def disjoint_head_mask(self, samples, targets):
+        """Observed reference heads disjoint from every annotated head of a Subject."""
+        mask = torch.zeros_like(targets, dtype=torch.bool)
+        for n, sample in enumerate(samples):
+            image_id = sample["query_image_id"]
+            if image_id not in self._disjoint_heads:
+                heads = self.heads[image_id]
+                item = self.cache.load_geometry(self.cache.by_id[image_id])
+                disjoint = (
+                    head_box_iou(item["head_boxes_pixel"], _head_boxes(heads)) == 0
+                )
+                by_id = {}
+                for j, head in enumerate(heads):
+                    identity = head_identity(head)
+                    if identity is not None:
+                        by_id[identity] = (
+                            by_id.get(identity, item["head_valid"]) & disjoint[:, j]
+                        )
+                self._disjoint_heads[image_id] = by_id
+            by_id = self._disjoint_heads[image_id]
+            for s, subject in enumerate(sample["subjects"]):
+                required = set(map(str, subject["identity_ids"]))
+                if required and required <= by_id.keys():
+                    row = torch.stack([by_id[i] for i in sorted(required)]).all(0)
+                    mask[n, s, : len(row)] = row
+        return mask
 
 
 def prepare_train_supervision(cfg):
