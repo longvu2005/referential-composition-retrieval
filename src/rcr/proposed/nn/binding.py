@@ -11,7 +11,6 @@ class EvidenceBinding(nn.Module):
         self,
         dim: int,
         num_heads: int,
-        mlp_ratio: int = 2,
         geo_dim: int = 32,
         dropout: float = 0.0,
     ) -> None:
@@ -28,14 +27,6 @@ class EvidenceBinding(nn.Module):
 
         self.norm_f = nn.LayerNorm(dim)
         self.norm_p = nn.LayerNorm(dim)
-        self.norm_out = nn.LayerNorm(dim)
-
-        self.ffn = nn.Sequential(
-            nn.Linear(dim, dim * mlp_ratio),
-            nn.Sequential(nn.GELU(), nn.Dropout(dropout)),
-            nn.Linear(dim * mlp_ratio, dim),
-            nn.Dropout(dropout),
-        )
         self.geo = nn.Sequential(
             nn.Linear(4, geo_dim),
             nn.ReLU(),
@@ -81,17 +72,39 @@ class EvidenceBinding(nn.Module):
         if persons.shape[1] == 0:
             return persons
 
+        return self.read_scene(persons, scene, self._geo_bias(boxes, patch_hw))
+
+    def read_scene(self, persons: Tensor, scene: Tensor, bias: Tensor) -> Tensor:
         # Geometry offsets can overflow FP16 attention; compute this region in FP32.
         with torch.autocast(persons.device.type, enabled=False):
             update, _ = self.person_attn(
                 persons.float(),
                 scene.float(),
                 scene.float(),
-                attn_mask=self._geo_bias(boxes, patch_hw),
+                attn_mask=bias,
                 need_weights=False,
             )
-        persons = self.norm_p(persons + self.dropout(update))
-        return self.norm_out(persons + self.ffn(persons))
+        return self.norm_p(persons + self.dropout(update))
+
+    def local_patch_bias(self, boxes: Tensor, patch_hw: tuple[int, int]) -> Tensor:
+        """Geometric bias within the footprint of each box and its one-patch ring."""
+        height, width = patch_hw
+        cells = torch.arange(height * width, device=boxes.device)
+        cols, rows = cells % width, cells // width
+        low, high = boxes.float().clamp(0, 1).split(2, dim=-1)
+        high = torch.maximum(low, high)  # Empty/padded boxes still have finite support.
+        xmin, ymin = low.unbind(-1)
+        xmax, ymax = high.unbind(-1)
+        local = (
+            (cols >= (xmin * width).floor()[..., None] - 1)
+            & (cols <= (xmax * width).ceil()[..., None])
+            & (rows >= (ymin * height).floor()[..., None] - 1)
+            & (rows <= (ymax * height).ceil()[..., None])
+        )
+        bias = self._geo_bias(boxes, patch_hw).unflatten(
+            0, (len(boxes), self.num_heads)
+        )
+        return bias.masked_fill(~local[:, None], -torch.inf)
 
     def _geo_bias(self, boxes: Tensor, patch_hw: tuple[int, int]) -> Tensor:
         """Return additive geometry bias [B*H, K, P] for normalized xyxy boxes."""

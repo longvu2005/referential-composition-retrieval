@@ -180,7 +180,7 @@ class RCRModel(nn.Module):
         self.binding_log_scale = nn.Parameter(
             torch.tensor(math.log(math.expm1(1.0))), requires_grad=False
         )
-        binding = EvidenceBinding(dim, num_heads, mlp_ratio, geo_dim, dropout)
+        binding = EvidenceBinding(dim, num_heads, geo_dim, dropout)
         self.grounding = SubjectGrounding(binding, dim)
         self.reasoning_binding = binding if shared_binding else deepcopy(binding)
         self.composition = StructuredComposition(
@@ -190,7 +190,7 @@ class RCRModel(nn.Module):
             mlp_ratio,
             dropout,
         )
-        self.target_builder = TargetPersonBuilder(dim)
+        self.target_builder = TargetPersonBuilder(dim, mlp_ratio, dropout)
         self.reasoner = FineReasoner(dim, num_heads, mlp_ratio, dropout)
         self.null_person = nn.Parameter(torch.zeros(dim))
         self.context_token_output = nn.Linear(native_input_dim, dim, bias=False)
@@ -374,10 +374,7 @@ class RCRModel(nn.Module):
             subjects,
             query_person_mask,
             query_boxes,
-            background_logit=self.fine_matching["background_logit"],
-            selection_threshold=self.fine_matching["selection_threshold"],
             duplicate_iou=self.fine_matching["duplicate_iou"],
-            owner_mode=self.fine_matching["owner_mode"],
         )
         reference, mask, prior, condition = self._encode_condition(
             semantic,
@@ -412,21 +409,18 @@ class RCRModel(nn.Module):
         subject_token_mask,
         subject_ids,
     ):
-        member_logits = torch.logit(membership.clamp(1e-6, 1 - 1e-6)).masked_fill(
-            membership == 0, -torch.inf
-        )
         reference = self.composition(
             change,
             semantic,
-            member_logits,
+            membership,
             subject_pos,
             change_mask,
             subjects,
             subject_token_mask,
             subject_ids,
         )
-        mask = composed_query_mask(change, member_logits, change_mask, subjects)
-        prior = reference_key_bias(change, member_logits, change_mask, subjects)
+        mask = composed_query_mask(change, membership, change_mask, subjects)
+        prior = reference_key_bias(change, membership, change_mask, subjects)
         mentions = subject_token_mask
         if mentions is None:
             positions = torch.arange(change.shape[1], device=change.device)

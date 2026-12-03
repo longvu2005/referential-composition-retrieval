@@ -417,9 +417,10 @@ def test_weak_grounding_gradients_preserve_known_labels_and_ignore_padding(
     )
     loss, _ = compute_loss(model, batch, (2, 2), **_only_loss("grounding"))
     loss.backward()
-    assert loss.item() == pytest.approx(1.2 * math.log(2))
+    assert loss.item() == pytest.approx(1.2 * math.log(3))
     expected = torch.zeros_like(logits)
-    expected[0, 0] = torch.tensor([-0.25, 0.25, 0.05, 0.05, 0, 0])
+    expected[0, 0] = torch.tensor([-1 / 3, 1 / 6, 1 / 30, 1 / 30, 0, 0])
+    expected[0, 1] = torch.tensor([1 / 6, 1 / 6, 1 / 30, 1 / 30, 0, 0])
     torch.testing.assert_close(logits.grad, expected)
 
 
@@ -435,7 +436,6 @@ def test_training_warmup_and_validation_selected_checkpoint(
     cfg["evaluation"]["every_epochs"] = every_epochs
     cfg["train"]["identity_sampling"]["max_crops"] = 0
     cfg["retrieval"]["context_weight"] = 0.23
-    cfg["model"]["fine_matching"]["owner_mode"] = "crop_log_softmax"
     data = training.load_rcr_data()
     query = data.samples_by_id["train"]
     query["case_type"] = "DUAL"
@@ -456,7 +456,7 @@ def test_training_warmup_and_validation_selected_checkpoint(
         weights.append(settings)
         native_tokens.append("fafa_targets" in batch)
         assert batch["grounding_targets"].flatten().tolist() == [1.0, 0.0]
-        assert model.fine_matching["owner_mode"] == "crop_log_softmax"
+        assert model.fine_matching == cfg["model"]["fine_matching"]
         return compute(model, batch, *args, **settings)
 
     monkeypatch.setattr(training, "compute_loss", observe)
@@ -504,7 +504,7 @@ def test_training_warmup_and_validation_selected_checkpoint(
     assert saved["config"]["retrieval"]["context_weight"] == 0.23
     selected = yaml.safe_load((checkpoint.parent / "selected.yaml").read_text())
     for config in (saved["config"], last["config"], selected):
-        assert config["model"]["fine_matching"]["owner_mode"] == "crop_log_softmax"
+        assert config["model"]["fine_matching"] == cfg["model"]["fine_matching"]
     assert saved["scene_cache_id"] == cache.scene_cache_id
     assert saved["detection_cache_id"] == cache.detection_cache_id
     assert saved["state_supervised_pairs"] > 0
@@ -532,7 +532,7 @@ def test_each_objective_trains_its_intended_modules(objective_batch, component):
         assert _has_gradient(model.grounding.binding)
     elif component == "coarse":
         # With a single query person, normalized weighting can give zero gradient.
-        assert model.grounding.binding.norm_out.weight.grad is not None
+        assert model.grounding.binding.norm_p.weight.grad is not None
     else:
         assert all(p.grad is None for p in model.grounding.binding.parameters())
     if component == "context":
@@ -735,23 +735,23 @@ def test_training_enables_identity_crop_mining_after_warmup(
     data = training.load_rcr_data(None)
     data.gt_head_boxes_by_image["n"][0]["identity_id"] = "p2"
     build, evaluate = training.build_batch, training._evaluate
-    mining, backgrounds = [], []
+    mining, matching = [], []
 
     def observe_batch(*args, **kwargs):
         mining.append(kwargs["identity_sampling"] is not None)
         return build(*args, **kwargs)
 
     def observe_evaluate(*args, **kwargs):
-        backgrounds.append(args[6].fine_matching["background_logit"])
+        matching.append(args[6].fine_matching.copy())
         return evaluate(*args, **kwargs)
 
     monkeypatch.setattr(training, "build_batch", observe_batch)
     monkeypatch.setattr(training, "_evaluate", observe_evaluate)
     checkpoint = training.train(cfg)
     assert mining == [False, True]
-    assert backgrounds == [-3.5, -3.5]
+    assert matching == [cfg["model"]["fine_matching"]] * 2
     saved = torch.load(checkpoint, weights_only=True)
-    assert saved["config"]["model"]["fine_matching"]["background_logit"] == -3.5
+    assert saved["config"]["model"]["fine_matching"] == matching[0]
     history = [
         json.loads(line)
         for line in (checkpoint.parent / "history.jsonl").read_text().splitlines()
@@ -1337,7 +1337,23 @@ def test_context_slots_replace_only_base_same_id_draws(available, top_quota):
         assert result == baseline
 
 
-def test_training_logs_replaced_and_used_context_negatives(tiny_training_run):
+@pytest.fixture
+def positive_crop_scores(monkeypatch):
+    """Exercise covered mining pairs even with a tiny, untrained selector."""
+    original = training.RCRModel.from_config
+
+    def build(*args, **kwargs):
+        model = original(*args, **kwargs)
+        with torch.no_grad():
+            model.grounding.score.bias.fill_(5)
+        return model
+
+    monkeypatch.setattr(training.RCRModel, "from_config", staticmethod(build))
+
+
+def test_training_logs_replaced_and_used_context_negatives(
+    tiny_training_run, positive_crop_scores
+):
     cfg, cache, _, _ = tiny_training_run
     data = training.load_rcr_data(None)
     for n in range(40):
@@ -1351,9 +1367,7 @@ def test_training_logs_replaced_and_used_context_negatives(tiny_training_run):
         semantic_hard_fraction=0.8,
         semantic_context_quota=2,
     )
-    cfg["model"]["fine_matching"].update(
-        selection_threshold=0.0001, background_logit=-20, identity_threshold=-1
-    )
+    cfg["model"]["fine_matching"].update(identity_threshold=-1)
     directory = training.train(cfg).parent
     pool = json.loads((directory / "hard_negatives.json").read_text())["pools"]["train"]
     assert set(pool["semantic_context"]) == set(pool["semantic"])
@@ -1780,7 +1794,7 @@ def test_partial_sampling_keeps_gt_masks_and_prefetch_mined_provenance(tiny_rank
 
 @pytest.mark.parametrize("variant", ["both", "semantic", "rejection"])
 def test_train_runs_mining_and_validation_after_warmup(
-    tiny_training_run, monkeypatch, variant
+    tiny_training_run, positive_crop_scores, monkeypatch, variant
 ):
     cfg, cache, wandb, _ = tiny_training_run
     data = training.load_rcr_data(None)
@@ -1801,9 +1815,7 @@ def test_train_runs_mining_and_validation_after_warmup(
         semantic_hard_fraction=0.5 if variant != "rejection" else 0,
         hard_fraction=0.34 if variant != "semantic" else 0,
     )
-    cfg["model"]["fine_matching"].update(
-        selection_threshold=0.0001, identity_threshold=-1
-    )
+    cfg["model"]["fine_matching"].update(identity_threshold=-1)
     rejection_weight = 0.2 if variant != "semantic" else 0
     cfg["loss"].update(
         context_rejection_weight=rejection_weight,
@@ -2651,8 +2663,6 @@ def _configure(cfg, data):
 )
 def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, fault):
     cfg, _, wandb_run, _ = tiny_training_run
-    if fault == "before_joint_step":
-        cfg["model"]["fine_matching"]["owner_mode"] = "crop_log_softmax"
     data = training.load_rcr_data(None)
     _configure(cfg, data)
     monkeypatch.setattr(torch.amp, "GradScaler", _Scaler, raising=False)
@@ -3156,7 +3166,7 @@ with MonkeyPatch.context() as patch:
     cfg['train']['amp'] = device == 'cuda'
     cfg['train']['context_batch_size'] = 1
     cfg['model']['fine_matching'].update(
-        selection_threshold=0.001, identity_threshold=-1,
+        identity_threshold=-1,
     )
     cfg['wandb']['enabled'] = False
     if phase == 'pause':
@@ -3332,3 +3342,45 @@ def test_public_resume_verifies_best_checkpoint_without_replacing_global_best(
         stream.write(b"changed")
     with pytest.raises(ValueError, match="best.pt changed"):
         training.train(saved_config, resume="auto")
+
+
+def test_partial_owner_labels_keep_other_subjects_and_background_possible():
+    from rcr.proposed.losses import grounding_loss
+
+    # One weak crop excludes S1, the other has no evidence at all.
+    logits = torch.tensor([[[2.0, 0.0], [1.0, 0.0]]], requires_grad=True)
+    known = torch.zeros(1, 2, dtype=torch.bool)
+    valid = torch.ones_like(known)
+    excluded = torch.tensor([[[True, False], [False, False]]])
+    loss = grounding_loss(
+        logits, torch.zeros_like(logits), known, None, valid, excluded
+    )
+    expected = 0.2 * (
+        math.log(1 + math.exp(1) + math.exp(2)) - math.log(1 + math.exp(1))
+    )
+    assert loss.item() == pytest.approx(expected)
+    loss.backward()
+    assert logits.grad[0, 0, 0] > 0 and logits.grad[0, 1, 0] < 0
+    assert logits.grad[..., 1].count_nonzero() == 0
+
+    # A near-certain excluded role must retain a finite corrective gradient.
+    extreme = torch.tensor([[[1000.0]]], requires_grad=True)
+    ones = torch.ones_like(extreme, dtype=torch.bool)
+    loss = grounding_loss(extreme, ~ones, known[:, :1], None, valid[:, :1], ones)
+    loss.backward()
+    assert loss.item() == pytest.approx(200)
+    assert extreme.grad.item() == pytest.approx(0.2)
+
+
+def test_grounding_known_crops_are_class_balanced_within_each_query():
+    from rcr.proposed.losses import grounding_loss
+
+    logits = torch.tensor([[[2.0, 2.0, -0.5]], [[0.0, 0.0, 0.0]]], requires_grad=True)
+    targets = torch.tensor([[[True, True, False]], [[False, False, False]]])
+    known = torch.tensor([[True, True, True], [False, False, False]])
+    loss = grounding_loss(logits, targets, known, None, torch.ones_like(known))
+    assert loss.item() == pytest.approx(
+        (math.log1p(math.exp(-2)) + math.log1p(math.exp(-0.5))) / 2
+    )
+    loss.backward()
+    assert logits.grad[1].count_nonzero() == 0

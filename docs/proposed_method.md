@@ -40,31 +40,19 @@ See the [feature contracts](feature_contracts.md) for compatibility requirements
 ## Grounding and composition
 
 Grounding associates Subject descriptions with people in the reference image.
-`grounding.binding` conditions reference-image patches on each Subject
-description. Each person token attends to those patches, and the grounding head
-scores the resulting token. The grounding loss supervises these logits, and
-the coarse identity loss uses their sigmoid values to weight query detections.
+The source selector adds projected normalized box center and size to each
+body/head crop token. The crop attends directly to the words of a single
+Subject description, then reads scene patches intersecting its box and one
+adjacent patch ring, with geometric attention bias and residual normalization.
+A linear head produces one logit per Subject and crop. The target reasoner
+continues to read the scene conditioned on the composed query.
 
-For each valid crop, a softmax across active Subjects and background sets its
-confidence `1 - P(background)`. Selection requires confidence at least
-`model.fine_matching.selection_threshold` and an active Subject with a raw
-logit strictly above `model.fine_matching.background_logit`. BPJDet has
-already suppressed duplicate slots. The winning Subject receives that crop's
-full confidence as detached membership.
-
-The fixed `crop_log_softmax` owner rule uses
-
-```text
-owner_score(s, i) = logit(s, i) - logsumexp_j(logit(s, j))
-```
-
-The sum runs over all valid crops `j` in the same query image before selection.
-The winner maximizes this score among active Subjects whose raw logit for `i`
-exceeds `background_logit`. Ties use the higher raw logit, then the existing
-Subject order. With a single valid crop, the rule uses the raw-logit tie break.
-Each selected crop has one owner and each
-Subject may contain several people. Composition combines these memberships
-with Subject roles and the requested change.
+For each valid crop, normalize over active Subjects and a background logit of
+zero. Coarse training, retrieval and mining pool with these soft probabilities.
+Fine matching assigns the crop to its highest-probability owner and uses the
+winning Subject's own probability as detached membership. Background wins ties,
+then Subject order resolves foreground ties. Several crops may belong to one
+Subject and a Subject may have no selected crop.
 
 Membership and identity matching use predicted evidence at inference. Ground
 truth annotations provide training supervision and evaluation labels.
@@ -85,13 +73,13 @@ center among the unassigned and unclaimed annotations. The geometric assignment
 resolves competition between these body slots. The chosen annotation supplies
 the canonical ID. Slots without a usable assignment have an unknown ID.
 
-Grounding balances positive and negative BCE on canonical IDs within each
-Subject. For Subjects with an aligned positive and head annotations for every
-member, an unknown reference crop supplies a weak negative if its observed
-head has zero intersection area with every annotated head of that Subject.
-Each Subject adds 0.2 times the mean BCE on its weak negatives to its
-known-ID loss. An empty weak set contributes zero. The loss averages
-over supervised Subjects within each query and then over supervised queries.
+Known crop IDs supervise the owner's negative log probability, including
+background for known IDs outside all requested Subjects. Average first within
+each represented class, then across those classes in the query. For an unknown
+crop, the observed disjoint-head evidence can exclude a subset D of Subjects.
+Its weak loss is -log(1 - sum of owner probabilities over D). Add 0.2 times
+the mean over weakly labelled crops, then average over supervised queries.
+Crops with neither known ID nor an exclusion contribute no grounding loss.
 
 Identity learning uses canonical IDs. Supplemental IDs for conservative crop
 mining require exactly one annotated head center inside the body, counting all
@@ -148,8 +136,9 @@ X = LN_inject(R + Dropout([0_CLS, 0_text, {o_ik}]))
 ```
 
 `reasoning_binding` conditions target patches on the composed query and
-produces `e_k` once per aligned reference detection. The model routes the
-result into the Subject-person slots.
+produces one attended vector per aligned reference detection. The target
+builder applies the residual FFN and LayerNorm to obtain `e_k` before its
+evidence and box projections. The result is routed into the Subject-person slots.
 
 For each matched reference crop `k`, its owning Subject `s` supplies the
 cached, text-conditioned FAFA query `q_sk`. Let `u_jl` be native body token
@@ -229,7 +218,8 @@ H(q,t) = where(matched.any_over_Subject_and_person, h_cls, 0).float()
 ```
 
 Both attention rounds share parameters, normalization and bias `A`; the FFN
-runs once afterward. Only CLS produces a scalar. `A` uses `query.prior` for
+runs once afterward. Only CLS produces a scalar. The scalar MLP runs in FP32 so opposite-signed
+pairwise gradients accumulate consistently across context chunks. `A` uses `query.prior` for
 reference keys, zero for valid pair keys, and `-inf` for masked keys. Matched
 person-to-person edges additionally receive a per-head directed geometry bias:
 

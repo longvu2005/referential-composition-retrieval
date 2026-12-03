@@ -47,15 +47,15 @@ See the [cache guide](detection_cache.md) for construction and reuse.
 Checkpoints bind the model architecture, effective settings, encoder metadata
 and source cache identities. Retrieval restores the trained matching and pooling
 settings. Validation-selected scoring coefficients are frozen for test together
-with the checkpoint and validation fingerprints. Matching records the Subject
-owner mode, fixed to `crop_log_softmax` for the main architecture.
+with the checkpoint and validation fingerprints. The selector assigns each crop to its most
+probable Subject or background.
 The text checkpoint records the learned projection and text policy. With LoRA
 enabled it also records the adapter settings and weights. Retrieval uses the
 checkpoint's text settings, pinned CLIP base weights and sibling `tokenizer/`
 files.
 
-Checkpoint architecture `fafa-aligned-pair-cls-v10` records the native body
-dimension and the weights that project its top-k mean into context space.
+Checkpoint architecture `fafa-aligned-pair-cls-v11` records the crop-to-text selector,
+the native body dimension and the weights that project its top-k mean into context space.
 Retrieval checks dimensions and cache identities before loading the weights.
 Train a fresh checkpoint with the existing compatible feature caches. Earlier
 checkpoints require the source revision that trained their context weights.

@@ -26,7 +26,6 @@ from rcr.proposed.cache.build import (
 from rcr.proposed.cache.native import checkpoint_native_metadata
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
 from rcr.proposed.contracts import (
-    DEFAULT_OWNER_MODE,
     FIXED_FINE_KEYS,
     SELECTED_RETRIEVAL_KEYS,
     validate_checkpoint_contract,
@@ -84,8 +83,6 @@ def retrieve(
     validate_text_encoder_state(checkpoint["text_encoder"], model_cfg["text_lora"])
     model_cfg["fine_matching"] = matching_settings(model_cfg.get("fine_matching"))
     model_state = checkpoint["model"]
-    background = model_cfg["fine_matching"]["background_logit"]
-    trained_owner_mode = model_cfg["fine_matching"]["owner_mode"]
     settings = retrieval_settings(
         cfg["retrieval"], model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
     )
@@ -114,16 +111,12 @@ def retrieve(
         raise ValueError(
             "retrieval settings changed since val selection; rerun the sweep"
         )
-    if selected is not None and cfg.get("selected_background_logit", 0.0) != background:
-        raise ValueError("background changed since val selection; rerun val retrieval")
-    if selected is not None:
-        selected_matching = cfg.get("model", {}).get("fine_matching") or {}
-        selected_owner_mode = selected_matching.get(
-            "owner_mode",
-            DEFAULT_OWNER_MODE,
-        )
-        if selected_owner_mode != trained_owner_mode:
-            raise ValueError("owner mode differs from validation selection")
+    if (
+        selected is not None
+        and matching_settings(cfg["model"].get("fine_matching"))
+        != model_cfg["fine_matching"]
+    ):
+        raise ValueError("matching settings differ from validation selection")
     check_clip_config(train_cfg)
     check_clip_config(cfg)
     if checkpoint.get("representation", "shared_person") != "shared_person":

@@ -31,7 +31,6 @@ from rcr.proposed.contracts import (
     CALIBRATION_PARAMETERS,
     SELECTED_RETRIEVAL_KEYS,
 )
-from rcr.proposed.matching import matching_settings
 from rcr.proposed.ranking import normalize_fusion_rows
 from rcr.proposed.replay import replay_rankings, validate_artifact
 from rcr.proposed.scores import linear_score_components
@@ -70,7 +69,7 @@ def calibrate_rankings(
     if output["provenance"].get("fine_score_ablation"):
         raise ValueError(
             "calibration requires the checkpoint pooling, fine score mode and "
-            "owner mode; use the official validation export"
+            "crop assignments; use the official validation export"
         )
     if (
         output["sample_ids"] != [row["sample_id"] for row in split_samples(data, "val")]
@@ -213,10 +212,13 @@ def save_selection(
     selected["selected_retrieval"] = {
         key: selected["retrieval"][key] for key in SELECTED_RETRIEVAL_KEYS
     }
-    selected["model"]["fine_matching"] = matching_settings(output["fine_matching"])
-    selected["selected_background_logit"] = selected["model"]["fine_matching"][
-        "background_logit"
-    ]
+    # Replay works on saved scores. Carry historical matching metadata verbatim
+    # so selected YAML for an older checkpoint is usable with its source revision.
+    selected["model"]["fine_matching"] = dict(output["fine_matching"])
+    if "background_logit" in output["fine_matching"]:
+        selected["selected_background_logit"] = output["fine_matching"][
+            "background_logit"
+        ]
     metadata = {
         **provenance,
         "config": selected,
@@ -277,9 +279,7 @@ def _load_candidate(path: Path) -> dict:
             "embedded provenance disagrees with the saved scoring contract"
         )
     # Matching settings remain checkpoint-authoritative.
-    cfg.setdefault("model", {})["fine_matching"] = matching_settings(
-        source["fine_matching"]
-    )
+    cfg.setdefault("model", {})["fine_matching"] = dict(source["fine_matching"])
     return {
         "path": path,
         "source": source,

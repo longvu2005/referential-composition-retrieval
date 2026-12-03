@@ -29,8 +29,16 @@ def context_flags(query):
 class TargetPersonBuilder(nn.Module):
     """Project contextual evidence and center/size geometry before injection."""
 
-    def __init__(self, dim: int) -> None:
+    def __init__(self, dim: int, mlp_ratio: int = 2, dropout: float = 0.0) -> None:
         super().__init__()
+        self.norm_out = nn.LayerNorm(dim)
+
+        self.ffn = nn.Sequential(
+            nn.Linear(dim, dim * mlp_ratio),
+            nn.Sequential(nn.GELU(), nn.Dropout(dropout)),
+            nn.Linear(dim * mlp_ratio, dim),
+            nn.Dropout(dropout),
+        )
         self.evidence_proj = nn.Linear(dim, dim)
         self.box_proj = nn.Linear(4, dim)
         self.norm = nn.LayerNorm(dim)
@@ -41,6 +49,7 @@ class TargetPersonBuilder(nn.Module):
             geometry = torch.stack(
                 ((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1), dim=-1
             )
+        evidence = self.norm_out(evidence + self.ffn(evidence))
         return self.norm(self.evidence_proj(evidence) + self.box_proj(geometry))
 
 
@@ -202,7 +211,10 @@ class FineReasoner(nn.Module):
                 )
                 tokens = self.norm_self(tokens + self.dropout(update))
         tokens = self.norm_out(tokens + self.ffn(tokens))
-        score = self.score(tokens[:, 0]).squeeze(-1).float()
+        # Pairwise positive/negative gradients can nearly cancel at the readout.
+        # Accumulate them in FP32 for dense and chunked context training alike.
+        with torch.autocast(tokens.device.type, enabled=False):
+            score = self.score(tokens[:, 0].float()).squeeze(-1)
         # Partial coverage keeps the complete CLS score; no match is exactly zero.
         return torch.where(matched.flatten(1).any(-1), score, torch.zeros_like(score))
 

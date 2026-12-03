@@ -151,8 +151,12 @@ def objective_batch():
         state_dim=4,
         num_heads=2,
         native_input_dim=cache.native.dim,
-        fine_matching={"selection_threshold": 0.0001, "identity_threshold": -1.0},
+        fine_matching={"identity_threshold": -1.0},
     ).eval()
+    with torch.no_grad():
+        model.grounding.score.bias.fill_(
+            5
+        )  # Exercise a matched crop in objective tests.
     batch = build_batch(
         [_sample("train", "q", "a")],
         [["a", "n", "va"]],

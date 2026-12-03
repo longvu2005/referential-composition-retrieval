@@ -52,9 +52,6 @@ model:
   mlp_ratio: 2
   geo_dim: 32
   fine_matching:
-    owner_mode: crop_log_softmax
-    background_logit: -3.5
-    selection_threshold: 0.5
     identity_threshold: 0.2
     missing_penalty: 1.1
     duplicate_iou: 1.0  # Slots are already deduplicated using body and head evidence.
@@ -106,9 +103,9 @@ loss:
 retrieval:
   pooling: subject_mean
   fine_score_mode: linear
-  coverage_weight: 0.04
-  context_weight: 0.025
-  fine_coarse_weight: 0.10
+  coverage_weight: 0.06
+  context_weight: 0.05
+  fine_coarse_weight: 0.11
   coarse_beta: 1.16
   top_m: 500
   fine_batch_size: 64

@@ -11,6 +11,7 @@ from rcr.common.tensor_checks import check_tensor, checked
 from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.cache.store import SceneTargetBatch
 from rcr.proposed.identity import identity_similarity, select_identity_observations
+from rcr.proposed.matching import ownership_log_probs
 from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
@@ -62,25 +63,43 @@ def loss_settings(config: dict) -> dict:
 
 
 def grounding_loss(
-    logits: Tensor, targets: Tensor, mask: Tensor, weak_negative: Tensor | None = None
+    logits: Tensor,
+    targets: Tensor,
+    known: Tensor,
+    subjects: Tensor | None,
+    person_mask: Tensor,
+    weak_negative: Tensor | None = None,
 ) -> Tensor:
-    """Balance known labels per Subject and add a separate mean over weak negatives."""
-    supervised = mask if weak_negative is None else mask | weak_negative
-    logits = logits.float().masked_fill(~supervised, 0)
-    targets = targets.float().masked_fill(~mask, 0)
-    loss = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
-    positive, negative = mask & targets.bool(), mask & ~targets.bool()
-    p, n = positive.sum(-1), negative.sum(-1)
-    subject = (
-        loss.masked_fill(~positive, 0).sum(-1) / p.clamp_min(1)
-        + loss.masked_fill(~negative, 0).sum(-1) / n.clamp_min(1)
-    ) / ((p > 0).long() + (n > 0)).clamp_min(1)
+    """Owner NLL balanced over represented known classes within each query."""
+    log_prob = ownership_log_probs(logits, subjects, person_mask)
+    known = known & person_mask
+    positive = targets.bool()
+    if subjects is not None:
+        positive = positive & subjects[:, :, None]
+    check_tensor(
+        ~((positive.sum(1) > 1) & known).any(),
+        "a known crop cannot belong to multiple Subjects",
+    )
+    labels = (
+        torch.cat((~positive.any(1, keepdim=True), positive), dim=1) & known[:, None]
+    )
+    counts = labels.sum(-1)
+    per_class = -log_prob.masked_fill(~labels, 0).sum(-1) / counts.clamp_min(1)
+    per_query = per_class.sum(1) / (counts > 0).sum(1).clamp_min(1)
+    active = known.any(1)
     if weak_negative is not None:
-        weak_sum = loss.masked_fill(~weak_negative, 0).sum(-1)
-        subject = subject + 0.2 * weak_sum / weak_negative.sum(-1).clamp_min(1)
-    valid_subject = mask.any(-1)
-    per_query = subject.sum(-1) / valid_subject.sum(-1).clamp_min(1)
-    return per_query.sum() / valid_subject.any(-1).sum().clamp_min(1)
+        excluded = weak_negative.bool() & (person_mask & ~known)[:, None]
+        if subjects is not None:
+            excluded = excluded & subjects[:, :, None]
+        weak = excluded.any(1)
+        # Background is always allowed. Log-space marginalization also works
+        # when a very confident excluded role has rounded probability one.
+        allowed_roles = log_prob[:, 1:].masked_fill(excluded, -torch.inf)
+        allowed = torch.cat((log_prob[:, :1], allowed_roles), dim=1)
+        weak_nll = -allowed.logsumexp(1).masked_fill(~weak, 0)
+        per_query = per_query + 0.2 * weak_nll.sum(1) / weak.sum(1).clamp_min(1)
+        active = active | weak.any(1)
+    return per_query.sum() / active.sum().clamp_min(1)
 
 
 def identity_loss(
@@ -406,16 +425,14 @@ def compute_loss(
             )
 
     if grounding_weight:
-        subjects = batch.get("subject_mask")
-        targets = batch["grounding_targets"]
-        known = batch["query_identity_labels"][:, None] >= 0
-        eligible = batch["query_person_mask"][:, None] & targets.any(-1, keepdim=True)
-        if subjects is not None:
-            eligible = eligible & subjects[:, :, None]
-        weak = batch.get("grounding_disjoint_heads")
-        if weak is not None:
-            weak = weak & eligible & ~known
-        ground = grounding_loss(logits, targets, eligible & known, weak)
+        ground = grounding_loss(
+            logits,
+            batch["grounding_targets"],
+            batch["query_identity_labels"] >= 0,
+            batch.get("subject_mask"),
+            batch["query_person_mask"],
+            batch.get("grounding_disjoint_heads"),
+        )
 
     if identity_weight:
         layout = batch.get("identity_layout")

@@ -908,7 +908,9 @@ def test_rejection_mining_reuses_matching_and_loads_only_wrong_id_scenes(
     cache, model, text, samples, settings = tiny_ranker
     model.to(device)
     text.to(device)
-    model.fine_matching.update(selection_threshold=0.0001, identity_threshold=-1.0)
+    model.fine_matching.update(identity_threshold=-1.0)
+    with torch.no_grad():
+        model.grounding.score.bias.fill_(5)
     scenes, natives, matched, reasoned = [], [], [], []
     native_targets, match_target = cache.native_targets, model.match_target
 

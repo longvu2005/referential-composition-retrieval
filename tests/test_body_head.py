@@ -255,8 +255,6 @@ def body_head_run(tiny_training_run, monkeypatch):
     cfg["train"].update(epochs=3, context_warmup_epochs=1)
     cfg["model"]["fine_matching"].update(
         duplicate_iou=1.0,
-        selection_threshold=0.0001,
-        background_logit=-20,
         identity_threshold=-1,
     )
     cfg["candidate_ks"] = [1]

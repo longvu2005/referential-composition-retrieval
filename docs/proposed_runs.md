@@ -2,7 +2,7 @@
 
 ## Training schedule
 
-The proposed model uses native FAFA person tokens, `crop_log_softmax` ownership,
+The proposed model uses native FAFA person tokens, per-crop categorical Subject ownership,
 partial one-to-one Hungarian assignment, `subject_mean` FDA pooling and linear
 B/C/H scoring. The same body/head identity metric serves coarse retrieval and
 fine assignment. The CLIP base weights are frozen. Configure its text adapters

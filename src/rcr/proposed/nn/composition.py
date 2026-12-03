@@ -7,7 +7,7 @@ from torch import Tensor, nn
 
 def composed_query_mask(
     change: Tensor,
-    grounding_logits: Tensor,
+    membership: Tensor,
     change_mask: Tensor | None = None,
     subject_mask: Tensor | None = None,
 ) -> Tensor:
@@ -19,7 +19,7 @@ def composed_query_mask(
         if change_mask is None
         else change_mask.bool()
     )
-    identities = torch.isfinite(grounding_logits)
+    identities = membership > 0
     if subject_mask is not None:
         identities = identities & subject_mask[:, :, None].bool()
     cls = torch.ones(batch, 1, device=change.device, dtype=torch.bool)
@@ -28,19 +28,19 @@ def composed_query_mask(
 
 def reference_key_bias(
     change: Tensor,
-    grounding_logits: Tensor,
+    membership: Tensor,
     change_mask: Tensor | None = None,
     subject_mask: Tensor | None = None,
 ) -> Tensor:
     """Soft membership prior aligned with [CLS, change, Subject persons]."""
     b, length = change.shape[:2]
-    prior = F.logsigmoid(grounding_logits.float())
+    prior = membership.float().log()
     if subject_mask is not None:
         prior = prior.masked_fill(~subject_mask[:, :, None], -torch.inf)
     neutral = change.new_zeros(b, 1 + length)
     bias = torch.cat((neutral, prior.flatten(1)), dim=1)
     return bias.masked_fill(
-        ~composed_query_mask(change, grounding_logits, change_mask, subject_mask),
+        ~composed_query_mask(change, membership, change_mask, subject_mask),
         -torch.inf,
     )
 
@@ -81,7 +81,7 @@ class StructuredComposition(nn.Module):
         self,
         change: Tensor,
         persons: Tensor,
-        grounding_logits: Tensor,
+        membership: Tensor,
         subject_pos: Tensor,
         change_mask: Tensor | None = None,
         subject_mask: Tensor | None = None,
@@ -90,7 +90,7 @@ class StructuredComposition(nn.Module):
     ) -> Tensor:
         """Return composed tokens [B, 1+L+S*K, D]."""
 
-        b, s, k = grounding_logits.shape
+        b, s, k = membership.shape
         d = change.shape[-1]
 
         active = (
@@ -98,8 +98,7 @@ class StructuredComposition(nn.Module):
             if subject_mask is None
             else subject_mask.bool()
         )
-        membership = grounding_logits.float().sigmoid()
-        membership = membership.masked_fill(~active[:, :, None], 0)
+        membership = membership.float().masked_fill(~active[:, :, None], 0)
         weight = membership / membership.sum(dim=-1, keepdim=True).clamp_min(1e-6)
 
         if subject_ids is None:
@@ -121,9 +120,7 @@ class StructuredComposition(nn.Module):
 
         ids = ids.reshape(b, s * k, d)
         tokens = torch.cat((self.cls.expand(b, -1, -1), change, ids), dim=1)
-        key_bias = reference_key_bias(
-            change, grounding_logits, change_mask, subject_mask
-        )
+        key_bias = reference_key_bias(change, membership, change_mask, subject_mask)
 
         n = tokens.shape[1]
         attn_mask = key_bias[:, None, :].expand(-1, n, -1)

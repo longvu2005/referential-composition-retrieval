@@ -282,80 +282,39 @@ def test_subject_mean_weights_each_role_equally():
     assert scores["subject_mean"].item() == pytest.approx((0.8 + 0.2) / 2)
 
 
-def test_crop_log_softmax_preserves_selection_and_includes_valid_duplicates():
-    logits = torch.tensor([[[4.0, 3.0, 3.0, 500.0], [3.0, 2.0, 1.0, 500.0]]])
+def test_crop_posterior_selects_one_owner_and_keeps_group_members():
+    logits = torch.tensor([[[4.0, 3.0, 3.0, 0.0, -2.0], [3.0, 2.0, 3.0, -1.0, -2.0]]])
     subjects = torch.tensor([[True, True]])
-    valid = torch.tensor([[True, True, True, False]])
-    boxes = torch.tensor(
-        [[[0, 0, 1, 1], [1, 0, 2, 1], [1, 0, 2, 1], [2, 0, 3, 1]]],
-        dtype=torch.float32,
+    probs = torch.cat((torch.zeros(1, 1, 5), logits), 1).softmax(1)
+    member = exclusive_membership(logits, subjects)
+    assert (member > 0).tolist() == [[[True, True, True, False, False], [False] * 5]]
+    torch.testing.assert_close(member[:, 0, :3], probs[:, 1, :3])
+    # A second, unrelated crop cannot change the first crop's owner.
+    torch.testing.assert_close(
+        member[..., :1], exclusive_membership(logits[..., :1], subjects)
     )
 
-    relative = exclusive_membership(
-        logits, subjects, valid, boxes, owner_mode="crop_log_softmax"
-    )
-    confidence = 1 - torch.cat((torch.zeros(1, 1, 4), logits), 1).softmax(1)[:, 0]
-    assert (relative > 0).tolist() == [[[False] * 4, [True, True, False, False]]]
-    torch.testing.assert_close(relative.sum(1)[:, :2], confidence[:, :2])
 
-
-def test_crop_log_softmax_includes_crops_rejected_by_background():
-    logits = torch.tensor([[[0.0, -0.5, -3.6], [-1.0, -1.5, -20.0]]])
-    subjects = torch.tensor([[True, True]])
-    relative = exclusive_membership(
-        logits, subjects, background_logit=-3.5, owner_mode="crop_log_softmax"
-    )
-    assert (relative > 0).tolist() == [[[False] * 3, [True, True, False]]]
-
-
-def test_crop_log_softmax_requires_raw_eligibility_and_breaks_ties():
+def test_crop_posterior_uses_map_even_below_half_and_masks_padding():
     logits = torch.tensor(
         [
-            [[4.0, 4.0, 4.0], [-3.5, -8.0, -8.0]],
-            [[2.0, 1.0, -10.0], [4.0, 3.0, -8.0]],
-            [[2.0, 1.0, -10.0], [2.0, 1.0, -10.0]],
+            [[0.1, float("nan")], [0.09, float("nan")]],
+            [[-2.0, 1.0], [float("nan"), float("nan")]],
         ]
     )
-    subjects = torch.ones(3, 2, dtype=torch.bool)
-    raw = exclusive_membership(logits, subjects, background_logit=-3.5)
-    relative = exclusive_membership(
-        logits, subjects, background_logit=-3.5, owner_mode="crop_log_softmax"
-    )
-    assert torch.equal(relative, raw)
-    assert (relative > 0).tolist() == [
-        [[True, True, True], [False] * 3],
-        [[False] * 3, [True, True, False]],
-        [[True, True, False], [False] * 3],
+    subjects = torch.tensor([[True, True], [True, False]])
+    valid = torch.tensor([[True, False], [True, True]])
+    member = exclusive_membership(logits, subjects, valid)
+    assert member.isfinite().all()
+    assert 0 < member[0, 0, 0] < 0.5
+    assert (member > 0).tolist() == [
+        [[True, False], [False, False]],
+        [[False, True], [False, False]],
     ]
-
-
-def test_crop_log_softmax_handles_padding_and_empty_or_single_owner_sets():
-    logits = torch.tensor([[2.0, 1.0], [3.0, float("nan")]]).repeat(4, 1, 1)
-    subjects = torch.tensor([[True, True], [True, False], [True, True], [False, False]])
-    valid = torch.tensor([[True, False], [True, True], [False, False], [True, True]])
-    raw = exclusive_membership(logits, subjects, valid)
-    relative = exclusive_membership(
-        logits, subjects, valid, owner_mode="crop_log_softmax"
-    )
-
-    assert torch.equal(relative, raw)
-    assert (relative > 0).tolist() == [
-        [[False, False], [True, False]],
-        [[True, True], [False, False]],
-        [[False, False], [False, False]],
-        [[False, False], [False, False]],
-    ]
-    for width in (0, 1):
-        empty_or_single = logits[..., :width]
-        expected = exclusive_membership(empty_or_single, subjects)
-        actual = exclusive_membership(
-            empty_or_single, subjects, owner_mode="crop_log_softmax"
-        )
-        assert torch.equal(actual, expected)
-
-    assert matching_settings()["owner_mode"] == "crop_log_softmax"
-    with pytest.raises(ValueError, match="fine_matching.owner_mode"):
-        matching_settings({"owner_mode": "unknown"})
+    assert exclusive_membership(logits[..., :0], subjects).shape == (2, 2, 0)
+    assert not exclusive_membership(logits, torch.zeros_like(subjects)).any()
+    with pytest.raises(ValueError, match="unknown fine_matching"):
+        matching_settings({"owner_mode": "crop_log_softmax"})
 
 
 def test_multi_subject_export_retains_a_completely_missing_role(
@@ -731,6 +690,7 @@ def test_target_builder_uses_center_size_projection_and_target_normalization():
         builder.box_proj.bias.zero_()
     evidence = torch.tensor([[[1.0, 2, 3, 4]]])
     output = builder(evidence, torch.tensor([[[0.0, 0, 2, 4]]]))
+    evidence = builder.norm_out(evidence + builder.ffn(evidence))
     torch.testing.assert_close(
         output,
         torch.nn.functional.layer_norm(evidence + torch.tensor([1.0, 2, 2, 4]), (4,)),
@@ -1275,11 +1235,7 @@ def test_offline_calibration_selects_and_freezes_without_checkpoint_or_caches(
 def test_selected_test_only_fine_scores_topm_and_checks_checkpoint(
     saved_pipeline, tmp_path, monkeypatch
 ):
-    owner_mode = "crop_log_softmax"
     cfg, data, _ = saved_pipeline
-    checkpoint = torch.load(cfg["checkpoint"], weights_only=True)
-    checkpoint["config"]["model"]["fine_matching"]["owner_mode"] = owner_mode
-    torch.save(checkpoint, cfg["checkpoint"])
     cfg["retrieval"]["top_m"] = 1
     retrieve.retrieve(cfg)
     root = tmp_path / "calibration"
@@ -1288,7 +1244,7 @@ def test_selected_test_only_fine_scores_topm_and_checks_checkpoint(
     )
     selected = yaml.safe_load((root / "selected.yaml").read_text())
     matching = selected["model"]["fine_matching"]
-    assert matching["owner_mode"] == owner_mode
+    assert matching == matching_settings(cfg["model"]["fine_matching"])
     selected["split"] = "test"
     # Reuse the tiny cache's other images as a separate test gallery.
     sample = _sample("test", "q", "a")
@@ -1307,12 +1263,12 @@ def test_selected_test_only_fine_scores_topm_and_checks_checkpoint(
     monkeypatch.setattr(RCRModel, "score_target", counted)
     output = retrieve.retrieve(selected)
     assert len(pairs) == 1
-    assert output["fine_matching"]["owner_mode"] == owner_mode
+    assert output["fine_matching"] == matching
     assert output["rankings"].shape == (1, 2)
     assert output["fafa_binding"].shape == (1, 1)
     tampered = copy.deepcopy(selected)
-    tampered["model"]["fine_matching"]["owner_mode"] = "raw_logit"
-    with pytest.raises(ValueError, match="owner mode differs from validation"):
+    tampered["model"]["fine_matching"]["identity_threshold"] += 0.1
+    with pytest.raises(ValueError, match="matching settings differ from validation"):
         retrieve.retrieve(tampered)
     checkpoint = torch.load(selected["checkpoint"], weights_only=True)
     checkpoint["epoch"] += 1
@@ -1631,8 +1587,8 @@ def test_shared_identity_head_drives_coarse_and_fine_matching(
     tiny_ranker, context_weight
 ):
     _, model, _, _, _ = tiny_ranker
-    model.fine_matching.update(background_logit=-3.5, selection_threshold=0.01)
     with torch.no_grad():
+        model.grounding.score.bias.fill_(5)
         model.identity_head.proj.bias.fill_(2)
     before = _rank(tiny_ranker, context_weight=context_weight, coarse_beta=0)
     assert before["coarse_topm_scores"].any()
@@ -1675,6 +1631,12 @@ def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
     if legacy_schema:
         for item in (baseline, baseline["provenance"]):
             item["score_schema_version"] = item["schema_version"] = 4
+            item["fine_matching"] = {
+                **item["fine_matching"],
+                "owner_mode": "crop_log_softmax",
+                "background_logit": -3.5,
+                "selection_threshold": 0.5,
+            }
         # The old exporter also retained alternative pools. They must never
         # replace the Subject evidence selected by its recorded contract.
         baseline["binding_penalized"] = baseline["fafa_binding"] - 0.3
@@ -1697,9 +1659,13 @@ def test_legacy_retrieval_replay_and_calibration_preserve_equivalent_scores(
     assert len(rows) == 8
     selected = yaml.safe_load((root / "selected.yaml").read_text())
     exported = torch.load(root / "selected/val/rankings.pt", weights_only=True)
-    deployed = retrieve.retrieve(selected)
+    if legacy_schema:
+        assert selected["selected_background_logit"] == -3.5
+        assert exported["fine_matching"] == baseline["fine_matching"]
+    else:
+        deployed = retrieve.retrieve(selected)
+        assert torch.equal(exported["rankings"], deployed["rankings"])
     assert selected["selected_checkpoint_sha256"] == digest
-    assert torch.equal(exported["rankings"], deployed["rankings"])
     assert exported["score_schema_version"] == baseline["score_schema_version"]
     assert sha256_file(cfg["checkpoint"]) == digest
     assert sha256_file(path) == source_digest
@@ -1731,7 +1697,6 @@ def test_legacy_replay_rejects_ambiguous_ownership_and_mixed_schema(tiny_ranker)
     output = _rank(tiny_ranker)
     output["score_schema_version"] = output["schema_version"] = 4
     output["provenance"] = {}
-    output["fine_matching"].pop("owner_mode")
     with pytest.raises(ValueError, match="legacy replay requires explicit owner_mode"):
         replay_rankings(output)
     output["fine_matching"]["owner_mode"] = "crop_log_softmax"
@@ -1787,3 +1752,38 @@ def test_report_does_not_reinterpret_missing_legacy_pooling(saved_pipeline):
     path.write_text(json.dumps(run))
     with pytest.raises(ReportError, match="validation-selected configuration"):
         load_run("proposed", directory, "test")
+
+
+def test_each_crop_reads_selection_words_and_only_its_local_patch_ring():
+    torch.manual_seed(91)
+    model = RCRModel(dim=8, identity_dim=4, num_heads=2, native_input_dim=8).eval()
+    scene = torch.randn(1, 24, 8, requires_grad=True)
+    people = torch.randn(1, 2, 8, requires_grad=True)
+    text = torch.randn(1, 2, 3, 8, requires_grad=True)
+    mask = torch.tensor([[[True, True, False], [True, True, True]]])
+    # One small top-left crop and one bottom-right crop on a 4 x 6 grid.
+    boxes = torch.tensor([[[0.0, 0.0, 0.1, 0.2], [0.9, 0.8, 1.0, 1.0]]])
+    with torch.no_grad():
+        text[0, 0, 2].fill_(float("nan"))  # Masked words cannot change any logit.
+    scores = model.grounding(scene, people, boxes, text, (4, 6), mask)
+    scores[0, 0, 0].backward()
+    assert scene.grad.abs().sum(-1).nonzero()[:, 1].tolist() == [0, 1, 6, 7]
+    assert people.grad[0, 0].abs().sum() > 0 and not people.grad[0, 1].any()
+    assert text.grad[0, 0, :2].abs().sum() > 0 and not text.grad[0, 0, 2].any()
+    assert not text.grad[0, 1].any()
+    swapped = model.grounding(scene, people, boxes, text.flip(1), (4, 6), mask.flip(1))
+    torch.testing.assert_close(swapped, scores.flip(1))
+
+
+def test_coarse_identity_weights_use_the_same_per_crop_owner_distribution():
+    from rcr.proposed.scores import identity_scores
+
+    people = torch.eye(2)
+    gallery = torch.tensor([[[1.0, 0.0]]])
+    logits = torch.tensor([[2.0, 2.0], [-3.0, 4.0], [12.0, -9.0]])
+    roles = torch.tensor([True, True, False])
+    probs = torch.cat((torch.zeros(1, 2), logits[:2])).softmax(0)[1:]
+    expected = (probs[:, 0] / probs.sum(-1)).mean()
+    torch.testing.assert_close(
+        identity_scores(people, logits, gallery, subject_mask=roles)[0], expected
+    )

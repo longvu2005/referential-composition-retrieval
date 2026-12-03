@@ -13,6 +13,7 @@ from rcr.common.tensor_checks import check_tensor, checked
 from rcr.proposed.identity import identity_similarity
 from rcr.proposed.matching import (
     PersonMatching,
+    ownership_log_probs,
 )
 
 if TYPE_CHECKING:
@@ -186,11 +187,9 @@ def _pool_identity_similarity(
             if gallery_mask is not None
             else scores
         )
-    weight = grounding_logits.sigmoid()
-    if query_mask is not None:
-        weight = weight * query_mask[:, None].to(weight.dtype)
-    if subject_mask is not None:
-        weight = weight * subject_mask[:, :, None].to(weight.dtype)
+    weight = ownership_log_probs(grounding_logits, subject_mask, query_mask)[
+        :, 1:
+    ].exp()
     if gallery_mask is not None:
         similarity = similarity.masked_fill(~gallery_mask[:, :, None, :], -torch.inf)
     best = similarity.amax(dim=-1)
