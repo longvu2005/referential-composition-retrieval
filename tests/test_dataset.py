@@ -566,3 +566,200 @@ def test_clip_recovers_an_incomplete_image_cache_and_publishes_atomically(
     np.testing.assert_allclose(ranker._image_features(images), [[0.6, 0.8]])
     np.testing.assert_allclose(np.load(cache_path), [0.6, 0.8])
     assert not cache_path.with_suffix(".npy.tmp").exists()
+
+
+@pytest.mark.parametrize("smoke", [False, True])
+def test_gemini_context_pairs_batch_and_publish(tmp_path, monkeypatch, smoke):
+    from contextlib import nullcontext
+    from datetime import date
+
+    from PIL import Image
+
+    from rcr.common.io import load_jsonl
+    from rcr.dataset.context_pairs import pair_inputs, write_catalog
+    from tools.data import gemini_context_pairs as batch
+
+    samples = [
+        {
+            "sample_id": split,
+            "case_type": case,
+            "query_image_id": "q",
+            "target_image_id": "t",
+            "subjects": [
+                {"subject_id": 1, "identity_ids": ["a"]},
+                {"subject_id": 2, "identity_ids": ["b"]},
+            ],
+            "final_desc": "Identify Subject 1 as the child and Subject 2 as the adult",
+            "final_change": f"then retrieve target images where {condition}",
+        }
+        for split, case, condition in (
+            ("train", "DUAL", "Subject 1 is standing and Subject 2 is sitting"),
+            ("val", "RELATIONAL", "Subject 1 is seated to the left of Subject 2"),
+            ("test", "RELATIONAL", "Subject 1 hands a cup to Subject 2"),
+            ("other", "INDIVIDUAL", "Subject 1 is standing"),
+        )
+    ]
+    images = [{"image_id": name, "path": f"{name}.jpg"} for name in ("q", "t")]
+    boxes = [
+        {"image_id": img, "identity_id": pid, "x": x, "y": 5, "width": 25, "height": 40}
+        for img in ("q", "t")
+        for pid, x in (("a", 5), ("b", 60))
+    ]
+    splits = {"train": ["train", "other"], "val": ["val"], "test": ["test"]}
+    rows = pair_inputs(samples, images, boxes, splits)
+    assert [row["split"] for row in rows] == ["train", "val", "test"]
+    assert len({row["pair_id"] for row in rows}) == 3
+    changed = deepcopy(samples)
+    changed[0]["final_change"] = changed[0]["final_change"].replace(
+        "standing", "walking"
+    )
+    assert (
+        pair_inputs(changed, images, boxes, splits)[0]["pair_id"] != rows[0]["pair_id"]
+    )
+    assert (
+        batch.plan(rows * 610, today=date(2026, 12, 4))["model"] == "gemini-3.8-flash"
+    )
+    assert (
+        batch.plan(rows * 610, today=date(2027, 1, 1))["model"]
+        == "gemini-3.5-flash-lite"
+    )
+    for img in images:
+        Image.new("RGB", (100, 80)).save(tmp_path / img["path"])
+
+    class FakeFiles:
+        def upload(self, *, file, config):
+            requests = load_jsonl(file)
+            assert len(requests) == 3 and config["mime_type"] == "jsonl"
+            for request in requests:
+                payload = request["request"]
+                parts = payload["contents"][0]["parts"]
+                assert sum("inlineData" in part for part in parts) == 2
+                assert (
+                    payload["generationConfig"]["mediaResolution"]
+                    == "MEDIA_RESOLUTION_HIGH"
+                )
+            return SimpleNamespace(name="files/uploaded")
+
+        def download(self, *, file):
+            assert file == "files/download"
+            outputs = []
+            for row in reversed(rows):
+                condition = row["final_change"].removeprefix(
+                    "then retrieve target images where "
+                )
+                if row["split"] == "val":
+                    edit_type, replacement = (
+                        "spatial_direction",
+                        condition.replace("left", "right"),
+                    )
+                else:
+                    edit_type = "action_role_swap"
+                    replacement = condition.translate(str.maketrans("12", "21"))
+                output = dict(
+                    edit_type=edit_type,
+                    original_span=condition,
+                    replacement_span=replacement,
+                    reason="different roles",
+                )
+                outputs.append(
+                    json.dumps(
+                        {
+                            "key": row["pair_id"],
+                            "response": {
+                                "candidates": [
+                                    {
+                                        "finishReason": "STOP",
+                                        "content": {
+                                            "parts": [{"text": json.dumps(output)}]
+                                        },
+                                    }
+                                ]
+                            },
+                        }
+                    )
+                )
+            return "\n".join(outputs).encode()
+
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(name="batches/123")
+
+    job = SimpleNamespace(
+        name="batches/123",
+        state=SimpleNamespace(name="JOB_STATE_SUCCEEDED"),
+        dest=SimpleNamespace(file_name="files/download"),
+    )
+    client = SimpleNamespace(
+        files=FakeFiles(),
+        batches=SimpleNamespace(create=create, get=lambda **kwargs: job),
+    )
+    monkeypatch.setattr(batch, "client_for_batch", lambda: nullcontext(client))
+    batch.submit(rows, tmp_path, tmp_path / "batch.json", smoke=smoke)
+    assert json.loads((tmp_path / "batch.json").read_text())["smoke"] is smoke
+    with pytest.raises(ValueError, match="already exists"):
+        batch.submit(rows, tmp_path, tmp_path / "batch.json")
+    assert len(calls) == 1
+    batch.collect(rows, tmp_path / "batch.json")
+    candidates = load_jsonl(tmp_path / "candidates.jsonl")
+    assert [c["status"] for c in candidates] == ["candidate", "candidate", "candidate"]
+    assert candidates[1]["negative_change"].endswith("to the right of Subject 2")
+    assert candidates[0]["negative_change"].endswith(
+        "Subject 2 is standing and Subject 1 is sitting"
+    )
+
+    write_jsonl(
+        tmp_path / "reviewed.jsonl",
+        [
+            {
+                "pair_id": candidates[1]["pair_id"],
+                "candidate_sha256": candidates[1]["candidate_sha256"],
+                "decision": "accept",
+            },
+            {
+                "pair_id": candidates[2]["pair_id"],
+                "candidate_sha256": "stale",
+                "decision": "accept",
+            },
+        ],
+    )
+    output = write_catalog(tmp_path / "context_pairs.jsonl", rows, work_dir=tmp_path)
+    assert [r["status"] for r in output] == ["unverified", "verified", "pending_review"]
+    assert "negative_change" not in output[2]
+
+
+def test_gemini_smoke_plan_samples_all_splits_and_uses_the_full_batch_model():
+    from collections import Counter
+    from datetime import date
+    from itertools import product
+
+    from tools.data.gemini_context_pairs import plan, smoke_pairs
+
+    pairs = [
+        {
+            "pair_id": f"{split}-{case}-{index}",
+            "split": split,
+            "case_type": case,
+            "subject_sizes": [1, 1],
+            "final_desc": "Identify Subject 1 as the child and Subject 2 as the adult",
+            "final_change": (
+                "then retrieve target images where Subject 1 sees Subject 2"
+            ),
+        }
+        for split, case, index in product(
+            ("train", "val", "test"), ("DUAL", "RELATIONAL"), range(310)
+        )
+    ]
+    selected = smoke_pairs(pairs)
+    assert len(selected) == 12
+    assert Counter((r["split"], r["case_type"]) for r in selected) == {
+        (split, case): 2
+        for split, case in product(("train", "val", "test"), ("DUAL", "RELATIONAL"))
+    }
+    today = date(2027, 1, 1)
+    smoke = plan(pairs, today=today, smoke=True)
+    full = plan(pairs, today=today)
+    assert smoke["model"] == full["model"] == "gemini-3.5-flash-lite"
+    assert smoke["max_output_tokens"] * len(pairs) == full["max_output_tokens"] * 12
+    assert smoke["estimated_upper_usd"] < full["estimated_upper_usd"]

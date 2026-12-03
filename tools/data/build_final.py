@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from rcr.common.io import load_jsonl, write_jsonl
+from rcr.dataset.context_pairs import PAIR_FILE, WORK_DIR, pair_inputs, write_catalog
 from rcr.dataset.finalize import build_final_dataset
 from rcr.dataset.gallery import build_indexed_gallery
 from rcr.dataset.positives import check_positive_context, normalize_positive_sets
@@ -52,6 +53,12 @@ def main() -> None:
     )
 
     output = PARTIAL_OUTPUT if args.allow_partial else OUTPUT
+    pairs = pair_inputs(
+        dataset["samples"], dataset["images"], dataset["head_boxes"], dataset["splits"]
+    )
+    work = WORK_DIR / "partial" if args.allow_partial else WORK_DIR
+    write_catalog(output / PAIR_FILE, pairs, work_dir=work)
+
     write_jsonl(output / "samples.jsonl", dataset["samples"])
     write_jsonl(output / "images.jsonl", dataset["images"])
     write_jsonl(output / "gallery.jsonl", dataset["gallery"])
@@ -70,7 +77,10 @@ def main() -> None:
         encoding="utf-8",
     )
 
-    print(f"Built {len(dataset['samples'])} samples in {output}")
+    print(
+        f"Built {len(dataset['samples'])} samples and "
+        f"{len(pairs)} context pairs in {output}"
+    )
 
 
 if __name__ == "__main__":

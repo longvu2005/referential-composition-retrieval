@@ -89,3 +89,69 @@ Construction validates identifiers, split membership, seed preservation and
 identity compatibility. Text quality and positive completeness are established
 through human review. Use the [audit guide](../docs/full_positive_audit.md) for
 integrity and review-coverage checks.
+
+## DUAL and RELATIONAL context pairs
+
+Finalize also writes `final/context_pairs.jsonl`. It lists one reference–seed
+target pair per DUAL or RELATIONAL query across train, val and test. Each row
+uses canonical IDs and a pair fingerprint that binds the original text and
+Subject head annotations. Positive text comes from `samples.jsonl` by
+`sample_id`. Context-pair data is read separately from the retrieval dataset.
+
+To generate candidates from an existing final export, install the optional
+Gemini dependency and set the `GEMINI_API_KEY` environment variable. The work
+directory holds the resumable job and candidate records.
+
+```bash
+.venv-dataset/bin/python -m pip install -e '.[gemini]'
+.venv-dataset/bin/python -m tools.data.gemini_context_pairs plan
+.venv-dataset/bin/python -m tools.data.gemini_context_pairs submit
+.venv-dataset/bin/python -m tools.data.gemini_context_pairs collect
+```
+
+To test the real API before the full batch, use the same commands with
+`--smoke`:
+
+```bash
+.venv-dataset/bin/python -m tools.data.gemini_context_pairs plan --smoke
+.venv-dataset/bin/python -m tools.data.gemini_context_pairs submit --smoke
+.venv-dataset/bin/python -m tools.data.gemini_context_pairs collect --smoke
+```
+
+This uses the full batch model and two examples per split and case, up to
+12 pairs. Inspect `dataset/data/work/context_pairs/smoke/candidates.jsonl`
+before sending the full batch. The smoke job has its own state and billing.
+Its results stay in the smoke directory. Omit `--smoke` for the full batch.
+
+The plan needs only the canonical metadata. Submission needs the raw images.
+Each request contains JPEG previews of the reference and target with annotated
+S1/S2 head boxes, the canonical descriptions and action text, and the edit
+prompt. The Gemini Batch job uses high image resolution and a capped response
+including thinking. The planner uses Gemini 3.8 Flash if its estimated cost
+fits the 6 USD budget and 3.5 Flash-Lite when needed. The estimate uses a
+conservative text allowance and the published Batch token rates. `collect`
+reports token usage when provided by Gemini. Run it again while the job is
+pending. A saved batch reservation prevents submitting a duplicate job.
+
+The returned `dataset/data/work/context_pairs/candidates.jsonl` preserves the
+original text, the edited span, the negative condition and the batch provenance.
+For val and test, inspect the target and record decisions in
+`dataset/data/work/context_pairs/reviewed.jsonl`. Copy `pair_id` and
+`candidate_sha256` from the candidate and set `decision` to `accept` or `reject`.
+Accept when the original condition holds and the edited condition is false on
+that target. Train candidates are exported as `unverified`. Val/test negatives
+are exported only after a matching human acceptance as `verified`.
+
+Run finalize as usual, or refresh just the context-pair file:
+
+```bash
+.venv-dataset/bin/python -m tools.data.gemini_context_pairs publish
+```
+
+For another canonical export, pass `--final-dir` and `--image-root` as needed.
+Use a separate `--work-dir` for an independent generation. The default finalize
+step reads the default work directory, with a separate `partial` directory for
+partial exports.
+
+[Gemini Batch API](https://ai.google.dev/gemini-api/docs/batch-api) ·
+[Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)

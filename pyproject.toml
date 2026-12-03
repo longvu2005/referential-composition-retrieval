@@ -66,6 +66,7 @@ dataset = [
     "torch>=2.2,<3",
     "open-clip-torch>=3.3,<4",
 ]
+gemini = ["google-genai>=1.50,<3", "Pillow>=10.1,<13"]
 evaluation = [
     "torch>=2.2,<3",  # Decode saved rankings.pt; no model encoders needed.
 ]
