@@ -134,6 +134,7 @@ def prepare_visual_batch(
     identity_crops=(),
     identity_sampling=None,
     hard_identity_image_ids=None,
+    semantic_pairs=None,
     load_weak_grounding: bool = True,
     fafa_pooling: str | None = None,
     defer_native_targets: bool = False,
@@ -414,6 +415,27 @@ def prepare_visual_batch(
     if (hard_mask & batch["identity_positive_mask"]).any():
         raise ValueError("hard identity negatives cannot contain all required IDs")
     batch["hard_identity_negative_mask"] = hard_mask
+    semantic_rows = batch["identity_positive_mask"]
+    if semantic_pairs is not None:
+        pairs = torch.zeros(
+            batch_size, candidates_per_query, candidates_per_query, dtype=torch.bool
+        )
+        for n, (candidates, chosen) in enumerate(
+            zip(candidate_image_ids, semantic_pairs, strict=True)
+        ):
+            positions = {image_id: i for i, image_id in enumerate(candidates)}
+            for positive, negative in chosen:
+                if positive not in positions or negative not in positions:
+                    raise ValueError("semantic pairs must match sampled candidates")
+                pairs[n, positions[positive], positions[negative]] = True
+        valid_pairs = (
+            positive_mask[:, :, None]
+            & (batch["identity_positive_mask"] & ~positive_mask)[:, None, :]
+        )
+        if (pairs & ~valid_pairs).any() or (pairs.sum(2) > 1).any():
+            raise ValueError("each Full Positive can pair with one same-ID negative")
+        batch["semantic_pair_mask"] = pairs
+        semantic_rows = pairs.any(1) | pairs.any(2)
     if defer_target_scenes and load_target_context:
         width = (
             torch.where(t_mask, torch.arange(t_mask.shape[1]), -1).amax(1) + 1
@@ -421,11 +443,8 @@ def prepare_visual_batch(
             else torch.zeros(len(t_mask), dtype=torch.long)
         )
         batch["context_layout"] = {
-            "identity_rows": batch["identity_positive_mask"]
-            .flatten()
-            .nonzero()
-            .flatten(),
-            "rejection_rows": (batch["identity_positive_mask"] | hard_mask)
+            "identity_rows": semantic_rows.flatten().nonzero().flatten(),
+            "rejection_rows": (semantic_rows | positive_mask | hard_mask)
             .flatten()
             .nonzero()
             .flatten(),
@@ -467,6 +486,7 @@ def build_batch(
     identity_crops=(),
     identity_sampling=None,
     hard_identity_image_ids=None,
+    semantic_pairs=None,
     load_weak_grounding: bool = True,
     text_cache: QueryTextCache | None = None,
     fafa_pooling: str | None = None,
@@ -492,6 +512,7 @@ def build_batch(
             identity_crops=identity_crops,
             identity_sampling=identity_sampling,
             hard_identity_image_ids=hard_identity_image_ids,
+            semantic_pairs=semantic_pairs,
             load_weak_grounding=load_weak_grounding,
             fafa_pooling=fafa_pooling,
             defer_native_targets=defer_native_targets,

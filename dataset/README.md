@@ -133,14 +133,26 @@ conservative text allowance and the published Batch token rates. `collect`
 reports token usage when provided by Gemini. Run it again while the job is
 pending. A saved batch reservation prevents submitting a duplicate job.
 
-The returned `dataset/data/work/context_pairs/candidates.jsonl` preserves the
-original text, the edited span, the negative condition and the batch provenance.
-For val and test, inspect the target and record decisions in
-`dataset/data/work/context_pairs/reviewed.jsonl`. Copy `pair_id` and
-`candidate_sha256` from the candidate and set `decision` to `accept` or `reject`.
-Accept when the original condition holds and the edited condition is false on
-that target. Train candidates are exported as `unverified`. Val/test negatives
-are exported only after a matching human acceptance as `verified`.
+Gemini returns one rewritten condition or `SKIP`. The collector joins by
+request key, normalizes the condition to the dataset format and saves raw
+replies in `responses.jsonl`. It reports invalid output and API failures
+separately from skips. Each request has up to 1,024 output tokens including
+thinking.
+
+Review candidates for **train, val and test**. For each candidate in
+`dataset/data/work/context_pairs/candidates.jsonl`, inspect the target and
+record a decision in `dataset/data/work/context_pairs/reviewed.jsonl`. Copy
+`pair_id` and `candidate_sha256` and set `decision` to `accept` or `reject`.
+Accept when the original condition holds and the rewrite is false on the
+same target. Only accepted candidates are published as `verified` negatives.
+The original condition still comes from `samples.jsonl`.
+
+For a fresh run after a completed batch, use
+`python -m tools.data.gemini_context_pairs reset`. This removes the local
+batch metadata, replies, candidates and review decisions and resets the
+context-pair catalog to pending. The original benchmark data is preserved.
+The default reset includes prior `smoke/` and `v2/` outputs. With
+`--smoke`, reset clears just the selected smoke job's local files.
 
 Run finalize as usual, or refresh just the context-pair file:
 

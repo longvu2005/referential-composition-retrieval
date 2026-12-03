@@ -21,7 +21,7 @@ from rcr.common.runtime import numerical_runtime
 from rcr.evaluation.provenance import digest_json
 from rcr.proposed.contracts import ARCHITECTURE_VERSION, CALIBRATED_RETRIEVAL_KEYS
 
-RESUME_VERSION = 3
+RESUME_VERSION = 4
 
 
 def require_new_run(output: Path) -> None:
@@ -57,7 +57,7 @@ class TrainingProgress:
             **dict.fromkeys(CALIBRATED_RETRIEVAL_KEYS),
         }
     )
-    hard_pools: dict | None = None
+    hard_negatives_sha256: str | None = None
     history: list = field(default_factory=list)
     batches: list = field(default_factory=list)
     sampling_rng: torch.Tensor | None = None
@@ -101,6 +101,7 @@ def resume_signature(cfg, data, cache, device, amp) -> dict:
         "scene_cache",
         "fafa_image_cache",
         "fafa_query_cache",
+        "positive_catalog",
     ):
         config["data"].pop(key, None)
     config.get("cache", {}).pop("supervision_cache", None)
@@ -156,7 +157,10 @@ def load_resume(path: Path, output: Path) -> dict:
             "resume requires the same architecture; train in a new output.dir"
         )
     if state["version"] != RESUME_VERSION:
-        raise ValueError("unsupported training checkpoint version")
+        raise ValueError(
+            "unsupported training checkpoint version; use the original code "
+            "to resume or train in a new output.dir"
+        )
     if (
         not isinstance(state["optimizer"], dict)
         or {"state", "param_groups"} - state["optimizer"].keys()
@@ -174,6 +178,11 @@ def load_resume(path: Path, output: Path) -> dict:
     progress = TrainingProgress(**state["progress"])
     train_cfg = checkpoint["config"]["train"]
     expected_shared = progress.epoch <= train_cfg.get("context_warmup_epochs", 0)
+    expects_mining = (
+        not expected_shared and checkpoint["config"]["loss"]["context_weight"] > 0
+    )
+    if expects_mining != isinstance(progress.hard_negatives_sha256, str):
+        raise ValueError("checkpoint mining cache disagrees with training progress")
     if (
         type(checkpoint.get("binding_shared")) is not bool
         or checkpoint["binding_shared"] != expected_shared

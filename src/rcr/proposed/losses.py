@@ -400,7 +400,6 @@ def compute_loss(
     )
     zero = query_identity.new_zeros(())
     ground, identity, coarse, context, state = [zero] * 5
-    semantic_context_used = None
     semantic = rejection = zero
     context_active = rejection_active = fda_error = zero.detach()
     fine_counts = None
@@ -535,9 +534,12 @@ def compute_loss(
         )
 
     if context_weight:
+        semantic_pairs = batch.get("semantic_pair_mask")
         eligible = identity_positive
+        if semantic_pairs is not None:
+            eligible = semantic_pairs.any(1) | semantic_pairs.any(2)
         if context_rejection_weight:
-            eligible = eligible | batch["hard_identity_negative_mask"]
+            eligible = eligible | positive | batch["hard_identity_negative_mask"]
         raw_context, coverage, binding = _context_scores(
             model,
             query,
@@ -564,6 +566,8 @@ def compute_loss(
         )
         valid = identity_positive & (coverage > 0)
         pairs = _ranking_pairs(positive.bool(), valid)
+        if semantic_pairs is not None:
+            pairs = pairs & semantic_pairs
         # Train H against the predicted binding and coverage margin.
         with torch.no_grad():
             base = binding_scale.float() * binding.float() + scores["coverage_bonus"]
@@ -573,10 +577,6 @@ def compute_loss(
         counts = pairs.sum((1, 2))
         active = counts > 0
         fine_counts = torch.stack((counts, active), dim=1)
-        if "semantic_context_mask" in batch:
-            semantic_context_used = (
-                pairs.any(1) & batch["semantic_context_mask"]
-            ).sum()
         context = semantic
         context_active = active.float().mean()
         if context_rejection_weight:
@@ -629,10 +629,5 @@ def compute_loss(
         "identity_hard_crops": hard_count,
         "identity_random_crops": random_count,
         "identity_supplemental_crops": hard_count + random_count,
-        **(
-            {"semantic_context_used": semantic_context_used}
-            if semantic_context_used is not None
-            else {}
-        ),
         **({"fine_pair_counts": fine_counts} if fine_counts is not None else {}),
     }

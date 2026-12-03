@@ -28,7 +28,7 @@ from rcr.common.tensor_checks import TensorChecks, check_tensor
 from rcr.common.torch_io import save_torch
 from rcr.dataset.audit import negative_exclusions
 from rcr.evaluation.evaluate import selection_metrics
-from rcr.evaluation.provenance import retrieval_metadata
+from rcr.evaluation.provenance import digest_json, retrieval_metadata
 from rcr.proposed.batch import build_batch, prepare_visual_batch
 from rcr.proposed.cache.build import (
     cache_paths,
@@ -78,11 +78,11 @@ from rcr.proposed.resume import (
 from rcr.proposed.sampling import (
     CandidateIndex,
     annotation_candidate_pools,
+    reviewed_candidate_pools,
     sample_candidates,
     sampling_settings,
     training_batches,
 )
-from rcr.proposed.scores import MINING_CONTEXT_WEIGHT
 from rcr.proposed.supervision import TrainSupervision
 
 DEFAULT_TEXT_LORA_LR = 1e-4
@@ -443,18 +443,9 @@ def _train(cfg, output, resumed):
     warmup_epochs = cfg["train"].get("context_warmup_epochs", 0)
     evaluation = cfg.get("evaluation", {"enabled": False})
     sampling = cfg["train"]["sampling"]
-    max_negatives = cfg["train"]["candidates"] - 1
-    semantic_hard = (
-        sampling["semantic_hard_fraction"] > 0
-        and int(max_negatives * sampling["identity_fraction"]) > 0
-    )
-    identity_rejection = (
-        cfg["loss"]["context_weight"] > 0
-        and cfg["loss"]["context_rejection_weight"] > 0
-        and int(max_negatives * sampling["hard_fraction"]) > 0
-    )
-    fine_mining = semantic_hard or identity_rejection
     context_enabled = cfg["loss"]["context_weight"] > 0
+    rejection_start = max(warmup_epochs, sampling["warmup_epochs"]) + 1
+    rejection_weight = cfg["loss"]["context_rejection_weight"]
     seed = cfg["train"]["seed"]
     deterministic = cfg["runtime"].get("deterministic", True)
     seed_everything(seed, deterministic=deterministic)
@@ -467,22 +458,43 @@ def _train(cfg, output, resumed):
     train_samples = split_samples(data, "train")
     val_samples = split_samples(data, "val")
     train_gallery = split_image_ids(data, "train")
+    catalog_path = data_cfg.get("positive_catalog")
+    reviewed_candidates = (
+        reviewed_candidate_pools(catalog_path, train_samples)
+        if context_enabled and catalog_path
+        else None
+    )
 
     cache = GalleryCache(**gallery_cache_options(cfg))
     check_cache_config(cache, cfg, current_detections=True)
     cache.validate_gallery(data.gallery_ids)
     if evaluation.get("enabled", False):
         cache.validate_samples(inference_samples(val_samples))
-    if fine_mining or context_enabled:
-        # Fail before label preparation or epoch 1, not at the first refresh.
+    if context_enabled:
+        # Validate the training query cache before the phase transition.
         cache.validate_samples(inference_samples(train_samples))
     check_query_text_config(cache, cfg)
     amp = bool(cfg["train"].get("amp", False)) and device.type == "cuda"
     signature = resume_signature(cfg, data, cache, device, amp)
+    if reviewed_candidates is not None:
+        signature["inputs"]["reviewed_candidates_sha256"] = digest_json(
+            {sample_id: sorted(ids) for sample_id, ids in reviewed_candidates.items()}
+        )
     progress = TrainingProgress()
+    hard_negatives_path = output / "hard_negatives.json"
+    hard_pools = None
     if resumed is not None:
         progress = verify_resume(resumed, signature)
         verify_best(output, progress)
+        if progress.hard_negatives_sha256 is not None:
+            if (
+                not hard_negatives_path.is_file()
+                or sha256_file(hard_negatives_path) != progress.hard_negatives_sha256
+            ):
+                raise ValueError(
+                    "hard_negatives.json differs from the resume checkpoint"
+                )
+            hard_pools = json.loads(hard_negatives_path.read_text())["pools"]
         cleanup_validation_caches(output, progress)
         if progress.phase == "epoch_end" and progress.epoch == cfg["train"]["epochs"]:
             restore_rng(resumed["training_state"]["rng"])
@@ -527,7 +539,11 @@ def _train(cfg, output, resumed):
         data,
         train_samples,
         train_gallery,
-        include_partial=sampling["partial_id_quota"] > 0,
+        include_partial=bool(
+            sampling["partial_id_quota"]
+            and (not context_enabled or warmup_epochs)
+            and hard_pools is None
+        ),
     )
     excluded = negative_exclusions(train_samples)
     candidate_index = CandidateIndex(
@@ -537,16 +553,6 @@ def _train(cfg, output, resumed):
         excluded,
         partial_pools=partial_pools,
     )
-    # Raw H can replace a slot only when the base draw leaves random mined slots.
-    semantic_context_queries = set()
-    if semantic_hard and sampling["semantic_context_quota"]:
-        size = cfg["train"]["candidates"]
-        for sid, (positives, _, negatives) in candidate_index.rows.items():
-            npos = min(sampling["positives_per_query"], len(positives), size - 1)
-            quota = int((size - npos) * sampling["identity_fraction"])
-            mined_quota = math.ceil(quota * sampling["semantic_hard_fraction"])
-            if quota < len(negatives) and mined_quota > sampling["semantic_top_quota"]:
-                semantic_context_queries.add(sid)
     del partial_pools
     identity_images = {
         sample_id: set(pool) for sample_id, pool in identity_pools.items()
@@ -744,8 +750,8 @@ def _train(cfg, output, resumed):
                 **cfg["loss"],
                 "context_weight": 0.0 if in_warmup else cfg["loss"]["context_weight"],
                 "context_rejection_weight": (
-                    cfg["loss"]["context_rejection_weight"]
-                    if identity_rejection and epoch - 1 >= sampling["warmup_epochs"]
+                    rejection_weight
+                    if context_enabled and epoch >= rejection_start
                     else 0.0
                 ),
             }
@@ -773,67 +779,52 @@ def _train(cfg, output, resumed):
                 and identity_settings["hard_negative_fraction"] > 0
                 and epoch_index >= sampling["warmup_epochs"]
             )
-            hard_quota = int(
-                (cfg["train"]["candidates"] - 1) * sampling["hard_fraction"]
-            )
-            rejection_mining_weight = (
-                sampling["rejection_mining_context_weight"]
-                if epoch_loss["context_weight"]
-                and epoch_loss["context_rejection_weight"]
-                else 0.0
-            )
-            if (
-                not resuming_epoch
-                and (hard_quota or semantic_hard)
-                and epoch_index >= sampling["warmup_epochs"]
-                and (epoch_index - sampling["warmup_epochs"])
-                % sampling["refresh_every_epochs"]
-                == 0
-            ):
-                progress.hard_pools = mine_hard_negatives(
+            rejection_enabled = bool(epoch_loss["context_rejection_weight"])
+            if epoch_loss["context_weight"] and hard_pools is None:
+                rejection_top_m = (
+                    sampling["rejection_top_m"]
+                    if rejection_weight and rejection_start <= epochs
+                    else 0
+                )
+                started = perf_counter()
+                hard_pools = mine_hard_negatives(
                     train_samples,
                     cache,
                     tokenizer,
                     text_encoder,
                     model,
                     device,
-                    gallery_ids=train_gallery,
+                    index=candidate_index,
                     retrieval=cfg["retrieval"],
-                    pool_size=sampling["pool_size"],
-                    excluded=excluded,
+                    rejection_top_m=rejection_top_m,
+                    reviewed_candidates=reviewed_candidates,
                     query_batch_size=cfg["train"].get("mining_batch_size", 1),
                     text_cache=text_cache,
-                    identity_image_ids=identity_images,
-                    semantic_hard=semantic_hard,
-                    semantic_context_queries=semantic_context_queries
-                    if epoch_loss["context_weight"]
-                    else (),
-                    identity_rejection=identity_rejection,
-                    rejection_mining_context_weight=rejection_mining_weight,
                 )
-                write_json(
-                    output / "hard_negatives.json",
-                    {
-                        "epoch": epoch,
-                        "mining": "coarse_then_fine" if fine_mining else "coarse",
-                        "normalization": (
-                            "per_query_screened_union_population"
-                            if fine_mining
-                            else "split_gallery_population"
-                        ),
-                        "retrieval": {
-                            **cfg["retrieval"],
-                            "context_weight": MINING_CONTEXT_WEIGHT,
+                atomic_write_text(
+                    hard_negatives_path,
+                    json.dumps(
+                        {
+                            "epoch": epoch,
+                            "rejection_top_m": rejection_top_m,
+                            "pools": hard_pools,
                         },
-                        "screen_pool_size": sampling["pool_size"],
-                        "semantic_top_quota": sampling["semantic_top_quota"],
-                        "semantic_context_quota": sampling["semantic_context_quota"],
-                        "rejection_mining_context_weight": rejection_mining_weight,
-                        "rejection_normalization": (
-                            "per_query_screened_wrong_id_population"
-                        ),
-                        "pools": progress.hard_pools,
-                    },
+                        separators=(",", ":"),
+                        allow_nan=False,
+                    )
+                    + "\n",
+                )
+                progress.hard_negatives_sha256 = sha256_file(hard_negatives_path)
+                candidate_index.partial.clear()
+                print(
+                    f"Prepared train negatives in {perf_counter() - started:.2f}s",
+                    flush=True,
+                )
+            candidate_count = cfg["train"]["candidates"]
+            if context_only:
+                candidate_count = min(
+                    candidate_count,
+                    2 * sampling["positives_per_query"] + rejection_enabled,
                 )
             batches = training_batches(
                 train_samples,
@@ -895,12 +886,10 @@ def _train(cfg, output, resumed):
                 else None
             )
             candidate_totals = {
-                "candidate_semantic_hard": 0,
-                "candidate_semantic_context": 0,
-                "candidate_semantic_context_used": 0,
+                "candidate_semantic_pairs": 0,
+                "candidate_semantic_base_violations": 0,
                 "candidate_identity_hard": 0,
                 "candidate_partial_id": 0,
-                "candidate_rejection_context": 0,
             }
             if resuming_epoch:
                 totals, crop_totals, candidate_totals = (
@@ -946,27 +935,26 @@ def _train(cfg, output, resumed):
                 sampling_worker=sampling_worker,
                 identity_worker=identity_worker,
                 active_identity_sampler=None if context_only else identity_sampler,
+                identity_fraction=0.0
+                if context_only
+                else sampling["identity_fraction"],
                 visual_options=visual_options,
-                hard_pools=progress.hard_pools,
-                rejection_enabled=bool(epoch_loss["context_rejection_weight"]),
-                rejection_mining_weight=rejection_mining_weight,
+                hard_pools=hard_pools,
+                rejection_enabled=rejection_enabled,
+                candidate_count=candidate_count,
             ):
                 batch_index, rows = index_rows
                 sampled = sample_candidates(
                     rows,
-                    cfg["train"]["candidates"],
+                    candidate_count,
                     sampling_worker,
                     index=candidate_index,
                     positives_per_query=sampling["positives_per_query"],
-                    identity_fraction=sampling["identity_fraction"],
+                    identity_fraction=identity_fraction,
                     hard_pools=hard_pools,
-                    hard_fraction=sampling["hard_fraction"],
-                    semantic_hard_fraction=sampling["semantic_hard_fraction"],
-                    semantic_top_quota=sampling["semantic_top_quota"],
-                    semantic_context_quota=sampling["semantic_context_quota"],
-                    identity_rejection=identity_rejection,
+                    semantic_redraw=sampling["semantic_redraw"],
+                    rejection_enabled=rejection_enabled,
                     partial_id_quota=sampling["partial_id_quota"],
-                    rejection_mining_context_weight=rejection_mining_weight,
                 )
                 identity_crops = (
                     active_identity_sampler.sample(
@@ -984,6 +972,7 @@ def _train(cfg, output, resumed):
                     ],
                     identity_crops=identity_crops,
                     hard_identity_image_ids=sampled.hard_identity_ids,
+                    semantic_pairs=sampled.semantic_pairs,
                     **visual_options,
                 )
                 if prefetch and "context_layout" in visual:
@@ -1031,16 +1020,16 @@ def _train(cfg, output, resumed):
                 identity_generator.set_state(identity_state)
                 optimizer.zero_grad(set_to_none=True)
                 candidates = sampled.images
-                candidate_totals["candidate_semantic_hard"] += (
-                    sampled.semantic_hard_count
+                candidate_totals["candidate_semantic_pairs"] += sum(
+                    map(len, sampled.semantic_pairs or ())
                 )
-                candidate_totals["candidate_identity_hard"] += (
-                    sampled.identity_hard_count
+                candidate_totals["candidate_semantic_base_violations"] += (
+                    sampled.semantic_base_violations
+                )
+                candidate_totals["candidate_identity_hard"] += sum(
+                    map(len, sampled.hard_identity_ids)
                 )
                 candidate_totals["candidate_partial_id"] += sampled.partial_id_count
-                candidate_totals["candidate_rejection_context"] += (
-                    sampled.rejection_context_count
-                )
                 batch = build_batch(
                     rows,
                     candidates,
@@ -1053,24 +1042,11 @@ def _train(cfg, output, resumed):
                     ],
                     identity_crops=identity_crops,
                     hard_identity_image_ids=sampled.hard_identity_ids,
+                    semantic_pairs=sampled.semantic_pairs,
                     text_cache=text_cache,
                     prepared_visual=prepared_visual,
                     **visual_options,
                 )
-                if any(sampled.semantic_context_ids):
-                    candidate_totals["candidate_semantic_context"] += sum(
-                        map(len, sampled.semantic_context_ids)
-                    )
-                    batch["semantic_context_mask"] = torch.tensor(
-                        [
-                            [image in chosen for image in images]
-                            for images, chosen in zip(
-                                candidates, sampled.semantic_context_ids, strict=True
-                            )
-                        ],
-                        dtype=torch.bool,
-                        device=device,
-                    )
                 if state_pairs_epoch is not None:
                     positives = (
                         batch["positive_mask"] & batch["identity_positive_mask"]
@@ -1105,9 +1081,6 @@ def _train(cfg, output, resumed):
                         if key not in crop_totals
                     )
                     host_metrics = checks.cpu_values(metrics)
-                    used = host_metrics.pop("semantic_context_used", None)
-                    if used is not None:
-                        candidate_totals["candidate_semantic_context_used"] += int(used)
                     fine_counts = host_metrics.pop("fine_pair_counts", None)
                     values = dict(
                         zip(

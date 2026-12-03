@@ -286,8 +286,20 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
     cfg, cache = body_head_run
     cfg["retrieval"]["tau_bg"] = tau_bg
     snapshots = []
+    mining = []
     evaluate = training._evaluate
     encode_query = RCRModel.encode_query
+    mine = training.mine_hard_negatives
+    from_config = RCRModel.from_config
+
+    def build(*args, **kwargs):
+        model = from_config(*args, **kwargs)
+        # Keep both candidates covered so both gates exercise context gradients.
+        with torch.no_grad():
+            model.grounding.score.bias.fill_(5)
+        return model
+
+    monkeypatch.setattr(RCRModel, "from_config", staticmethod(build))
 
     def check_gate(model, *args, **kwargs):
         expected = 0.0 if model.binding_shared else tau_bg
@@ -295,6 +307,17 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
         return encode_query(model, *args, **kwargs)
 
     monkeypatch.setattr(RCRModel, "encode_query", check_gate)
+
+    def observe_mining(samples, cache, tokenizer, text_encoder, model, *args, **kwargs):
+        assert len(snapshots) == 1 and not model.binding_shared
+        assert not any(p.requires_grad for p in model.grounding.parameters())
+        assert not any(p.requires_grad for p in text_encoder.parameters())
+        mining.append(
+            mine(samples, cache, tokenizer, text_encoder, model, *args, **kwargs)
+        )
+        return mining[-1]
+
+    monkeypatch.setattr(training, "mine_hard_negatives", observe_mining)
 
     def observe(
         samples,
@@ -354,6 +377,7 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
         for row in (checkpoint.parent / "history.jsonl").read_text().splitlines()
     ]
     assert [row["phase"] for row in history] == ["warmup", "context", "context"]
+    assert len(mining) == 1
     evidence_base = snapshots[1][1] if tau_bg else snapshots[0][1]
     for base, ranking, _ in snapshots[1:]:
         torch.testing.assert_close(base, snapshots[0][0], rtol=0, atol=0)

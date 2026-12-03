@@ -2,11 +2,13 @@
 
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import torch
 
 from rcr.common.data import required_identity_ids
+from rcr.common.io import index_unique, iter_jsonl
+from rcr.dataset.positives import check_positive_context, validate_positive_set
 from rcr.proposed.supervision import head_identity
 
 
@@ -47,7 +49,7 @@ class PartialIdentity:
 
 
 def annotation_candidate_pools(data, samples, gallery_ids, *, include_partial=True):
-    """Index train GT once for identity supersets and overlapping wrong-ID images."""
+    """Index same-ID candidates and optional partial-ID examples for base training."""
     by_identity = defaultdict(set)
     by_image = {}
     for image_id in gallery_ids:
@@ -96,57 +98,68 @@ def identity_candidate_pools(data, samples, gallery_ids):
     )[0]
 
 
+def reviewed_candidate_pools(path, samples):
+    """Read the scope of a custom review catalog against finalized train labels."""
+    by_id = {row["sample_id"]: row for row in samples}
+    catalog = index_unique(
+        (row for row in iter_jsonl(path) if row["sample_id"] in by_id),
+        "sample_id",
+        "positive catalog",
+    )
+    # Final rows contain both the selected pair and the reviewed instruction.
+    check_positive_context(
+        list(catalog.values()),
+        [by_id[sample_id] for sample_id in catalog],
+        samples,
+        samples,
+    )
+    pools = {}
+    for sample_id, row in catalog.items():
+        validate_positive_set(row, by_id[sample_id])
+        pools[sample_id] = {candidate["image_id"] for candidate in row["candidates"]}
+    return pools
+
+
 def sampling_settings(config):
     settings = {
         "positives_per_query": 2,
         "identity_fraction": 0.5,
-        "hard_fraction": 0.0,
-        "semantic_hard_fraction": 0.0,
-        "semantic_top_quota": 0,
-        "semantic_context_quota": 0,
+        "semantic_redraw": True,
+        "rejection_top_m": 500,
         "warmup_epochs": 1,
-        "refresh_every_epochs": 2,
-        "pool_size": 100,
         "partial_id_quota": 0,
-        "rejection_mining_context_weight": 0.0,
     }
-    if config.keys() - settings.keys():
-        raise ValueError("unknown train.sampling setting")
-    settings.update(config)
-    if settings["positives_per_query"] < 1:
-        raise ValueError("positives_per_query must be positive")
-    fractions = settings["identity_fraction"], settings["hard_fraction"]
-    if (
-        any(
-            type(value) not in (int, float) or not 0 <= value <= 1
-            for value in (*fractions, settings["semantic_hard_fraction"])
-        )
-        or sum(fractions) > 1
-    ):
-        raise ValueError("negative fractions must be in [0, 1] and sum to <= 1")
-    if settings["warmup_epochs"] < 0:
-        raise ValueError("warmup_epochs must be nonnegative")
-    if settings["refresh_every_epochs"] < 1 or settings["pool_size"] < 1:
-        raise ValueError("hard-negative intervals and pool size must be positive")
-    for key in ("partial_id_quota", "semantic_top_quota", "semantic_context_quota"):
-        if type(settings[key]) is not int or settings[key] < 0:
-            raise ValueError(f"{key} must be a nonnegative integer")
-    weight = settings["rejection_mining_context_weight"]
-    if type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0:
+    if not isinstance(config, dict):
+        raise ValueError("train.sampling must be a mapping")
+    if unknown := config.keys() - settings.keys():
         raise ValueError(
-            "rejection_mining_context_weight must be finite and nonnegative"
+            f"unknown train.sampling settings: {', '.join(sorted(unknown))}"
         )
+    settings.update(config)
+    for key, minimum in (
+        ("positives_per_query", 1),
+        ("rejection_top_m", 1),
+        ("warmup_epochs", 0),
+        ("partial_id_quota", 0),
+    ):
+        if type(settings[key]) is not int or settings[key] < minimum:
+            raise ValueError(f"train.sampling.{key} must be an integer >= {minimum}")
+    fraction = settings["identity_fraction"]
+    if type(fraction) not in (int, float) or not 0 <= fraction <= 1:
+        raise ValueError("train.sampling.identity_fraction must be in [0, 1]")
+    if type(settings["semantic_redraw"]) is not bool:
+        raise ValueError("train.sampling.semantic_redraw must be a boolean")
     return settings
 
 
 class CandidateIndex:
-    """Precomputed positives, exclusions, same-ID and partial-ID candidates."""
+    """Precomputed positives, exclusions and same-ID candidates."""
 
     def __init__(
         self, samples, gallery_ids, identity_pools, excluded=None, *, partial_pools=None
     ):
-        self.gallery = list(gallery_ids)
-        self.gallery_set = gallery = set(gallery_ids)
+        self.gallery = tuple(gallery_ids)
+        gallery = set(self.gallery)
         self.rows = {}
         self.partial = {}
         for sample in samples:
@@ -169,11 +182,12 @@ class CandidateIndex:
                 if image_id in gallery and image_id not in forbidden
             ]
             self.rows[sample_id] = positives, forbidden, identity
-            self.partial[sample_id] = {
-                image_id: info
-                for image_id, info in (partial_pools or {}).get(sample_id, {}).items()
-                if image_id in gallery and image_id not in forbidden
-            }
+            if partial_pools:
+                self.partial[sample_id] = {
+                    image_id: info
+                    for image_id, info in partial_pools.get(sample_id, {}).items()
+                    if image_id in gallery and image_id not in forbidden
+                }
 
 
 def _draw(pool, count, generator):
@@ -201,7 +215,7 @@ def _random_negatives(gallery, forbidden, count, generator):
 
 
 def _partial_negatives(sample, pool, row, count, quota, generator):
-    """Top up partial IDs, reserving error types before weighted diversity draws."""
+    """Sample partial IDs for base training with the annotated omission patterns."""
     if not pool:
         return []
     present = [pool[image_id] for image_id in row if image_id in pool]
@@ -272,17 +286,19 @@ def _partial_negatives(sample, pool, row, count, quota, generator):
     return selected
 
 
+def _draw_one(pool, generator):
+    if len(pool) == 1:
+        return pool[0]
+    return pool[int(torch.randint(len(pool), (), generator=generator))]
+
+
 @dataclass
 class SampledCandidates:
-    """Candidate IDs and the train-only provenance of actual hard selections."""
-
     images: list[list[str]]
     hard_identity_ids: list[set[str]]
-    semantic_hard_count: int
-    identity_hard_count: int
-    partial_id_count: int = 0
-    rejection_context_count: int = 0
-    semantic_context_ids: list[set[str]] = field(default_factory=list)
+    semantic_pairs: list[list[tuple[str, str]]] | None
+    semantic_base_violations: int
+    partial_id_count: int
 
 
 def sample_candidates(
@@ -294,128 +310,107 @@ def sample_candidates(
     positives_per_query=2,
     identity_fraction=0.5,
     hard_pools=None,
-    hard_fraction=0.0,
-    semantic_hard_fraction=0.0,
-    semantic_top_quota=0,
-    semantic_context_quota=0,
-    identity_rejection=False,
+    semantic_redraw=True,
+    rejection_enabled=False,
     partial_id_quota=0,
-    rejection_mining_context_weight=0.0,
 ):
-    """Draw positives, same-ID, mined wrong-ID, partial-ID, then random images.
-
-    Small same-ID pools are retained in full. Fallback images are never tagged
-    as mined hard identity negatives, even if they happen to have a wrong ID.
-    """
-    rows, hard_identity_ids, semantic_context_ids = [], [], []
-    semantic_hard_count = identity_hard_count = 0
-    partial_id_count = rejection_context_count = 0
+    """Draw one base-conditioned negative per positive when mining is active."""
+    if type(num_candidates) is not int or num_candidates < 2:
+        raise ValueError("training requires at least two candidates")
+    if rejection_enabled and hard_pools is None:
+        raise ValueError("rejection sampling requires a prepared coarse shortlist")
+    rows, hard_identity_ids, pairs_by_query = [], [], []
+    semantic_base_violations = partial_id_count = 0
     for sample in samples:
-        positives, base_forbidden, identity_pool = index.rows[sample["sample_id"]]
-        positive_count = min(positives_per_query, len(positives), num_candidates - 1)
-        row = _draw(positives, positive_count, generator)
+        sample_id = sample["sample_id"]
+        positives, base_forbidden, identity_pool = index.rows[sample_id]
+        pools = hard_pools[sample_id] if hard_pools is not None else None
+        rejection_pool = pools["rejection"] if rejection_enabled else ()
+        positive_limit = num_candidates - 1
+        row_generator = generator
+        if pools is not None:
+            # Reserve room for one semantic negative per positive and one rejection.
+            positive_limit = max(1, (num_candidates - bool(rejection_pool)) // 2)
+            # A redraw must leave later positives and rejection draws paired
+            # across runs of the uniform and base-conditioned samplers.
+            seed = int(torch.randint(2**63 - 1, (), generator=generator))
+            row_generator = torch.Generator().manual_seed(seed)
+        positive_count = min(positives_per_query, len(positives), positive_limit)
+        row = _draw(positives, positive_count, row_generator)
         forbidden = set(base_forbidden)
+        rejection = (
+            index.gallery[_draw_one(rejection_pool, row_generator)]
+            if rejection_pool
+            else None
+        )
 
-        negative_count = num_candidates - positive_count
-        pools = (hard_pools or {}).get(sample["sample_id"], {})
-        identity_set = set(identity_pool)
+        pairs = []
+        if pools is not None and (negative_scores := pools["negative_scores"]):
+            negative_images = list(negative_scores)
+            for positive in row[:positive_count]:
+                positive_score = pools["positive_scores"].get(positive)
+                if positive_score is None:
+                    continue
+                negative = _draw_one(negative_images, row_generator)
+                if (
+                    semantic_redraw
+                    and len(negative_images) > 1
+                    and negative_scores[negative] < positive_score
+                ):
+                    negative = _draw_one(negative_images, row_generator)
+                semantic_base_violations += negative_scores[negative] >= positive_score
+                pairs.append((positive, negative))
+                if negative not in forbidden:
+                    row.append(negative)
+                    forbidden.add(negative)
+        pairs_by_query.append(pairs)
 
-        def draw(
-            pool, count, *, hard=False, keep_first=0, row=row, forbidden=forbidden
-        ):
-            pool = list(
-                dict.fromkeys(
-                    i for i in pool if i in index.gallery_set and i not in forbidden
-                )
-            )
-            if hard:
-                pool = pool[: 2 * count]
-            first = pool[: min(keep_first, count)]
-            chosen = first + _draw(pool[len(first) :], count - len(first), generator)
-            row.extend(chosen)
-            forbidden.update(chosen)
-            return chosen
+        same_id_count = len(row) - positive_count
+        hard = set()
+        if rejection is not None and len(row) < num_candidates:
+            row.append(rejection)
+            forbidden.add(rejection)
+            hard.add(rejection)
+        hard_identity_ids.append(hard)
 
-        identity_quota = int(negative_count * identity_fraction)
-        semantic_quota = math.ceil(identity_quota * semantic_hard_fraction)
-        semantic_hard = []
-        if len(identity_pool) > identity_quota:
-            semantic_hard = draw(
-                [i for i in pools.get("semantic", ()) if i in identity_set],
-                semantic_quota,
-                hard=True,
-                keep_first=semantic_top_quota,
+        identity_quota = int((num_candidates - positive_count) * identity_fraction)
+        identity_count = min(
+            num_candidates - len(row),
+            max(0, identity_quota - same_id_count),
+        )
+        if identity_count:
+            identity = _draw(
+                [image for image in identity_pool if image not in forbidden],
+                identity_count,
+                row_generator,
             )
-        semantic_hard_count += len(semantic_hard)
-        draw(identity_pool, identity_quota - len(semantic_hard))
-
-        hard_quota = int(negative_count * hard_fraction)
-        if identity_rejection:
-            context_hard = (
-                draw(
-                    [
-                        i
-                        for i in pools.get("rejection_context", ())[:2]
-                        if i not in identity_set
-                    ],
-                    1,
-                )
-                if hard_quota and rejection_mining_context_weight > 0
-                else []
-            )
-            rejection_context_count += len(context_hard)
-            identity_hard = context_hard + draw(
-                [i for i in pools.get("identity", ()) if i not in identity_set],
-                hard_quota - len(context_hard),
-                hard=True,
-            )
-        else:
-            # Without an eligible fine-mined pool, retain coarse hard candidates.
-            draw(pools.get("coarse", ()), hard_quota)
-            identity_hard = []
-        hard_identity_ids.append(set(identity_hard))
-        identity_hard_count += len(identity_hard)
-        if partial_id_quota:
+            row.extend(identity)
+            forbidden.update(identity)
+        partial_pool = index.partial.get(sample_id, {}) if pools is None else {}
+        if partial_pool and partial_id_quota:
             partial = _partial_negatives(
                 sample,
-                index.partial[sample["sample_id"]],
+                partial_pool,
                 row,
                 num_candidates - len(row),
                 partial_id_quota,
-                generator,
+                row_generator,
             )
             row.extend(partial)
             forbidden.update(partial)
         row.extend(
             _random_negatives(
-                index.gallery,
-                forbidden,
-                num_candidates - len(row),
-                generator,
+                index.gallery, forbidden, num_candidates - len(row), row_generator
             )
         )
-        partial_id_count += sum(i in index.partial[sample["sample_id"]] for i in row)
-        # Optional context draws may replace only the randomly mined same-ID slots.
-        replaceable = semantic_hard[semantic_top_quota:]
-        count = min(semantic_context_quota, len(replaceable))
-        window = pools.get("semantic_context", ())[: 2 * count]
-        new_ids = [
-            image
-            for image in dict.fromkeys(window)
-            if image in identity_set and image not in row
-        ]
-        replacements = _draw(new_ids, count, generator)
-        for old, new in zip(reversed(replaceable), replacements, strict=False):
-            row[row.index(old)] = new
-        semantic_context_ids.append(set(replacements))
-        permutation = torch.randperm(num_candidates, generator=generator).tolist()
+        partial_id_count += sum(image in partial_pool for image in row)
+        permutation = torch.randperm(num_candidates, generator=row_generator).tolist()
         rows.append([row[position] for position in permutation])
+
     return SampledCandidates(
         rows,
         hard_identity_ids,
-        semantic_hard_count,
-        identity_hard_count,
+        pairs_by_query if hard_pools is not None else None,
+        semantic_base_violations,
         partial_id_count,
-        rejection_context_count,
-        semantic_context_ids,
     )

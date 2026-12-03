@@ -116,40 +116,43 @@ checkpoints can still be retrieved.
 
 ## Sampling and training diagnostics
 
-Candidate rows contain `train.candidates` unique images, drawn from Full
-Positives, same-ID semantic negatives, mined wrong-ID negatives, partial-ID
-top-up and random fallback. Hard-negative mining starts after
-`train.sampling.warmup_epochs` and refreshes at
-`train.sampling.refresh_every_epochs` intervals when the configured quotas
-require it. The context rejection loss uses `loss.context_rejection_weight`
-during context training after sampling warmup, when wrong-ID hard mining is active.
+Warmup samples Full Positives, random same-ID candidates up to
+`train.sampling.identity_fraction`, annotated partial-ID candidates up to
+`train.sampling.partial_id_quota`, and random remaining images. When the
+context phase starts, the miner scores the eligible train images once with the
+matching base. The canonical export's Full Positive review covers the same-ID
+gallery of each query. Set `data.positive_catalog` when the review covered a
+restricted candidate set. Training matches those catalog tasks to the final
+queries and intersects their candidates with the same-ID pool.
 
-When enabled, `train.sampling.partial_id_quota` applies throughout training to
-queries requiring at least two distinct IDs, including one-Subject GROUP
-queries. The quota includes partial-ID images already drawn by mining. It
-prioritizes missing-one-ID examples and preserves absent-Subject and
-missing-member diversity. Images containing all required IDs plus extra people
-remain identity positives.
+`train.sampling.positives_per_query` caps the number of positives. During
+context training the sampler draws one same-ID negative per positive with
+coverage, allowing one redraw when the base ranks the initial negative below
+that positive. Set `train.sampling.semantic_redraw=false` for the matched
+uniform ablation. Both settings draw the same positives and rejection images
+with the same seed. The context-only phase caps each row at two images per
+configured positive and one extra image when rejection is active, bounded by
+`train.candidates`. A negative drawn for multiple positives appears once in
+the row. Random fillers give rows in the same batch a common width.
 
-`train.sampling.semantic_top_quota` reserves top-ranked eligible same-ID
-negatives. `train.sampling.semantic_context_quota` can replace randomly mined
-same-ID negatives using raw H. For wrong-ID rejection mining, the context
-coefficient comes from `train.sampling.rejection_mining_context_weight`.
-`hard_negatives.json` records the pools and mining coefficient. Mid-epoch
-resume restores those pools and the consumed generator state.
+When `loss.context_rejection_weight` is positive, rejection starts during the
+context phase after `train.sampling.warmup_epochs`. The sampler draws one
+wrong-ID image per query from the saved coarse `train.sampling.rejection_top_m`
+shortlist. `train.mining_batch_size` controls how many queries the miner
+encodes at once. The sampler reuses `hard_negatives.json` throughout the
+context phase. Keep this file with `last.pt` for resume. Its SHA-256 and the
+consumed generator state are recorded in the checkpoint.
 
 | Counter in `history.jsonl` | Meaning |
 | --- | --- |
-| `train_candidate_partial_id` | All selected partial-ID images, including mined and random draws |
-| `train_candidate_rejection_context` | Actual selections from the wrong-ID context slot |
-| `train_candidate_semantic_context` | Actual same-ID context replacements |
-| `train_candidate_semantic_context_used` | Context replacements paired with at least one Full Positive in the semantic loss |
-| `train_fine_effective_pairs` | Full Positive / same-ID negative pairs with positive predicted coverage on both images |
+| `train_candidate_semantic_pairs` | Drawn Full Positive / same-ID negative pairs |
+| `train_candidate_semantic_base_violations` | Drawn pairs in which the cached base scores the negative at least as high as the positive |
+| `train_candidate_identity_hard` | Wrong-ID images drawn from the fixed coarse shortlist |
+| `train_candidate_partial_id` | Partial-ID images sampled during base training |
+| `train_fine_effective_pairs` | Drawn semantic pairs with positive live predicted coverage on both images |
 | `train_fine_effective_queries`, `train_fine_effective_fraction` | Count and fraction of sampled query rows with at least one such pair |
 
-Epoch totals include repeated draws. A replacement paired with two positives
-counts once in `train_candidate_semantic_context_used` and twice in
-`train_fine_effective_pairs`. Case-specific counters such as
+Epoch totals include repeated query draws. Case-specific counters such as
 `train_fine_effective_pairs_relational` use the same eligibility rule.
 
 ## Retrieve and evaluate
@@ -218,7 +221,8 @@ or shortlist requires fresh retrieval. See the [reporting guide](experiments.md)
 
 - `config.yaml` contains the effective training configuration.
 - `best.pt` contains the validation-selected model, text projection and adapter weights.
-- `last.pt` also records durable optimizer and training state for exact resume.
+- `last.pt` records durable optimizer and training state for exact resume.
+- `hard_negatives.json` holds the context phase's train scores and rejection pools.
 - `selected.yaml` binds the checkpoint hash, validation fingerprint and score settings.
 - `selected/val/` contains selected validation rankings and metrics.
 - `history.jsonl` records committed epoch metrics.

@@ -24,6 +24,7 @@ from rcr.proposed.matching import (
 from rcr.proposed.nn.encoders import TextEncoder
 from rcr.proposed.nn.model import QueryEncoding, RCRModel
 from rcr.proposed.prefetch import OrderedPrefetch, PackedPersons, VisualStager
+from rcr.proposed.sampling import CandidateIndex
 from rcr.proposed.scores import (
     fafa_binding_scores,
     identity_scores,
@@ -902,7 +903,7 @@ def test_zero_context_mining_skips_reasoner_and_preserves_binding(objective_batc
 
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("prefetch", [0, 1])
-def test_rejection_mining_reuses_matching_and_loads_only_wrong_id_scenes(
+def test_mining_loads_only_same_id_native_evidence_and_skips_target_scenes(
     tiny_ranker, monkeypatch, device, prefetch
 ):
     cache, model, text, samples, settings = tiny_ranker
@@ -951,27 +952,25 @@ def test_rejection_mining_reuses_matching_and_loads_only_wrong_id_scenes(
                 text,
                 model,
                 torch.device(device),
-                gallery_ids=cache.image_ids,
+                index=CandidateIndex(
+                    samples[:1], cache.image_ids, {"train": ["a", "n", "vq"]}
+                ),
                 retrieval={
                     **settings,
                     "coarse_beta": 0,
                     "fine_batch_size": 1,
                     "prefetch_batches": prefetch,
                 },
-                pool_size=64,
-                identity_image_ids={"train": {"a", "n", "vq"}},
-                semantic_hard=True,
-                identity_rejection=True,
-                rejection_mining_context_weight=0.005,
+                rejection_top_m=500,
             )
     finally:
         handle.remove()
-    assert Counter(scenes) == Counter(cache.by_id[i] for i in ("va", "vn"))
-    assert Counter(natives) == Counter(cache.by_id[i] for i in ("n", "vq", "va", "vn"))
-    assert sum(matched) == 4  # Two semantic, two wrong-ID: no union rescore.
-    assert sum(reasoned) == 2
-    assert set(pools["train"]["semantic"]) == {"n", "vq"}
-    assert set(pools["train"]["identity"]) == {"va", "vn"}
+    assert not scenes and not reasoned
+    assert Counter(natives) == Counter(cache.by_id[i] for i in ("a", "n", "vq"))
+    assert sum(matched) == 3
+    assert set(pools["train"]["positive_scores"]) == {"a"}
+    assert set(pools["train"]["negative_scores"]) == {"n", "vq"}
+    assert {cache.image_ids[i] for i in pools["train"]["rejection"]} == {"va", "vn"}
     assert (
         audit.counts["cuda_boolean_index"] == audit.counts["cuda_dynamic_shapes"] == 0
     )

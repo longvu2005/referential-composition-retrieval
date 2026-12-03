@@ -634,6 +634,8 @@ def test_gemini_context_pairs_batch_and_publish(tmp_path, monkeypatch, smoke):
                 payload = request["request"]
                 parts = payload["contents"][0]["parts"]
                 assert sum("inlineData" in part for part in parts) == 2
+                assert payload["generationConfig"]["maxOutputTokens"] == 1024
+                assert "responseJsonSchema" not in payload["generationConfig"]
                 assert (
                     payload["generationConfig"]["mediaResolution"]
                     == "MEDIA_RESOLUTION_HIGH"
@@ -644,23 +646,12 @@ def test_gemini_context_pairs_batch_and_publish(tmp_path, monkeypatch, smoke):
             assert file == "files/download"
             outputs = []
             for row in reversed(rows):
-                condition = row["final_change"].removeprefix(
-                    "then retrieve target images where "
-                )
-                if row["split"] == "val":
-                    edit_type, replacement = (
-                        "spatial_direction",
-                        condition.replace("left", "right"),
-                    )
-                else:
-                    edit_type = "action_role_swap"
-                    replacement = condition.translate(str.maketrans("12", "21"))
-                output = dict(
-                    edit_type=edit_type,
-                    original_span=condition,
-                    replacement_span=replacement,
-                    reason="different roles",
-                )
+                output = {
+                    "train": "Subject 2 stands while Subject 1 is seated",
+                    "val": "then retrieve target images where Subject 1 sits "
+                    "to the right of Subject 2.",
+                    "test": "Subject 2 hands a cup to Subject 1",
+                }[row["split"]]
                 outputs.append(
                     json.dumps(
                         {
@@ -669,9 +660,7 @@ def test_gemini_context_pairs_batch_and_publish(tmp_path, monkeypatch, smoke):
                                 "candidates": [
                                     {
                                         "finishReason": "STOP",
-                                        "content": {
-                                            "parts": [{"text": json.dumps(output)}]
-                                        },
+                                        "content": {"parts": [{"text": output}]},
                                     }
                                 ]
                             },
@@ -702,16 +691,31 @@ def test_gemini_context_pairs_batch_and_publish(tmp_path, monkeypatch, smoke):
         batch.submit(rows, tmp_path, tmp_path / "batch.json")
     assert len(calls) == 1
     batch.collect(rows, tmp_path / "batch.json")
+    assert (tmp_path / "responses.jsonl").is_file()
+
+    def no_api():
+        pytest.fail("already downloaded responses can be collected offline")
+
+    monkeypatch.setattr(batch, "client_for_batch", no_api)
+    batch.collect(rows, tmp_path / "batch.json")
     candidates = load_jsonl(tmp_path / "candidates.jsonl")
     assert [c["status"] for c in candidates] == ["candidate", "candidate", "candidate"]
     assert candidates[1]["negative_change"].endswith("to the right of Subject 2")
     assert candidates[0]["negative_change"].endswith(
-        "Subject 2 is standing and Subject 1 is sitting"
+        "Subject 2 stands while Subject 1 is seated"
     )
+    pending = write_catalog(tmp_path / "context_pairs.jsonl", rows, work_dir=tmp_path)
+    assert [row["status"] for row in pending] == ["pending_review"] * 3
+    assert all("negative_change" not in row for row in pending)
 
     write_jsonl(
         tmp_path / "reviewed.jsonl",
         [
+            {
+                "pair_id": candidates[0]["pair_id"],
+                "candidate_sha256": candidates[0]["candidate_sha256"],
+                "decision": "accept",
+            },
             {
                 "pair_id": candidates[1]["pair_id"],
                 "candidate_sha256": candidates[1]["candidate_sha256"],
@@ -725,8 +729,10 @@ def test_gemini_context_pairs_batch_and_publish(tmp_path, monkeypatch, smoke):
         ],
     )
     output = write_catalog(tmp_path / "context_pairs.jsonl", rows, work_dir=tmp_path)
-    assert [r["status"] for r in output] == ["unverified", "verified", "pending_review"]
+    assert [r["status"] for r in output] == ["verified", "verified", "pending_review"]
     assert "negative_change" not in output[2]
+    assert output[0]["negative_change"] == candidates[0]["negative_change"]
+    assert "edit_type" not in output[0]
 
 
 def test_gemini_smoke_plan_samples_all_splits_and_uses_the_full_batch_model():
@@ -763,3 +769,93 @@ def test_gemini_smoke_plan_samples_all_splits_and_uses_the_full_batch_model():
     assert smoke["model"] == full["model"] == "gemini-3.5-flash-lite"
     assert smoke["max_output_tokens"] * len(pairs) == full["max_output_tokens"] * 12
     assert smoke["estimated_upper_usd"] < full["estimated_upper_usd"]
+
+
+def test_gemini_sentence_only_diagnostics():
+    from tools.data.gemini_context_pairs import parse_candidate
+
+    pair = {
+        "pair_id": "p",
+        "sample_id": "q",
+        "split": "train",
+        "case_type": "DUAL",
+        "target": {"image_id": "t"},
+        "final_change": (
+            "then retrieve target images where Subject 1 stands by Subject 2"
+        ),
+    }
+    state = {"model": "model", "job_name": "batches/job", "prompt_sha256": "prompt"}
+
+    def reply(text, finish="STOP"):
+        return {
+            "response": {
+                "candidates": [
+                    {
+                        "finishReason": finish,
+                        "content": {
+                            "parts": [
+                                {"thought": True, "text": "internal"},
+                                {"text": text},
+                            ]
+                        },
+                    },
+                ]
+            }
+        }
+
+    result = parse_candidate(pair, reply("Subject 2 sits behind subject 1."), state)
+    assert result["status"] == "candidate"
+    assert result["negative_change"] == (
+        "then retrieve target images where Subject 2 sits behind Subject 1"
+    )
+    assert parse_candidate(pair, reply("SKIP"), state)["status"] == "skip"
+    assert (
+        parse_candidate(pair, reply("Subject 1 stands by Subject 2"), state)[
+            "error_code"
+        ]
+        == "invalid_condition"
+    )
+    assert (
+        parse_candidate(pair, reply("Subject 1 runs"), state)["error_code"]
+        == "invalid_condition"
+    )
+    assert (
+        parse_candidate(pair, reply("Subject 2", "MAX_TOKENS"), state)["error_code"]
+        == "max_tokens"
+    )
+
+
+def test_gemini_reset_keeps_original_samples(tmp_path, monkeypatch):
+    from rcr.common.io import load_jsonl
+    from tools.data import gemini_context_pairs as batch
+
+    final = tmp_path / "final"
+    final.mkdir()
+    original = final / "samples.jsonl"
+    original.write_text('{"sample_id":"q"}\n')
+    work = tmp_path / "context_pairs"
+    monkeypatch.setattr(batch, "WORK_DIR", work)
+    for directory in (work, work / "smoke", work / "v2" / "smoke"):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "batch.json").write_text("old job")
+        (directory / "reviewed.jsonl").write_text("old review")
+    pairs = [
+        {
+            "pair_id": "p",
+            "sample_id": "q",
+            "split": "train",
+            "case_type": "DUAL",
+            "reference": {"image_id": "r"},
+            "target": {"image_id": "t"},
+        }
+    ]
+
+    batch.reset(pairs, final, work, smoke=True)
+    assert not (work / "smoke" / "batch.json").exists()
+    assert (work / "batch.json").exists()
+    batch.reset(pairs, final, work)
+    assert list(work.rglob("*.json*")) == []
+    assert (
+        load_jsonl(final / "context_pairs.jsonl")[0]["status"] == "pending_generation"
+    )
+    assert original.read_text() == '{"sample_id":"q"}\n'

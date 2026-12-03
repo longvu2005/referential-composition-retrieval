@@ -21,7 +21,6 @@ from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
     FINE_SCORE_MODE,
-    MINING_CONTEXT_WEIGHT,
     POOLING_MODES,
     combine_scores,
     identity_scores_batched,
@@ -869,87 +868,51 @@ def mine_hard_negatives(
     model,
     device,
     *,
-    gallery_ids,
+    index,
     retrieval,
-    pool_size,
-    excluded=None,
+    rejection_top_m=0,
+    reviewed_candidates=None,
     query_batch_size=1,
     text_cache=None,
-    identity_image_ids=None,
-    semantic_hard=False,
-    semantic_context_queries=(),
-    identity_rejection=False,
-    rejection_mining_context_weight=0.0,
 ):
-    """Mine train-only coarse or fine-ranked semantic/identity negative pools.
-
-    Coarse filters each requested group to ``pool_size`` images. Base pools use
-    binding, coverage and coarse fusion over their union at H=0.
-    The optional rejection slot compares ranks with/without H on the same
-    wrong-ID shortlist. Requested same-ID shortlists also rank by raw H.
-    Both rankings reuse the base assignment. Labels stay outside the scorer.
-    """
+    """Score train pairs once and save wrong-ID candidates from the coarse Top-M."""
     from rcr.proposed.nn.encoders import QueryTextCache, encode_query_text
 
-    settings = retrieval_settings(retrieval, model.coarse_beta)
-    settings["context_weight"] = MINING_CONTEXT_WEIGHT
-    if type(pool_size) is not int or pool_size < 1:
-        raise ValueError("mining pool_size must be a positive integer")
+    if type(rejection_top_m) is not int or rejection_top_m < 0:
+        raise ValueError("rejection_top_m must be a nonnegative integer")
     if type(query_batch_size) is not int or query_batch_size < 1:
-        raise ValueError("mining query_batch_size must be a positive integer")
-    if (
-        type(rejection_mining_context_weight) not in (int, float)
-        or not math.isfinite(rejection_mining_context_weight)
-        or rejection_mining_context_weight < 0
-    ):
-        raise ValueError(
-            "rejection_mining_context_weight must be finite and nonnegative"
-        )
-    context_mining = identity_rejection and rejection_mining_context_weight > 0
-    fine_mining = semantic_hard or identity_rejection
-    if fine_mining and (
-        identity_image_ids is None
-        or any(row["sample_id"] not in identity_image_ids for row in samples)
-    ):
-        raise ValueError("fine mining requires train identity candidate sets")
+        raise ValueError("mining_batch_size must be a positive integer")
+    settings = retrieval_settings(retrieval, model.coarse_beta)
     gallery_ids, gallery_by_id, image_indices = _gallery_scope(
-        cache, gallery_ids, samples, "mining"
+        cache, index.gallery, samples, "mining"
     )
-    excluded = excluded or {}
-    forbidden = {
-        row["sample_id"]: set(row["positive_image_ids"])
-        | {row["query_image_id"]}
-        | set(excluded.get(row["sample_id"], ()))
-        for row in samples
-    }
-    limit = pool_size + max(map(len, forbidden.values()))
     samples = inference_samples(samples)
-    if fine_mining:
-        cache.validate_samples(samples)
     text_cache = text_cache or QueryTextCache(tokenizer)
-    text_cache.prepare(list(samples))
+    text_cache.prepare(samples)
+    groups = {}
+    for row in samples:
+        groups.setdefault(len(row["subjects"]), []).append(row)
 
-    subject_groups = {}
-    for sample in samples:
-        subject_groups.setdefault(len(sample["subjects"]), []).append(sample)
-    need_state = settings["coarse_beta"] != 0
+    beta = settings["coarse_beta"]
+    binding_scale = model.binding_scale.item()
     pools = {}
-
-    with evaluating(model, text_encoder):
-        gallery_identity, gallery_state = _encode_gallery(
-            cache,
-            model,
-            device,
-            settings["identity_batch_size"],
-            image_indices,
-            state=need_state,
-            budget_mib=settings["gpu_cache_mib"],
-        )
-        binding_scale = model.binding_scale.item()
-        progress = tqdm(total=len(samples), desc="mine train negatives")
-        for sample_group in subject_groups.values():
-            for start in range(0, len(sample_group), query_batch_size):
-                rows = sample_group[start : start + query_batch_size]
+    with (
+        evaluating(model, text_encoder),
+        tqdm(total=len(samples), desc="prepare train negatives") as progress,
+    ):
+        if rejection_top_m:
+            gallery_identity, gallery_state = _encode_gallery(
+                cache,
+                model,
+                device,
+                settings["identity_batch_size"],
+                image_indices,
+                state=beta != 0,
+                budget_mib=settings["gpu_cache_mib"],
+            )
+        for group in groups.values():
+            for start in range(0, len(group), query_batch_size):
+                rows = group[start : start + query_batch_size]
                 text = encode_query_text(
                     rows, tokenizer, text_encoder, device, text_cache=text_cache
                 )
@@ -958,217 +921,111 @@ def mine_hard_negatives(
                 )
                 scene, people, boxes, mask = cache.load(indices)
                 mask = mask.to(device)
-                if fine_mining:
-                    queries = model.encode_query(
-                        scene.to(device),
-                        people.to(device),
-                        boxes.to(device),
-                        patch_hw=cache.patch_hw,
-                        query_person_mask=mask,
-                        tau_bg=settings["tau_bg"],
-                        fafa_query=cache.native_queries(rows, people.shape[1]).to(
-                            device
-                        ),
-                        **{
-                            key: value
-                            for key, value in text.items()
-                            if key != "change_global"
-                        },
-                    )
-                    logits, query_identity = queries.logits, queries.identity
-                else:
-                    logits, query_identity = model.encode_grounded_identity(
-                        scene.to(device),
-                        people.to(device),
-                        boxes.to(device),
-                        text["selections"],
-                        cache.patch_hw,
-                        text["selection_mask"],
-                    )
-
-                identity = query_identity.new_empty(len(rows), len(gallery_ids))
-                offset = 0
-                for people_cpu, mask_cpu in gallery_identity:
-                    for j in range(0, len(people_cpu), settings["coarse_batch_size"]):
-                        stop = min(j + settings["coarse_batch_size"], len(people_cpu))
-                        identity[:, offset + j : offset + stop] = (
-                            identity_scores_batched(
-                                query_identity,
-                                logits,
-                                people_cpu[j:stop].to(device),
-                                mask_cpu[j:stop].to(device),
-                                query_mask=mask,
-                                body_head=model.body_head,
-                            )
-                        )
-                    offset += len(people_cpu)
-
-                state = None
-                if need_state:
-                    query_state = model.encode_text_state(text["change_global"])
-                    state = query_identity.new_empty(len(rows), len(gallery_ids))
-                    for j in range(0, len(gallery_ids), settings["coarse_batch_size"]):
-                        stop = j + settings["coarse_batch_size"]
-                        state[:, j:stop] = (
-                            query_state @ gallery_state[j:stop].to(device).T
-                        )
-
-                host_coarse = cpu_tensors(
-                    {
-                        "identity": identity,
-                        **({"state": state} if state is not None else {}),
-                    }
+                queries = model.encode_query(
+                    scene.to(device),
+                    people.to(device),
+                    boxes.to(device),
+                    patch_hw=cache.patch_hw,
+                    query_person_mask=mask,
+                    tau_bg=settings["tau_bg"],
+                    fafa_query=cache.native_queries(rows, people.shape[1]).to(device),
+                    **{
+                        key: value
+                        for key, value in text.items()
+                        if key != "change_global"
+                    },
                 )
-                identity, state = host_coarse["identity"], host_coarse.get("state")
+                host_coarse = {}
+                if rejection_top_m:
+                    host_coarse["identity"] = _coarse_scores_chunked(
+                        queries.identity,
+                        queries.logits,
+                        mask,
+                        gallery_identity,
+                        settings["coarse_batch_size"],
+                        body_head=model.body_head,
+                    ).float()
+                    if beta:
+                        query_state = model.encode_text_state(text["change_global"])
+                        host_coarse["state"] = torch.cat(
+                            [
+                                query_state @ chunk.to(device, non_blocking=True).T
+                                for chunk in gallery_state.split(
+                                    settings["coarse_batch_size"]
+                                )
+                            ],
+                            dim=1,
+                        ).float()
+                    host_coarse = cpu_tensors(host_coarse)
+
                 for n, row in enumerate(rows):
-                    query_index = gallery_by_id[row["query_image_id"]]
-                    scores = combine_scores(
-                        identity[n],
-                        None if state is None else state[n],
-                        beta=settings["coarse_beta"],
-                        exclude_index=query_index,
-                    )
-                    order = torch.argsort(scores, descending=True, stable=True)
                     sample_id = row["sample_id"]
-                    pools[sample_id] = {}
-                    if not identity_rejection:
-                        pools[sample_id]["coarse"] = [
-                            gallery_ids[index]
-                            for index in order[:limit].tolist()
-                            if gallery_ids[index] not in forbidden[sample_id]
-                        ][:pool_size]
-                    if not fine_mining:
-                        continue
-                    # Build the bounded union in coarse order for stable ties.
-                    eligible = (
-                        torch.tensor(
-                            [i not in forbidden[sample_id] for i in gallery_ids]
-                        )
-                        & scores.isfinite()
-                    )
-                    same_id = torch.tensor(
-                        [i in identity_image_ids[sample_id] for i in gallery_ids]
-                    )
-                    negative_groups = {}
-                    if semantic_hard:
-                        negative_groups["semantic"] = eligible & same_id
-                    if identity_rejection:
-                        negative_groups["identity"] = eligible & ~same_id
-                    screened = [
-                        order[membership[order]][:pool_size]
-                        for membership in negative_groups.values()
-                    ]
-                    selected = torch.cat(screened)
-                    shortlist = order[torch.isin(order, selected)]
-                    pools[sample_id].update({name: [] for name in negative_groups})
-                    if context_mining:
-                        pools[sample_id]["rejection_context"] = []
-                    semantic_context = (
-                        semantic_hard and sample_id in semantic_context_queries
-                    )
-                    if semantic_context:
-                        pools[sample_id]["semantic_context"] = []
-                    if not shortlist.numel():
-                        continue
-                    wrong = (
-                        negative_groups["identity"][shortlist]
-                        if identity_rejection
-                        else torch.zeros_like(shortlist, dtype=torch.bool)
-                    )
-                    needs_context = (wrong & context_mining) | (
-                        ~wrong & semantic_context
-                    )
-                    components = {}
-                    for compute_context in (True, False):
-                        positions = (
-                            (needs_context == compute_context).nonzero().flatten()
-                        )
-                        if not len(positions):
-                            continue
+                    positives, forbidden, same_id = index.rows[sample_id]
+                    eligible = same_id
+                    if reviewed_candidates is not None:
+                        reviewed = reviewed_candidates.get(sample_id, ())
+                        eligible = [i for i in same_id if i in reviewed]
+                    scores = {}
+                    if positives and eligible:
+                        targets = positives + eligible
                         evidence = _score_target_components(
                             queries.select(n),
                             cache,
                             model,
                             device,
-                            image_indices[shortlist[positions]],
+                            image_indices[[gallery_by_id[i] for i in targets]],
                             settings["fine_batch_size"],
                             settings["pooling"],
-                            rejection_mining_context_weight if compute_context else 0.0,
-                            settings["coverage_weight"],
-                            compute_context=compute_context,
+                            context_weight=0.0,
+                            coverage_weight=settings["coverage_weight"],
+                            compute_context=False,
                             prefetch_batches=settings["prefetch_batches"],
                             return_cpu=True,
                         )
-                        for key, values in evidence.items():
-                            if key not in components:
-                                components[key] = values.new_empty(len(shortlist))
-                            components[key].index_copy_(0, positions, values)
-                    fine = fine_score_components(
-                        components[f"binding_{settings['pooling']}"],
-                        components["context"],
-                        components["coverage"],
-                        binding_scale,
-                        settings["fine_score_mode"],
-                        settings["context_weight"],
-                        settings["coverage_weight"],
-                    )
-                    fused = fuse_fine_coarse_scores(
-                        fine["fine_scores"],
-                        scores[shortlist],
-                        settings["fine_coarse_weight"],
-                    )
-                    ranked = fused.argsort(descending=True, stable=True)
-                    covered = components["coverage"] > 0
-                    for name, membership in negative_groups.items():
-                        keep = covered & membership[shortlist]
-                        pools[sample_id][name] = [
-                            gallery_ids[i]
-                            for i in shortlist[ranked[keep[ranked]]].tolist()
-                        ]
-                    if semantic_context:
-                        same = (covered & ~wrong).nonzero().flatten()
-                        by_h = components["context"][same].argsort(
-                            descending=True, stable=True
-                        )
-                        pools[sample_id]["semantic_context"] = [
-                            gallery_ids[i] for i in shortlist[same[by_h]].tolist()
-                        ]
-                    if context_mining and wrong.any():
-                        # Fuse before C>0 filtering: both ranks use the complete
-                        # finite wrong-ID population, independently of semantic IDs.
-                        fine_0 = fine["fine_scores"][wrong]
-                        fine_h = fine_score_components(
-                            components[f"binding_{settings['pooling']}"][wrong],
-                            components["context"][wrong],
-                            components["coverage"][wrong],
+                        coverage = evidence["coverage"]
+                        base = fine_score_components(
+                            evidence[f"binding_{settings['pooling']}"],
+                            evidence["context"],
+                            coverage,
                             binding_scale,
                             settings["fine_score_mode"],
-                            rejection_mining_context_weight,
-                            settings["coverage_weight"],
+                            context_weight=0.0,
+                            coverage_weight=settings["coverage_weight"],
                         )["fine_scores"]
-                        score_0, score_h = (
-                            fuse_fine_coarse_scores(
-                                values,
-                                scores[shortlist[wrong]],
-                                settings["fine_coarse_weight"],
+                        scores = {
+                            image: score
+                            for image, score, covered in zip(
+                                targets,
+                                base.tolist(),
+                                (coverage > 0).tolist(),
+                                strict=True,
                             )
-                            for values in (fine_0, fine_h)
+                            if covered
+                        }
+                    rejection = []
+                    if rejection_top_m:
+                        query_index = gallery_by_id[row["query_image_id"]]
+                        state = host_coarse.get("state")
+                        coarse = combine_scores(
+                            host_coarse["identity"][n],
+                            None if state is None else state[n],
+                            beta=beta,
+                            exclude_index=query_index,
                         )
-                        covered = covered[wrong]
-                        order_0, order_h = (
-                            indices[covered[indices]]
-                            for indices in (
-                                score_0.argsort(descending=True, stable=True),
-                                score_h.argsort(descending=True, stable=True),
-                            )
-                        )
-                        rank_0 = torch.zeros(len(score_0), dtype=torch.long)
-                        rank_0[order_0] = torch.arange(len(order_0))
-                        top = order_h[:10]
-                        improved = top[torch.arange(len(top)) < rank_0[top]][:2]
-                        pools[sample_id]["rejection_context"] = [
-                            gallery_ids[i] for i in shortlist[wrong][improved].tolist()
+                        order = torch.argsort(coarse, descending=True, stable=True)
+                        order = order[order != query_index][:rejection_top_m]
+                        rejected = forbidden.union(same_id)
+                        rejection = [
+                            i for i in order.tolist() if gallery_ids[i] not in rejected
                         ]
+                    pools[sample_id] = {
+                        "positive_scores": {
+                            i: scores[i] for i in positives if i in scores
+                        },
+                        "negative_scores": {
+                            i: scores[i] for i in eligible if i in scores
+                        },
+                        "rejection": rejection,
+                    }
                 progress.update(len(rows))
-        progress.close()
     return pools

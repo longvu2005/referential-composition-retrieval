@@ -7,13 +7,12 @@ from collections import defaultdict
 from pathlib import Path
 
 from rcr.common.io import atomic_write_text, index_unique, load_jsonl
-from rcr.dataset.text import CHANGE_PREFIX, validate_review_output
+from rcr.dataset.text import CHANGE_PREFIX
 
 PAIR_FILE = "context_pairs.jsonl"
 WORK_DIR = Path("dataset/data/work/context_pairs")
 CASE_TYPES = {"DUAL", "RELATIONAL"}
-ROLE = re.compile(r"\bSubject ([12])\b")
-DIRECTION = re.compile(r"\b(left|right)(?= of (?:the )?Subject [12]\b)")
+SUBJECT_MARKER = re.compile(r"\bsubject\s+(\d+)\b", re.IGNORECASE)
 
 
 def digest(value) -> str:
@@ -66,40 +65,23 @@ def pair_inputs(samples, images, head_boxes, splits):
     return rows
 
 
-def apply_edit(pair, edit_type: str, original: str, replacement: str) -> str:
-    """Apply one visibly scoped edit; preserve the canonical text verbatim elsewhere."""
-    change = pair["final_change"]
-    condition = change.removeprefix(CHANGE_PREFIX)
-    if not original or original != original.strip() or condition.count(original) != 1:
-        raise ValueError("original_span must match exactly once inside the condition")
-    roles = ROLE.findall(original)
-    if edit_type == "spatial_direction" and pair["case_type"] == "RELATIONAL":
-        expected, count = DIRECTION.subn(
-            lambda m: "right" if m[1] == "left" else "left", original
-        )
-        if count != 1 or set(roles) != {"1", "2"} or replacement != expected:
-            raise ValueError("spatial edit must invert one left/right relation")
-    elif edit_type == "action_role_swap":
-        expected = ROLE.sub(lambda m: f"Subject {3 - int(m[1])}", original)
-        if (
-            sorted(roles) != ["1", "2"]
-            or len(set(pair["subject_sizes"])) != 1
-            or replacement != expected
-        ):
-            raise ValueError(
-                "action edit must exchange the two compatible Subject markers"
-            )
-    else:
-        raise ValueError("edit type is incompatible with this query")
-    negative = CHANGE_PREFIX + condition.replace(original, replacement, 1)
-    validate_review_output(
-        pair["case_type"], {"final_desc": pair["final_desc"], "final_change": negative}
-    )
-    return negative
+def normalize_negative_change(text: str, original: str) -> str:
+    """Canonicalize the text without judging the edit against the image."""
+    sentence = " ".join(text.strip().strip('`"').split()).strip('"')
+    if sentence.lower().startswith(CHANGE_PREFIX):
+        sentence = sentence[len(CHANGE_PREFIX) :]
+    sentence = sentence.strip().rstrip(".;:!?").rstrip()
+    sentence = SUBJECT_MARKER.sub(lambda m: f"Subject {m[1]}", sentence)
+    if set(SUBJECT_MARKER.findall(sentence)) != {"1", "2"}:
+        raise ValueError("the rewritten condition must mention Subject 1 and Subject 2")
+    change = CHANGE_PREFIX + sentence
+    if change.casefold() == " ".join(original.split()).rstrip(".;:!?").casefold():
+        raise ValueError("the model returned the unchanged condition")
+    return change
 
 
 def write_catalog(output, pairs, *, work_dir=WORK_DIR):
-    """Publish the inventory and merge only current, explicitly reviewed eval labels."""
+    """Publish the inventory with accepted labels bound to reviewed candidates."""
     candidates, reviews = (
         index_unique(load_jsonl(path), "pair_id", str(path)) if path.is_file() else {}
         for path in (work_dir / "candidates.jsonl", work_dir / "reviewed.jsonl")
@@ -121,16 +103,11 @@ def write_catalog(output, pairs, *, work_dir=WORK_DIR):
             if status in {"skip", "error"}:
                 row.update(status=status, reason=candidate["reason"])
             elif status == "candidate":
-                value = apply_edit(
-                    pair,
-                    candidate["edit_type"],
-                    candidate["original_span"],
-                    candidate["replacement_span"],
+                value = normalize_negative_change(
+                    candidate["negative_change"], pair["final_change"]
                 )
                 if candidate["negative_change"] != value:
-                    raise ValueError(
-                        f"{pair_id}: candidate text does not match its edit"
-                    )
+                    raise ValueError(f"{pair_id}: candidate condition is not canonical")
                 fingerprint = digest(
                     {
                         key: content
@@ -141,9 +118,7 @@ def write_catalog(output, pairs, *, work_dir=WORK_DIR):
                 if candidate["candidate_sha256"] != fingerprint:
                     raise ValueError(f"{pair_id}: candidate fingerprint differs")
                 review = reviews.get(pair_id)
-                if pair["split"] == "train":
-                    row["status"] = "unverified"
-                elif review is None or review["candidate_sha256"] != fingerprint:
+                if review is None or review["candidate_sha256"] != fingerprint:
                     row["status"] = "pending_review"
                 elif review["decision"] in {"accept", "reject"}:
                     row["status"] = (
@@ -153,9 +128,8 @@ def write_catalog(output, pairs, *, work_dir=WORK_DIR):
                     raise ValueError(
                         f"{pair_id}: review decision must be accept or reject"
                     )
-                if row["status"] in {"verified", "unverified"}:
+                if row["status"] == "verified":
                     row.update(
-                        edit_type=candidate["edit_type"],
                         negative_change=value,
                         source=candidate["source"],
                     )

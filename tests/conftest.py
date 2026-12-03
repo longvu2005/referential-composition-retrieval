@@ -123,8 +123,6 @@ def tiny_training_run(tmp_path, monkeypatch):
     cfg["train"].update(
         epochs=1, context_warmup_epochs=0, batch_size=1, candidates=2, amp=False
     )
-    # Each training test chooses whether to enable hard mining and rejection.
-    cfg["train"]["sampling"]["semantic_hard_fraction"] = 0
     cfg["loss"]["context_rejection_weight"] = 0
     cfg["evaluation"]["every_epochs"] = 1
     cfg["retrieval"].update(

@@ -149,8 +149,12 @@ def cache_report(cfg, device, *, batches, repeats, epoch):
     samples = split_samples(data, "train")
     gallery = split_image_ids(data, "train")
     settings = sampling_settings(cfg["train"].get("sampling", {}))
+    context = cfg["loss"]["context_weight"] > 0 and epoch > cfg["train"].get(
+        "context_warmup_epochs", 0
+    )
+    partial_quota = 0 if context else settings["partial_id_quota"]
     pools, partial = annotation_candidate_pools(
-        data, samples, gallery, include_partial=settings["partial_id_quota"] > 0
+        data, samples, gallery, include_partial=bool(partial_quota)
     )
     index = CandidateIndex(
         samples, gallery, pools, negative_exclusions(samples), partial_pools=partial
@@ -165,13 +169,6 @@ def cache_report(cfg, device, *, batches, repeats, epoch):
     setup_seconds = perf_counter() - started
     rows = []
     chunk_size = cfg["train"].get("context_batch_size", 64)
-    context = cfg["loss"]["context_weight"] > 0 and epoch > cfg["train"].get(
-        "context_warmup_epochs", 0
-    )
-    rejection = (
-        cfg["loss"].get("context_rejection_weight", 0) > 0
-        and epoch - 1 >= settings["warmup_epochs"]
-    )
     for batch_index, samples in enumerate(plan[:batches]):
         sampled = sample_candidates(
             samples,
@@ -180,14 +177,7 @@ def cache_report(cfg, device, *, batches, repeats, epoch):
             index=index,
             positives_per_query=settings["positives_per_query"],
             identity_fraction=settings["identity_fraction"],
-            hard_fraction=settings["hard_fraction"],
-            semantic_hard_fraction=settings["semantic_hard_fraction"],
-            partial_id_quota=settings["partial_id_quota"],
-            identity_rejection=bool(
-                cfg["loss"]["context_weight"]
-                and cfg["loss"].get("context_rejection_weight", 0)
-                and int((cfg["train"]["candidates"] - 1) * settings["hard_fraction"])
-            ),
+            partial_id_quota=partial_quota,
         )
         queries = torch.tensor([cache.by_id[s["query_image_id"]] for s in samples])
         targets = torch.tensor(
@@ -197,10 +187,7 @@ def cache_report(cfg, device, *, batches, repeats, epoch):
             torch.tensor(
                 [
                     image in pools[sample["sample_id"]]
-                    or (rejection and image in sampled.hard_identity_ids[n])
-                    for n, (sample, images) in enumerate(
-                        zip(samples, sampled.images, strict=True)
-                    )
+                    for sample, images in zip(samples, sampled.images, strict=True)
                     for image in images
                 ]
             )

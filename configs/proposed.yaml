@@ -2,6 +2,7 @@ method: proposed
 split: val
 data:
   final_dir: dataset/data/final
+  positive_catalog: null  # Optional catalog for exports with a restricted review scope.
   image_root: dataset/data/raw/images
   detection_cache: cache/detections
   fafa_image_cache: cache/person-images
@@ -73,16 +74,11 @@ train:
     hard_negative_fraction: 0.2
   sampling:
     positives_per_query: 2
-    identity_fraction: 0.45
-    hard_fraction: 0.10
-    semantic_hard_fraction: 0.50
-    semantic_top_quota: 2
-    semantic_context_quota: 2
-    warmup_epochs: 10
-    refresh_every_epochs: 4
-    pool_size: 128
-    partial_id_quota: 6
-    rejection_mining_context_weight: 0.005
+    identity_fraction: 0.45  # Same-ID fraction for warmup and joint objectives.
+    partial_id_quota: 6  # Annotation-only sampling before context starts.
+    semantic_redraw: true  # Use false for the uniform same-ID ablation.
+    rejection_top_m: 500
+    warmup_epochs: 10  # Rejection and hard identity-crop sampling start at epoch 11.
 optimizer:
   lr: 0.0001
   text_lr: 1.0e-05

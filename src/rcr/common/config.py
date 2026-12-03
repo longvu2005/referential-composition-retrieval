@@ -134,6 +134,12 @@ def validate_training_schedule(cfg: dict) -> None:
     candidates = cfg["train"].get("candidates", 2)
     if type(candidates) is not int or candidates < 2:
         raise ValueError("train.candidates must be an integer >= 2")
+    mining_batch_size = cfg["train"].get("mining_batch_size", 1)
+    if type(mining_batch_size) is not int or mining_batch_size < 1:
+        raise ValueError("train.mining_batch_size must be a positive integer")
+    catalog = cfg.get("data", {}).get("positive_catalog")
+    if catalog is not None and (not isinstance(catalog, str) or not catalog.strip()):
+        raise ValueError("data.positive_catalog must be a path or null")
     warmup = cfg["train"].get("context_warmup_epochs", 0)
     if type(warmup) is not int or not 0 <= warmup < cfg["train"]["epochs"]:
         raise ValueError(

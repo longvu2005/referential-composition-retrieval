@@ -84,12 +84,10 @@ masked reasoner rows/keys before attention. Every selected GROUP member,
 missing-match member and active ordered pair remains present. Geometry is
 gathered on the same person slots. This is the same masked attention population
 with less matrix work; training keeps its full layout and dropout path.
-Validation still computes raw `H` when its coefficient is zero. Mining computes
-H on screened wrong-ID candidates when context rejection mining is active.
-It also scores H on the screened same-ID shortlist for eligible queries when
-same-ID context replacements are enabled. Each candidate uses one assignment
-and one binding pass. Set both `train.sampling.semantic_context_quota` and
-`train.sampling.rejection_mining_context_weight` to zero for base-only mining.
+Validation still computes raw `H` when its coefficient is zero. The one-time
+mining pass uses native binding and coverage for reviewed same-ID candidates.
+It uses one coarse Top-M shortlist per query for rejection. Target scene
+features and the target context scorer are used during training and retrieval.
 
 Fine-scoring prefetch is bounded to one geometry/packed-person chunk. It runs
 no model forward or CUDA kernel on the worker. CUDA sources are pinned there;
@@ -131,7 +129,7 @@ execution, set `SELECTED_CONFIG` to the same `selected.yaml` and
 | Train checks and metrics | One FP32 packet per step, validated before backward or optimizer updates. Nested losses add device predicates without Python truth-value checks. |
 | Gradient logging | Model, text projection and adapter norms share one read at the configured log interval. AMP optimizer overflow checks retain their framework behavior. |
 | Coarse retrieval/mining | Identity and state scores share one read per query batch; both use the same CPU shortlist/fusion convention. |
-| Fine retrieval/mining | H, C, subject-mean native pooling and pending numerical checks share one read per query. |
+| Fine retrieval/mining | Score components and pending numerical checks share one read per query. |
 | Gallery projection | Residency is decided from CPU masks and the VRAM budget before projection. Resident outputs stay on GPU; the fallback reads identity/state together per chunk. |
 | Frozen text cache | The frozen CLIP prefix encodes each uncached text at the encoder's context length in FP32. Adapted blocks follow the active AMP policy in training and use FP32 in evaluation. Misses share a batched transfer and hits upload unique cached rows together. |
 | Checkpoints | Commit the consumed training stream, without fencing the independent producer copy stream. Tensor serialization still performs its required state copies. |
@@ -197,7 +195,7 @@ pinning/stream overlap. Because it does not run grounding or matching, it report
 a one-to-one upper bound for matched native-token transfer, rather than claiming
 to measure the actual assigned-token H2D path. It excludes label/extra-crop
 preparation, text/model forwards, optimizer, mining, validation and checkpoint I/O.
-Candidates are sampled before learned hard pools are applied. Use `--repeats`
+The probe measures random candidate batches before applying the mining cache. Use `--repeats`
 to control repeated reads and `--threads` to choose the CPU thread count. Both
 the reader LRU and the OS file cache can warm between repeats.
 

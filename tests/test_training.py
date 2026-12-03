@@ -27,7 +27,7 @@ from rcr.common.runtime import configure_determinism, resolve_device
 from rcr.evaluation.runner import evaluate_run
 from rcr.proposed import losses, ranking, retrieve, sampling
 from rcr.proposed import train as training
-from rcr.proposed.batch import build_batch, build_supervision, prepare_visual_batch
+from rcr.proposed.batch import build_supervision, prepare_visual_batch
 from rcr.proposed.losses import (
     _context_scores,
     compute_loss,
@@ -39,6 +39,8 @@ from rcr.proposed.resume import capture_rng, restore_rng, training_lock
 from rcr.proposed.sampling import (
     CandidateIndex,
     annotation_candidate_pools,
+    identity_candidate_pools,
+    reviewed_candidate_pools,
     sample_candidates,
     sampling_settings,
 )
@@ -660,13 +662,7 @@ def test_binding_splits_before_joint_mining_and_training(
 ):
     cfg, _, _, _ = tiny_training_run
     cfg["train"].update(epochs=warmup + 2, context_warmup_epochs=warmup)
-    cfg["train"]["sampling"].update(
-        warmup_epochs=warmup,
-        refresh_every_epochs=1,
-        identity_fraction=1.0,
-        hard_fraction=0.0,
-        semantic_hard_fraction=0.5,
-    )
+    cfg["train"]["sampling"].update(warmup_epochs=warmup, identity_fraction=1.0)
     cfg["evaluation"]["enabled"] = cfg["wandb"]["enabled"] = False
     build, compute, mine = (
         training.build_optimizer,
@@ -720,7 +716,7 @@ def test_binding_splits_before_joint_mining_and_training(
     monkeypatch.setattr(training, "compute_loss", observe_training)
     path = training.train(cfg)
     assert steps == [True] * warmup + [False, False]
-    assert mining == [warmup, warmup + 1]
+    assert mining == [warmup]
     assert torch.load(path, weights_only=True)["binding_shared"] is False
 
 
@@ -730,7 +726,7 @@ def test_training_enables_identity_crop_mining_after_warmup(
     cfg, _, _, _ = tiny_training_run
     cfg["train"].update(epochs=2)
     cfg["retrieval"]["coarse_beta"] = 0  # This fixture has no same-ID state pair.
-    cfg["train"]["sampling"].update(warmup_epochs=1, hard_fraction=0)
+    cfg["train"]["sampling"].update(warmup_epochs=1)
     cfg["train"]["identity_sampling"].update(max_crops=4, hard_negative_fraction=0.5)
     data = training.load_rcr_data(None)
     data.gt_head_boxes_by_image["n"][0]["identity_id"] = "p2"
@@ -927,6 +923,24 @@ def test_training_rejects_invalid_calibration_before_reading_data(
 # Sampling, mining and fine-score supervision.
 
 
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("semantic_redraw", 1),
+        ("semantic_redraw", "false"),
+        ("rejection_top_m", 0),
+        ("rejection_top_m", True),
+        ("positives_per_query", 0),
+        ("warmup_epochs", -1),
+        ("identity_fraction", float("nan")),
+        ("refresh_every_epochs", 4),
+    ],
+)
+def test_new_sampling_settings_reject_invalid_values(key, value):
+    with pytest.raises(ValueError, match=key):
+        sampling_settings({key: value})
+
+
 def _partial_index(subjects, images, *, excluded=(), positives=("p",)):
     sample = _sample("train", "q", positives[0])
     sample["positive_image_ids"] = list(positives)
@@ -1000,55 +1014,6 @@ def test_partial_pools_distinguish_group_members_subjects_and_extra_people():
     }
     assert sampled.partial_id_count == 3
     assert sampled.hard_identity_ids == [set()]
-
-
-def test_mined_partial_ids_count_once_before_top_up_and_keep_provenance(monkeypatch):
-    images = {"q": "ABC", "p": "ABC"}
-    images.update({f"s{i}": "ABCD" for i in range(20)})
-    images.update({f"pa{i}": "AC" for i in range(8)})
-    images.update({f"pb{i}": "AB" for i in range(8)})
-    images.update({f"pc{i}": "BC" for i in range(8)})
-    images.update({f"multi{i}": "C" for i in range(4)})
-    images.update({f"r{i}": "D" for i in range(80)})
-    sample, index, _ = _partial_index([("A", "B"), ("C",)], images)
-    before_random = []
-    random_negatives = sampling._random_negatives
-
-    def observe(gallery, forbidden, count, generator):
-        partial = index.partial["train"]
-        chosen = [partial[i] for i in forbidden if i in partial]
-        before_random.append((chosen, count))
-        return random_negatives(gallery, forbidden, count, generator)
-
-    monkeypatch.setattr(sampling, "_random_negatives", observe)
-    sampled = sample_candidates(
-        [sample],
-        32,
-        torch.Generator().manual_seed(8),
-        index=index,
-        identity_fraction=0.45,
-        hard_fraction=0.1,
-        identity_rejection=True,
-        partial_id_quota=6,
-        rejection_mining_context_weight=0.005,
-        hard_pools={
-            "train": {
-                "rejection_context": ["pa0"],
-                "identity": ["pa0", "pa1", "r0"],
-            }
-        },
-    )
-    assert sampled.hard_identity_ids == [{"pa0", "pa1", "r0"}]
-    assert sampled.identity_hard_count == 3 and sampled.rejection_context_count == 1
-    chosen, remaining = before_random[0]
-    assert len(chosen) == 6 and remaining == 11  # Two mined, four added.
-    assert sum(len(info.missing_ids) == 1 for info in chosen) >= 4
-    assert any(info.missing_subjects for info in chosen)
-    assert any(not info.missing_subjects for info in chosen)
-    assert any(info.missing_ids == {"A"} for info in chosen)
-    row = sampled.images[0]
-    assert len(row) == len(set(row)) == 32
-    assert sampled.partial_id_count == sum(i in index.partial["train"] for i in row)
 
 
 @pytest.mark.parametrize("size", [0, 2, 20])
@@ -1135,206 +1100,172 @@ def test_partial_diversity_weights_overlap_groups_instead_of_pool_sizes(monkeypa
     torch.testing.assert_close(weights[0], torch.tensor([0.5, 1.0]))
 
 
-@pytest.mark.parametrize(
-    "key,value",
-    [
-        ("semantic_context_quota", -1),
-        ("semantic_context_quota", True),
-        ("semantic_top_quota", -1),
-        ("semantic_top_quota", True),
-        ("partial_id_quota", -1),
-        ("partial_id_quota", 1.5),
-        ("partial_id_quota", True),
-        ("partial_id_quota", "6"),
-        ("rejection_mining_context_weight", -0.1),
-        ("rejection_mining_context_weight", float("nan")),
-        ("rejection_mining_context_weight", float("inf")),
-        ("rejection_mining_context_weight", True),
-    ],
-)
-def test_new_sampling_settings_reject_invalid_values(key, value):
-    with pytest.raises(ValueError, match=key):
-        sampling_settings({key: value})
-
-
-def test_new_sampling_settings_preserve_old_config_defaults():
-    defaults = sampling_settings({})
-    assert defaults["semantic_top_quota"] == 0
-    assert defaults["semantic_context_quota"] == 0
-    assert defaults["partial_id_quota"] == 0
-    assert defaults["rejection_mining_context_weight"] == 0.0
-    assert sampling_settings({"partial_id_quota": 6})["partial_id_quota"] == 6
-    assert (
-        sampling_settings({"rejection_mining_context_weight": 0.005})[
-            "rejection_mining_context_weight"
-        ]
-        == 0.005
+def test_context_sampling_bypasses_the_base_partial_id_quota():
+    sample, index, _ = _partial_index(
+        [("A", "B")],
+        {"q": "AB", "p": "AB", "same": "AB", "partial": "A", "other": "C"},
     )
-
-
-@pytest.mark.parametrize("explicit_zero", [False, True])
-def test_zero_sampling_features_preserve_baseline_candidates_and_rng(explicit_zero):
-    sample = _sample("train", "q", "p0")
-    sample["positive_image_ids"] = ["p0", "p1"]
-    semantic = [f"s{i}" for i in range(8)]
-    wrong = [f"w{i}" for i in range(16)]
-    index = CandidateIndex(
-        [sample],
-        ["q", "p0", "p1", *semantic, *wrong],
-        {"train": ["p0", "p1", *semantic]},
-        partial_pools={
+    options = {
+        "index": index,
+        "hard_pools": {
             "train": {
-                "w0": sampling.PartialIdentity(frozenset({"A"}), frozenset({0}), 1)
+                "positive_scores": {"p": 1.0},
+                "negative_scores": {"same": 0.8},
+                "rejection": [],
             }
         },
+    }
+    plain = sample_candidates([sample], 3, torch.Generator().manual_seed(2), **options)
+    with_quota = sample_candidates(
+        [sample], 3, torch.Generator().manual_seed(2), partial_id_quota=6, **options
     )
-    generator = torch.Generator().manual_seed(37)
-    result = sample_candidates(
+    assert with_quota == plain
+    assert with_quota.partial_id_count == 0
+
+
+def test_same_id_pool_intersects_all_required_identities_and_exclusions():
+    sample = _sample("train", "q", "p")
+    sample["subjects"] = [
+        {"subject_id": 1, "identity_ids": ["A", "B"]},
+        {"subject_id": 2, "identity_ids": ["C"]},
+    ]
+    images = {
+        "q": "ABC",
+        "p": "ABC",
+        "partial": "AB",
+        "extra": "ABCD",
+        "excluded": "ABC",
+    }
+    data = SimpleNamespace(
+        gt_head_boxes_by_image={
+            image: [{"identity_id": identity} for identity in ids]
+            for image, ids in images.items()
+        }
+    )
+    identity = identity_candidate_pools(data, [sample], images)
+    index = CandidateIndex([sample], images, identity, {"train": ["excluded"]})
+    assert identity == {"train": ["p", "extra", "excluded"]}
+    assert index.rows["train"] == (["p"], {"p", "q", "excluded"}, ["extra"])
+
+
+def test_reviewed_candidate_pool_checks_final_query_and_positive_membership(tmp_path):
+    sample = _sample("train", "q", "p")
+    task = {
+        **sample,
+        "seed_target_image_id": "p",
+        "candidates": [{"image_id": "p"}, {"image_id": "reviewed"}],
+    }
+    path = tmp_path / "positive_set_input.jsonl"
+    path.write_text(json.dumps(task) + "\n")
+    unreviewed = _sample("unreviewed", "q", "p")
+    assert reviewed_candidate_pools(path, [sample, unreviewed]) == {
+        "train": {"p", "reviewed"}
+    }
+    with pytest.raises(ValueError, match="stale"):
+        reviewed_candidate_pools(path, [{**sample, "final_change": "changed"}])
+    with pytest.raises(ValueError, match="invalid positive_image_id"):
+        reviewed_candidate_pools(
+            path, [{**sample, "positive_image_ids": ["unreviewed", "p"]}]
+        )
+
+
+@pytest.mark.parametrize("redraw", [False, True])
+def test_sampling_compares_each_positive_and_accepts_the_second_draw(
+    monkeypatch, redraw
+):
+    sample = _sample("train", "q", "p")
+    sample["positive_image_ids"] = ["p", "p2"]
+    gallery = ["q", "p", "p2", "middle", "easy", "outside"]
+    index = CandidateIndex([sample], gallery, {"train": gallery[:-1]})
+    draws = iter(["middle", "easy", "middle"] if redraw else ["middle", "middle"])
+    monkeypatch.setattr(sampling, "_draw_one", lambda pool, _: next(draws))
+    # Keep the two positives in the declared order. The final row still shuffles.
+    monkeypatch.setattr(sampling, "_draw", lambda pool, count, _: pool[:count])
+    sampled = sample_candidates(
         [sample],
-        8,
-        generator,
+        4,
+        torch.Generator().manual_seed(1),
         index=index,
-        identity_fraction=0.5,
-        hard_fraction=1 / 3,
-        semantic_hard_fraction=0.5,
-        identity_rejection=True,
+        semantic_redraw=redraw,
         hard_pools={
             "train": {
-                "semantic": semantic,
-                "identity": wrong,
-                "rejection_context": ["w15"],
+                "positive_scores": {"p": 0.7, "p2": 0.4},
+                "negative_scores": {"middle": 0.4, "easy": 0.1},
+                "rejection": [],
             }
         },
-        **(
-            {"partial_id_quota": 0, "rejection_mining_context_weight": 0.0}
-            if explicit_zero
-            else {}
-        ),
     )
-    # Captured from main at 60b497b, including the next RNG draws.
-    assert result.images == [["p1", "w1", "w0", "s0", "s2", "s3", "p0", "w3"]]
-    assert result.hard_identity_ids == [{"w1", "w3"}]
-    assert result.semantic_hard_count == result.identity_hard_count == 2
-    assert result.rejection_context_count == 0
-    assert torch.randint(1000000, (5,), generator=generator).tolist() == [
-        598371,
-        734402,
-        999155,
-        149980,
-        588835,
+    # The lower replacement is accepted once. A first draw tied with p2 is kept.
+    assert sampled.semantic_pairs == [
+        [("p", "easy" if redraw else "middle"), ("p2", "middle")]
     ]
+    assert sampled.semantic_base_violations == 1
+    assert next(draws, None) is None
+    assert len(set(sampled.images[0])) == 4 and "q" not in sampled.images[0]
 
 
-def test_candidate_quotas_keep_provenance_after_shuffle_and_exclusions():
-    sample = _sample("train", "q", "p0")
-    sample["positive_image_ids"] = positives = [f"p{i}" for i in range(3)]
-    semantic = [f"s{i}" for i in range(30)]
-    wrong = [f"w{i}" for i in range(30)]
-    index = CandidateIndex(
+@pytest.mark.parametrize("positive_is_covered", [False, True])
+def test_sampling_reuses_the_only_negative_and_reserves_one_rejection(
+    positive_is_covered,
+):
+    sample = _sample("train", "q", "p")
+    sample["positive_image_ids"] = ["p", "p2"]
+    gallery = ["q", "p", "p2", "n", "wrong", "other"]
+    index = CandidateIndex([sample], gallery, {"train": gallery[1:4]})
+    sampled = sample_candidates(
         [sample],
-        ["q", *positives, *semantic, *wrong, "disputed"],
-        {"train": [*positives, *semantic]},
-        {"train": {"disputed"}},
-    )
-    pools = {
-        "train": {
-            "semantic": ["w29", *semantic],
-            "identity": ["p0", "s0", "disputed", *wrong],
-        }
-    }
-    options = dict(
+        5,
+        torch.Generator().manual_seed(4),
         index=index,
-        positives_per_query=2,
-        identity_fraction=0.5,
-        hard_fraction=0.1,
-        semantic_hard_fraction=0.3,
-        identity_rejection=True,
-        hard_pools=pools,
+        rejection_enabled=True,
+        hard_pools={
+            "train": {
+                "positive_scores": {"p": 0.8, "p2": 0.8} if positive_is_covered else {},
+                "negative_scores": {"n": 0.25},
+                "rejection": [gallery.index("wrong")],
+            }
+        },
     )
-    first = sample_candidates([sample], 32, torch.Generator().manual_seed(3), **options)
-    second = sample_candidates(
-        [sample], 32, torch.Generator().manual_seed(3), **options
+    assert sampled.hard_identity_ids == [{"wrong"}]
+    assert set(sampled.semantic_pairs[0]) == (
+        {("p", "n"), ("p2", "n")} if positive_is_covered else set()
     )
-    assert first == second
-    row = set(first.images[0])
-    assert len(first.images[0]) == len(row) == 32
-    assert len(row & set(positives)) == 2
-    assert len(row & set(semantic)) >= 15
-    assert first.semantic_hard_count == 5
-    assert len(row & set(semantic[:10])) >= 5
-    assert first.identity_hard_count == 3
-    assert first.hard_identity_ids[0] <= row & set(wrong[:6])
-    assert len(first.hard_identity_ids[0]) == 3
-    assert not row & {"q", "disputed"}
+    assert sampled.images[0].count("n") == 1
 
 
-def test_top_quota_keeps_first_eligible_and_samples_within_original_window():
-    sample = _sample("train", "q", "p")
-    same = [f"s{i}" for i in range(30)]
-    index = CandidateIndex([sample], ["q", "p", *same], {"train": same})
-    pools = {"train": {"semantic": ["q", "s0", "p", "s0", "missing", *same[1:]]}}
-    selections = set()
-    for seed in range(12):
+def test_uniform_ablation_pairs_the_positive_and_rejection_draws():
+    sample = _sample("train", "q", "p1")
+    sample["positive_image_ids"] = ["p1", "p2", "p3"]
+    gallery = ["q", "p1", "p2", "p3", "easy", "hard", "wrong1", "wrong2"]
+    index = CandidateIndex([sample], gallery, {"train": gallery[1:6]})
+
+    def draw(redraw):
+        generator = torch.Generator().manual_seed(17)
         result = sample_candidates(
-            [sample],
-            8,
-            torch.Generator().manual_seed(seed),
+            [sample] * 16,
+            5,
+            generator,
             index=index,
-            hard_pools=pools,
-            identity_fraction=1.0,
-            semantic_hard_fraction=1.0,
-            semantic_top_quota=2,
+            rejection_enabled=True,
+            semantic_redraw=redraw,
+            hard_pools={
+                "train": {
+                    "positive_scores": dict.fromkeys(["p1", "p2", "p3"], 0.5),
+                    "negative_scores": {"easy": 0.0, "hard": 1.0},
+                    "rejection": [6, 7],
+                }
+            },
         )
-        row = frozenset(result.images[0])
-        assert len(row) == 8 and result.semantic_hard_count == 7
-        assert {"p", "s0", "s1"} <= row <= {"p", *same[:14]}
-        selections.add(row)
-    assert len(selections) > 1
+        return result, generator.get_state()
 
-
-@pytest.mark.parametrize("top_quota", [0, 2, 6, 7, 9])
-@pytest.mark.parametrize("available", [0, 1, 2])
-def test_context_slots_replace_only_base_same_id_draws(available, top_quota):
-    sample = _sample("train", "q", "p")
-    same = [f"s{i}" for i in range(80)]
-    wrong = [f"w{i}" for i in range(80)]
-    index = CandidateIndex([sample], ["q", "p", *same, *wrong], {"train": same})
-    pools = {"train": {"semantic": same, "identity": wrong}}
-    options = dict(
-        index=index,
-        identity_fraction=0.45,
-        semantic_hard_fraction=0.5,
-        semantic_top_quota=top_quota,
-        hard_fraction=0.1,
-        hard_pools=pools,
-        identity_rejection=True,
-    )
-
-    def draw(quota):
-        return sample_candidates(
-            [sample],
-            32,
-            torch.Generator().manual_seed(21),
-            semantic_context_quota=quota,
-            **options,
-        )
-
-    baseline = draw(0)
-    old = set(baseline.images[0])
-    additions = [i for i in reversed(same) if i not in old][:available]
-    pools["train"]["semantic_context"] = additions + ["p", "w0", *additions]
-    result = draw(2)
-    new = set(result.images[0])
-    expected_count = min(available, max(0, 7 - top_quota))
-    assert len(new - old) == expected_count
-    assert new - old == result.semantic_context_ids[0] <= set(additions)
-    assert set(same[: min(7, top_quota)]) <= new
-    assert len(new) == 32 and old - new <= set(same[:14])
-    assert result.semantic_hard_count == baseline.semantic_hard_count == 7
-    assert result.hard_identity_ids == baseline.hard_identity_ids
-    assert not result.hard_identity_ids[0].intersection(additions)
-    if not expected_count:
-        assert result == baseline
+    uniform, uniform_state = draw(False)
+    mined, mined_state = draw(True)
+    assert uniform.hard_identity_ids == mined.hard_identity_ids
+    assert [[p for p, _ in row] for row in uniform.semantic_pairs] == [
+        [p for p, _ in row] for row in mined.semantic_pairs
+    ]
+    assert mined.semantic_base_violations > uniform.semantic_base_violations
+    torch.testing.assert_close(uniform_state, mined_state)
 
 
 @pytest.fixture
@@ -1349,36 +1280,6 @@ def positive_crop_scores(monkeypatch):
         return model
 
     monkeypatch.setattr(training.RCRModel, "from_config", staticmethod(build))
-
-
-def test_training_logs_replaced_and_used_context_negatives(
-    tiny_training_run, positive_crop_scores
-):
-    cfg, cache, _, _ = tiny_training_run
-    data = training.load_rcr_data(None)
-    for n in range(40):
-        _add_gallery_image(cache, data, f"s{n}", "train")
-    cfg["train"].update(epochs=2, candidates=8)
-    cfg["train"]["sampling"].update(
-        warmup_epochs=0,
-        refresh_every_epochs=1,
-        identity_fraction=0.75,
-        hard_fraction=0.0,
-        semantic_hard_fraction=0.8,
-        semantic_context_quota=2,
-    )
-    cfg["model"]["fine_matching"].update(identity_threshold=-1)
-    directory = training.train(cfg).parent
-    pool = json.loads((directory / "hard_negatives.json").read_text())["pools"]["train"]
-    assert set(pool["semantic_context"]) == set(pool["semantic"])
-    history = [
-        json.loads(s) for s in (directory / "history.jsonl").read_text().splitlines()
-    ]
-    selected = sum(row["train_candidate_semantic_context"] for row in history)
-    assert selected > 0
-    assert (
-        sum(row["train_candidate_semantic_context_used"] for row in history) == selected
-    )
 
 
 def test_rejection_adds_wrong_id_gradient_without_changing_other_targets(
@@ -1409,494 +1310,68 @@ def test_rejection_adds_wrong_id_gradient_without_changing_other_targets(
     assert batch["identity_positive_mask"].tolist() == [[True, True, False]]
 
 
-def test_fine_mining_uses_common_union_filters_and_restores_modes(
-    tiny_ranker, monkeypatch
+@pytest.mark.parametrize("negative_coverage", [0.0, 0.25])
+def test_fine_mining_scores_reviewed_pairs_and_filters_the_coarse_top_m(
+    tiny_ranker, monkeypatch, negative_coverage
 ):
     cache, model, text, samples, settings = tiny_ranker
-    sample = samples[0]
-    second = {**deepcopy(sample), "sample_id": "train2"}
-    samples = [sample, second]
-    cache.scenes[:, 0, 0] = torch.arange(6)
-    cache.persons[:, 0, 0] = torch.arange(6)
-    scored = []
-    native = cache.native_queries
+    index = CandidateIndex(samples[:1], cache.image_ids, {"train": ["a", "n", "va"]})
+    monkeypatch.setattr(
+        ranking,
+        "_coarse_scores_chunked",
+        lambda *args, **kwargs: torch.tensor([[0.0, 0.9, 0.8, 0.7, 0.6, 0.5]]),
+    )
 
-    def public_queries(rows, width):
-        for row in rows:
-            assert "positive_image_ids" not in row and "case_type" not in row
-            assert all(set(s) == {"subject_id"} for s in row["subjects"])
-        return native(rows, width)
-
-    def identities(cache, model, device, batch_size, image_indices, **kwargs):
-        features = image_indices.float()[:, None, None].expand(-1, 1, 6)
-        return [(features, torch.ones(len(image_indices), 1, dtype=torch.bool))], None
-
-    def coarse(query, logits, gallery, *a, **kw):
-        return (10 - gallery[:, 0, 0])[None].expand(len(query), -1)
-
-    def fine(query, scene, *args, **kwargs):
-        assert not model.training and not text.training and not torch.is_grad_enabled()
-        assert kwargs["context_weight"] == 0
-        ids = (scene if scene is not None else args[0])[:, 0, 0].long()
-        scored.extend(ids.tolist())
-        values = torch.tensor([9, 9, 0.1, 0.7, 0.8, 0.3])[ids]
+    def score(query, cache, model, device, targets, *args, **kwargs):
+        assert not model.training and not text.training
+        assert targets.tolist() == [cache.by_id["a"], cache.by_id["n"]]
+        assert kwargs["compute_context"] is False and kwargs["context_weight"] == 0
         return {
-            "context": context_sign
-            * torch.tensor([0, 0, -3000, 5000, 20000, 1000])[ids],
-            "coverage": (ids != 4).float(),
-            **{f"binding_{mode}": values for mode in ranking.POOLING_MODES},
+            "binding_subject_mean": torch.tensor([0.2, 0.5]),
+            "coverage": torch.tensor([0.5, negative_coverage]),
+            "context": torch.zeros(2),
         }
 
-    monkeypatch.setattr(cache, "native_queries", public_queries)
-    monkeypatch.setattr(ranking, "_encode_gallery", identities)
-    monkeypatch.setattr(ranking, "identity_scores_batched", coarse)
-    monkeypatch.setattr(model, "score_target", fine)
-    model.train()
-    text.eval()
-    options = dict(
-        gallery_ids=cache.image_ids,
-        pool_size=2,
-        identity_image_ids={r["sample_id"]: {"q", "a", "n", "vq"} for r in samples},
-        semantic_hard=True,
-        identity_rejection=True,
-    )
-    results = []
-    scored_sizes = []
-    score_components = ranking.fine_score_components
-
-    def observe_scores(binding, context, coverage, *args, **kwargs):
-        scored_sizes.append(len(binding))
-        result = score_components(binding, context, coverage, *args, **kwargs)
-        torch.testing.assert_close(
-            result["fine_scores"], binding + 0.04 * coverage, rtol=0, atol=0
-        )
-        assert result["context_contribution"].count_nonzero() == 0
-        return result
-
-    monkeypatch.setattr(ranking, "fine_score_components", observe_scores)
-    for batch_size in (1, 4):
-        context_sign = 1.0 if batch_size == 1 else -1.0
-        results.append(
-            ranking.mine_hard_negatives(
-                samples,
-                cache,
-                Tokenizer(),
-                text,
-                model,
-                torch.device("cpu"),
-                retrieval={
-                    **settings,
-                    "coarse_beta": 0,
-                    "fine_batch_size": batch_size,
-                    "context_weight": 0.1 if batch_size == 1 else 10000.0,
-                },
-                query_batch_size=1 if batch_size == 1 else 2,
-                **options,
-            )
-        )
-    assert results[0] == results[1]
-    assert scored_sizes == [4, 4, 4, 4]
-    assert set(scored) == {2, 3, 4, 5}  # Self/Full positives were never fine-scored.
-    for pools in results[0].values():
-        assert pools["semantic"] == ["vq", "n"]
-        assert pools["identity"] == ["vn"]  # High FDA with zero coverage is excluded.
-    assert model.training and not text.training
-
-    # Only the first query has a replaceable same-ID pool. With negative
-    # context_sign, raw H reverses its base ranking on exactly those two images.
-    mined = ranking.mine_hard_negatives(
-        samples,
-        cache,
-        Tokenizer(),
-        text,
-        model,
-        torch.device("cpu"),
-        retrieval={**settings, "coarse_beta": 0},
-        semantic_context_queries={"train"},
-        **options,
-    )
-    assert mined["train"]["semantic_context"] == ["n", "vq"]
-    assert mined["train"]["semantic"] == mined["train2"]["semantic"] == ["vq", "n"]
-    assert "semantic_context" not in mined["train2"]
-
-    scored.clear()
-    empty = ranking.mine_hard_negatives(
+    monkeypatch.setattr(ranking, "_score_target_components", score)
+    pools = ranking.mine_hard_negatives(
         samples[:1],
         cache,
         Tokenizer(),
         text,
         model,
         torch.device("cpu"),
-        retrieval={**settings, "coarse_beta": 0},
-        excluded={"train": {"n", "vq", "va", "vn"}},
-        **options,
+        index=index,
+        retrieval={**settings, "coarse_beta": 0, "coverage_weight": 0.2},
+        rejection_top_m=3,
+        reviewed_candidates={"train": {"a", "n"}},
     )
-    assert empty["train"] == {"semantic": [], "identity": []}
-    assert scored == []
-
-
-@pytest.mark.parametrize("context_effect", [True, False])
-def test_rejection_context_mining_reuses_evidence_and_ranks_only_wrong_ids(
-    tiny_ranker, monkeypatch, context_effect
-):
-    cache, model, text, samples, settings = tiny_ranker
-    sample = samples[0]
-    sample["subjects"] = [
-        {"subject_id": 1, "identity_ids": ["A", "B"]},
-        {"subject_id": 2, "identity_ids": ["C"]},
-    ]
-    sample["final_desc"] = "Identify Subject 1 as the group and Subject 2 as the person"
-    sample["final_change"] = "Subject 1 stands near Subject 2"
-    data = SimpleNamespace(images_by_id={}, gt_head_boxes_by_image={})
-    wrong = [f"w{i}" for i in range(15)]
-    for image in wrong:
-        _add_gallery_image(cache, data, image, "train")
-    gallery = ["q", "a", "n", *wrong]
-    data.gt_head_boxes_by_image.update(
-        {
-            "q": [{"identity_id": i} for i in "ABC"],
-            "a": [{"identity_id": i} for i in "ABC"],
-            "n": [{"identity_id": i} for i in "ABCD"],
-            "w0": [{"identity_id": "D"}],  # Zero overlap is still wrong ID.
-            "w1": [{"identity_id": i} for i in "AC"],
-        }
-    )
-    identity, partial = annotation_candidate_pools(data, [sample], gallery)
-    assert "w0" not in partial["train"] and "w1" in partial["train"]
-    assert set(identity["train"]) == {"a", "n"}
-    with torch.no_grad():
-        model.binding_log_scale.copy_(torch.log(torch.expm1(torch.tensor(2.0))))
-    binding = {
-        "n": 100.0,
-        "w0": -1.0,
-        "w1": -1.1,
-        "w2": 0.0,
-        **{f"w{i}": 3.1 - i / 10 for i in range(3, 13)},
-        "w13": -2.0,
-        "w14": -3.0,
-    }
-    context = {"n": 1e6, "w0": 2000.0, "w1": 1800.0, "w2": 3000.0, "w14": 800.0}
-    scored, fusions = [], []
-
-    def identities(cache, model, device, batch_size, image_indices, **kwargs):
-        features = image_indices.float()[:, None, None].expand(-1, 1, 6)
-        return [(features, torch.ones(len(image_indices), 1, dtype=torch.bool))], None
-
-    def coarse(query, logits, gallery, *args, **kwargs):
-        return (10 - 0.01 * gallery[:, 0, 0])[None].expand(len(query), -1)
-
-    def evidence(
-        query,
-        cache,
-        model,
-        device,
-        indices,
-        batch_size,
-        pooling,
-        context_weight,
-        coverage_weight,
-        *,
-        compute_context,
-        **kwargs,
-    ):
-        images = [cache.image_ids[i] for i in indices.tolist()]
-        assert not model.training and not text.training and not torch.is_grad_enabled()
-        assert compute_context == (context_weight > 0)
-        if compute_context:
-            assert set(images) <= set(wrong) and len(images) <= 64
-            assert context_weight == 0.005
-        scored.extend((image, compute_context) for image in images)
-        return {
-            "context": torch.tensor(
-                [
-                    context.get(i, 0.0) if compute_context and context_effect else 0.0
-                    for i in images
-                ]
-            ),
-            "coverage": torch.tensor([0.0 if i == "w2" else 1.0 for i in images]),
-            **{
-                f"binding_{mode}": torch.tensor([binding[i] for i in images])
-                for mode in ranking.POOLING_MODES
-            },
-        }
-
-    fuse = ranking.fuse_fine_coarse_scores
-
-    def observe_fusion(fine, coarse, weight, *args):
-        result = fuse(fine, coarse, weight, *args)
-        # A separate population-z oracle includes even the zero-coverage image.
-        expected = (fine - fine.mean()) / fine.std(unbiased=False).clamp_min(1e-6)
-        expected += weight * (coarse - coarse.mean()) / coarse.std(unbiased=False)
-        torch.testing.assert_close(result, expected)
-        fusions.append((fine.clone(), coarse.clone(), result.clone()))
-        return result
-
-    monkeypatch.setattr(ranking, "_encode_gallery", identities)
-    monkeypatch.setattr(ranking, "identity_scores_batched", coarse)
-    monkeypatch.setattr(ranking, "_score_target_components", evidence)
-    monkeypatch.setattr(ranking, "fuse_fine_coarse_scores", observe_fusion)
-    encode_query = model.encode_query
-
-    def check_gate(*args, **kwargs):
-        assert kwargs["tau_bg"] == -2.0
-        return encode_query(*args, **kwargs)
-
-    monkeypatch.setattr(model, "encode_query", check_gate)
-    options = dict(
-        gallery_ids=gallery,
-        retrieval={**settings, "coarse_beta": 0, "tau_bg": -2.0},
-        pool_size=64,
-        identity_image_ids={"train": set(identity["train"])},
-        semantic_hard=True,
-        identity_rejection=True,
-    )
-    model.train()
-    text.train()
-    mined = ranking.mine_hard_negatives(
-        [sample],
-        cache,
-        Tokenizer(),
-        text,
-        model,
-        torch.device("cpu"),
-        rejection_mining_context_weight=0.005,
-        **options,
-    )["train"]
     assert model.training and text.training
-    assert len(scored) == len(set(i for i, _ in scored)) == 16
-    assert set(i for i, active in scored if active) == set(wrong)
-    assert ("n", False) in scored  # Semantic scoring skips the reasoner.
-    assert [len(row[0]) for row in fusions] == [16, 15, 15]
-    torch.testing.assert_close(
-        fusions[0][0],
-        torch.tensor([2 * binding[i] + 0.04 * (i != "w2") for i in ["n", *wrong]]),
-    )
-    assert torch.equal(fusions[1][1], fusions[2][1])
-    assert mined["semantic"] == ["n"]
-    assert mined["rejection_context"] == (["w0", "w1"] if context_effect else [])
-    assert not {"n", "w2", "w3", "w14"} & set(mined["rejection_context"])
-    # w14 improves rank but remains below the top ten; zero C never ranks.
-    covered = torch.tensor([i != "w2" for i in wrong])
-    ranks = []
-    for _, _, values in fusions[1:]:
-        order = values.argsort(descending=True, stable=True)
-        ranks.append([wrong[i] for i in order[covered[order]].tolist()])
-    if context_effect:
-        assert ranks[1].index("w14") < ranks[0].index("w14")
-        assert ranks[1].index("w14") >= 10
-    # Toggling H never changes either base pool, even with nonzero retrieval b.
-    fusions.clear()
-    base = ranking.mine_hard_negatives(
+    assert pools["train"] == {
+        "positive_scores": {"a": pytest.approx(0.3)},
+        "negative_scores": {"n": pytest.approx(0.55)} if negative_coverage else {},
+        "rejection": [cache.by_id["vq"]],
+    }
+
+
+def test_sampled_pair_mask_keeps_associations_after_shuffle(tiny_ranker):
+    cache, _, _, samples, _ = tiny_ranker
+    sample = {**samples[0], "positive_image_ids": ["a", "vq"]}
+    candidates = ["n", "vq", "vn", "va", "a"]
+    visual = prepare_visual_batch(
         [sample],
+        [candidates],
         cache,
-        Tokenizer(),
-        text,
-        model,
-        torch.device("cpu"),
-        **options,
-    )["train"]
-    assert {k: mined[k] for k in ("semantic", "identity")} == base
-
-
-@pytest.mark.parametrize(
-    "context_pool,base_pool,expected_h,expected_hard",
-    [
-        (["w0", "w1"], [f"w{i}" for i in range(6)], 1, 3),
-        ([], [f"w{i}" for i in range(6)], 0, 3),
-        (["q", "same"], [f"w{i}" for i in range(6)], 0, 3),
-        (["missing", "disputed"], [f"w{i}" for i in range(6)], 0, 3),
-        (["w0", "w1"], [], 1, 1),
-        ([], ["w0"], 0, 1),
-    ],
-)
-def test_rejection_context_slot_falls_back_and_tags_only_mined_choices(
-    context_pool, base_pool, expected_h, expected_hard
-):
-    sample = _sample("train", "q", "p")
-    index = CandidateIndex(
-        [sample],
-        ["q", "p", "same", "disputed", *[f"w{i}" for i in range(30)]],
-        {"train": ["p", "same"]},
-        {"train": {"disputed"}},
-    )
-    sampled = sample_candidates(
-        [sample],
-        12,
-        torch.Generator().manual_seed(5),
-        index=index,
-        identity_fraction=0.25,
-        hard_fraction=0.3,
-        identity_rejection=True,
-        rejection_mining_context_weight=0.005,
-        hard_pools={
-            "train": {"identity": base_pool, "rejection_context": context_pool}
-        },
-    )
-    assert sampled.rejection_context_count == expected_h
-    assert sampled.identity_hard_count == expected_hard
-    assert len(sampled.hard_identity_ids[0]) == expected_hard
-    assert sampled.hard_identity_ids[0] <= set(sampled.images[0])
-    assert len(sampled.images[0]) == len(set(sampled.images[0])) == 12
-    assert not {"q", "disputed", "missing"} & set(sampled.images[0])
-
-
-def test_partial_sampling_keeps_gt_masks_and_prefetch_mined_provenance(tiny_ranker):
-    cache, _, text, _, _ = tiny_ranker
-    sample, index, identity = _partial_index(
-        [("A", "B"), ("C",)],
-        {"q": "ABC", "a": "ABC", "n": "ABCD", "vq": "AC", "va": "AB", "vn": "D"},
-        positives=("a",),
-    )
-    sampled = sample_candidates(
-        [sample],
-        5,
-        torch.Generator().manual_seed(3),
-        index=index,
-        identity_fraction=0.25,
-        hard_fraction=0.5,
-        identity_rejection=True,
-        partial_id_quota=6,
-        rejection_mining_context_weight=0.005,
-        hard_pools={"train": {"rejection_context": ["vn"], "identity": ["vq"]}},
-    )
-    assert sampled.hard_identity_ids == [{"vn", "vq"}]
-    assert sampled.partial_id_count == 2
-
-    def load_ids(ids, width):
-        # Context candidates need only image-level labels. Grounding and identity
-        # supervision still read the reference and the Full Positive crops.
-        assert set(ids) <= {"q", "a"}
-        return [["A"] * width for _ in ids]
-
-    options = dict(
-        supervision=SimpleNamespace(load_ids=load_ids),
-        identity_image_ids=[set(identity)],
-        hard_identity_image_ids=sampled.hard_identity_ids,
-        fafa_pooling="subject_mean",
-        defer_native_targets=True,
+        supervision=SimpleNamespace(
+            load_ids=lambda ids, width=1, **kw: [["p1"] * width for _ in ids]
+        ),
+        identity_image_ids=[{"a", "n", "vq", "va"}],
+        semantic_pairs=[[("a", "n"), ("vq", "n")]],
+        hard_identity_image_ids=[{"vn"}],
         defer_target_scenes=True,
     )
-    visual = prepare_visual_batch([sample], sampled.images, cache, **options)
-    batch = build_batch(
-        [sample],
-        sampled.images,
-        cache,
-        Tokenizer(),
-        text,
-        "cpu",
-        **options,
-        prepared_visual=visual,
-    )
-    for col, image in enumerate(sampled.images[0]):
-        assert bool(batch["positive_mask"][0, col]) == (image == "a")
-        assert bool(batch["identity_positive_mask"][0, col]) == (image in {"a", "n"})
-        assert bool(batch["hard_identity_negative_mask"][0, col]) == (
-            image in {"vq", "vn"}
-        )
-        assert bool(batch["target_identity_mask"][0, col, 0]) == (image == "a")
-        assert (batch["target_identity_labels"][0, col, 0] >= 0) == (image == "a")
-    rejected = batch["context_layout"]["rejection_rows"].tolist()
-    assert {sampled.images[0][i] for i in rejected} == {"a", "n", "vq", "vn"}
-
-
-@pytest.mark.parametrize("variant", ["both", "semantic", "rejection"])
-def test_train_runs_mining_and_validation_after_warmup(
-    tiny_training_run, positive_crop_scores, monkeypatch, variant
-):
-    cfg, cache, wandb, _ = tiny_training_run
-    data = training.load_rcr_data(None)
-    data.gt_head_boxes_by_image["n"][0]["identity_id"] = "p2"
-    for name in ("s0", "s1", "s2"):
-        cache.by_id[name] = len(cache.image_ids)
-        cache.image_ids.append(name)
-        cache.scenes = torch.cat((cache.scenes, cache.scenes[:1].clone() + 0.1))
-        cache.persons = torch.cat((cache.persons, cache.persons[:1].clone()))
-        cache.boxes = torch.cat((cache.boxes, cache.boxes[:1].clone()))
-        cache.mask = torch.cat((cache.mask, cache.mask[:1].clone()))
-        data.images_by_id[name] = {"path": f"train/{name}.jpg"}
-        data.gt_head_boxes_by_image[name] = deepcopy(data.gt_head_boxes_by_image["q"])
-    cfg["train"].update(epochs=3, context_warmup_epochs=1, candidates=4)
-    cfg["train"]["sampling"].update(
-        warmup_epochs=1,
-        refresh_every_epochs=1,
-        semantic_hard_fraction=0.5 if variant != "rejection" else 0,
-        hard_fraction=0.34 if variant != "semantic" else 0,
-    )
-    cfg["model"]["fine_matching"].update(identity_threshold=-1)
-    rejection_weight = 0.2 if variant != "semantic" else 0
-    cfg["loss"].update(
-        context_rejection_weight=rejection_weight,
-    )
-    mine, observed = training.mine_hard_negatives, []
-    hinge_calls = []
-
-    def observe_hinge(*args, **kwargs):
-        value = rejection_hinge_loss(*args, **kwargs)
-        hinge_calls.append(value.detach())
-        return value
-
-    def observe_mining(*args, **kwargs):
-        assert set(kwargs["gallery_ids"]) == {"q", "a", "n", "s0", "s1", "s2"}
-        result = mine(*args, **kwargs)
-        observed.append(result)
-        return result
-
-    monkeypatch.setattr(training, "mine_hard_negatives", observe_mining)
-    monkeypatch.setattr(losses, "rejection_hinge_loss", observe_hinge)
-    checkpoint = training.train(cfg)
-    history = [
-        json.loads(s)
-        for s in (checkpoint.parent / "history.jsonl").read_text().splitlines()
-    ]
-    assert len(observed) == 2
-    assert len(hinge_calls) == (2 if rejection_weight else 0)
-    assert all(
-        pools["train"].get("identity", []) == (["n"] if rejection_weight else [])
-        for pools in observed
-    )
-    assert [row["context_rejection_weight"] for row in history] == [
-        0,
-        rejection_weight,
-        rejection_weight,
-    ]
-    semantic_count, identity_count = (
-        int(variant != "rejection"),
-        int(rejection_weight > 0),
-    )
-    assert [row["train_candidate_semantic_hard"] for row in history] == [
-        0,
-        semantic_count,
-        semantic_count,
-    ]
-    assert [row["train_candidate_identity_hard"] for row in history] == [
-        0,
-        identity_count,
-        identity_count,
-    ]
-    assert [row["train_context_rejection_active_fraction"] for row in history] == [
-        0,
-        identity_count,
-        identity_count,
-    ]
-    for row in history[1:]:
-        assert row["train_context"] == pytest.approx(
-            row["train_context_semantic"]
-            + rejection_weight * row["train_context_rejection"]
-        )
-        assert "val_checkpoint_score" in row
-    mined = json.loads((checkpoint.parent / "hard_negatives.json").read_text())
-    assert mined["epoch"] == 3 and mined["mining"] == "coarse_then_fine"
-    assert mined["retrieval"]["context_weight"] == 0
-    assert mined["retrieval"]["coverage_weight"] == cfg["retrieval"]["coverage_weight"]
-    assert (
-        mined["retrieval"]["fine_coarse_weight"]
-        == cfg["retrieval"]["fine_coarse_weight"]
-    )
-    saved = torch.load(checkpoint, weights_only=True)
-    assert saved["config"]["method"] == "proposed"
-    assert saved["config"]["loss"]["context_rejection_weight"] == rejection_weight
-    assert saved["config"]["retrieval"]["context_weight"] == 0.1
-    assert wandb.finished
+    assert visual["semantic_pair_mask"].nonzero().tolist() == [[0, 1, 0], [0, 4, 0]]
+    assert visual["context_layout"]["identity_rows"].tolist() == [0, 1, 4]
+    assert visual["context_layout"]["rejection_rows"].tolist() == [0, 1, 2, 4]
 
 
 def _encode(model, batch):
@@ -2156,8 +1631,9 @@ def test_context_loss_uses_scaled_context_and_full_score_for_rejection(
     assert parts["context_fda_error"].item() == 1
 
 
-def test_semantic_context_counts_all_covered_same_id_pairs(
-    objective_batch, monkeypatch
+@pytest.mark.parametrize("selected_pairs_only", [False, True])
+def test_semantic_context_counts_covered_same_id_pairs(
+    objective_batch, monkeypatch, selected_pairs_only
 ):
     model, batch = objective_batch
     positive = torch.tensor([[1, 1, 0, 0, 0, 0, 0]] * 3, dtype=torch.bool)
@@ -2174,13 +1650,21 @@ def test_semantic_context_counts_all_covered_same_id_pairs(
     batch.update(
         positive_mask=positive,
         identity_positive_mask=same_id,
-        semantic_context_mask=torch.tensor(
-            [[0, 0, 1, 1, 0, 1, 0]] * 3, dtype=torch.bool
-        ),
     )
-    monkeypatch.setattr(
-        losses, "_context_scores", lambda *a, **kw: (raw, coverage, binding)
-    )
+    calls = []
+    if selected_pairs_only:
+        pairs = torch.zeros(3, 7, 7, dtype=torch.bool)
+        pairs[0, :2, 3] = True
+        pairs[1, 0, 2] = True
+        pairs[1, 1, 4] = True  # Zero predicted coverage excludes this pair.
+        pairs[2, 0, 2] = True
+        batch["semantic_pair_mask"] = pairs
+
+    def score(*args, **kwargs):
+        calls.append(kwargs["eligible"])
+        return raw, coverage, binding
+
+    monkeypatch.setattr(losses, "_context_scores", score)
     value, parts = compute_loss(
         model,
         batch,
@@ -2192,8 +1676,16 @@ def test_semantic_context_counts_all_covered_same_id_pairs(
     scores = (
         model.binding_scale.detach() * binding + 0.04 * coverage + 0.1 * raw
     ) / 0.1
-    # The first query contributes 2 x 3 pairs, the second 1 x 1, the third none.
-    first = torch.nn.functional.softplus(scores[0, 2:5] - scores[0, :2, None]).mean()
+    if selected_pairs_only:
+        assert calls[0][0].nonzero().flatten().tolist() == [0, 1, 3]
+        first = torch.nn.functional.softplus(scores[0, 3] - scores[0, :2]).mean()
+        error, count = 2 / 3, 2
+    else:
+        torch.testing.assert_close(calls[0], same_id)
+        first = torch.nn.functional.softplus(
+            scores[0, 2:5] - scores[0, :2, None]
+        ).mean()
+        error, count = 4 / 7, 6
     second = torch.nn.functional.softplus(scores[1, 2] - scores[1, 0])
     expected = (first + second) / 2
     torch.testing.assert_close(value, expected)
@@ -2201,8 +1693,7 @@ def test_semantic_context_counts_all_covered_same_id_pairs(
         torch.autograd.grad(value, raw)[0], torch.autograd.grad(expected, raw)[0]
     )
     assert parts["context_active_fraction"].item() == pytest.approx(2 / 3)
-    assert parts["context_fda_error"].item() == pytest.approx(4 / 7)
-    assert parts["semantic_context_used"].item() == 3
+    assert parts["context_fda_error"].item() == pytest.approx(error)
     totals = {}
     training._record_fine_counts(
         totals,
@@ -2210,8 +1701,8 @@ def test_semantic_context_counts_all_covered_same_id_pairs(
         parts["fine_pair_counts"],
     )
     reported = training._fine_epoch_metrics(totals)
-    assert reported["fine_effective_pairs"] == 7
-    assert reported["fine_effective_pairs_dual"] == 6
+    assert reported["fine_effective_pairs"] == count + 1
+    assert reported["fine_effective_pairs_dual"] == count
     assert reported["fine_effective_queries"] == 2
     assert reported["fine_effective_fraction_dual"] == 0.5
     assert reported["fine_effective_fraction_relational"] == 1
@@ -2339,97 +1830,66 @@ def test_predicted_person_token_context_has_finite_checkpointed_cpu_amp_gradient
     )
 
 
+@pytest.mark.parametrize("rejection_weight", [0.0, 0.5])
 def test_context_schedule_warms_up_then_enables_semantic_and_rejection(
-    tiny_training_run, monkeypatch
+    tiny_training_run, positive_crop_scores, monkeypatch, rejection_weight
 ):
     cfg, cache, _, _ = tiny_training_run
     data = training.load_rcr_data(None)
-    sample = data.samples_by_id["train"]
-    sample["subjects"][0]["identity_ids"] = ["p1", "p2"]
-    sample["case_type"] = "GROUP"
-    for image in ("q", "a"):
-        data.gt_head_boxes_by_image[image].append(
-            {**data.gt_head_boxes_by_image[image][0], "identity_id": "p2", "x": 0.7}
-        )
-    for index in range(34):
-        image = f"extra{index}"
+    data.gt_head_boxes_by_image["n"][0]["identity_id"] = "p2"
+    for image in ("same", "other"):
         _add_gallery_image(cache, data, image, "train")
-        if index % 3 == 0:
-            data.gt_head_boxes_by_image[image].append(
-                {**data.gt_head_boxes_by_image[image][0], "identity_id": "p2", "x": 0.7}
-            )
-        elif index % 3 == 2:
-            data.gt_head_boxes_by_image[image][0]["identity_id"] = "other"
-    cfg["train"].update(epochs=20, context_warmup_epochs=4, candidates=32)
-    cfg["train"]["sampling"].update(
-        warmup_epochs=6, refresh_every_epochs=4, semantic_hard_fraction=0.5
-    )
+    data.gt_head_boxes_by_image["other"][0]["identity_id"] = "p2"
+    cfg["train"].update(epochs=4, context_warmup_epochs=1, candidates=4)
+    cfg["train"]["sampling"].update(warmup_epochs=2)
     cfg["train"]["identity_sampling"]["max_crops"] = 0
-    cfg["evaluation"]["enabled"] = cfg["wandb"]["enabled"] = False
-    cfg["loss"]["context_rejection_weight"] = 0.5
-    assert cfg["retrieval"]["coverage_weight"] == 0.04
-    assert cfg["retrieval"]["context_weight"] == 0.1
-    assert cfg["train"]["sampling"]["partial_id_quota"] == 6
-    assert cfg["train"]["sampling"]["rejection_mining_context_weight"] == 0.005
-    compute, mine = training.compute_loss, training.mine_hard_negatives
-    schedule, mining = [], []
-
-    def observe(*args, **settings):
-        schedule.append(
-            (
-                settings["context_weight"],
-                settings["context_rejection_weight"],
-            )
-        )
-        return compute(*args, **settings)
+    cfg["model"]["fine_matching"].update(identity_threshold=-1)
+    cfg["wandb"]["enabled"] = False
+    cfg["loss"]["context_rejection_weight"] = rejection_weight
+    mine, observations = training.mine_hard_negatives, []
 
     def observe_mining(*args, **kwargs):
-        mining.append((len(schedule) + 1, kwargs["rejection_mining_context_weight"]))
+        assert kwargs["index"].gallery == ("q", "a", "n", "same", "other")
+        observations.append(kwargs["rejection_top_m"])
         return mine(*args, **kwargs)
 
-    monkeypatch.setattr(training, "compute_loss", observe)
     monkeypatch.setattr(training, "mine_hard_negatives", observe_mining)
     checkpoint = training.train(cfg)
-    assert schedule == ([(0.0, 0.0)] * 4 + [(1.0, 0.0)] * 2 + [(1.0, 0.5)] * 14)
-    assert mining == [(epoch, 0.005) for epoch in (7, 11, 15, 19)]
     history = [
-        json.loads(s)
-        for s in (checkpoint.parent / "history.jsonl").read_text().splitlines()
+        json.loads(line)
+        for line in (checkpoint.parent / "history.jsonl").read_text().splitlines()
     ]
-    assert all(row["train_candidate_partial_id"] >= 6 for row in history)
+    assert [row["context_weight"] for row in history] == [0, 1, 1, 1]
+    assert [row["context_rejection_weight"] for row in history] == [
+        0,
+        0,
+        rejection_weight,
+        rejection_weight,
+    ]
+    assert [row["train_candidate_semantic_pairs"] for row in history] == [0, 1, 1, 1]
+    rejections = int(bool(rejection_weight))
+    assert [row["train_candidate_identity_hard"] for row in history] == [
+        0,
+        0,
+        rejections,
+        rejections,
+    ]
+    assert [row["train_context_rejection_active_fraction"] for row in history] == [
+        0,
+        0,
+        rejections,
+        rejections,
+    ]
+    for row in history:
+        assert "val_checkpoint_score" in row
+    top_m = cfg["train"]["sampling"]["rejection_top_m"] if rejection_weight else 0
+    assert observations == [top_m]
     mined = json.loads((checkpoint.parent / "hard_negatives.json").read_text())
-    assert mined["epoch"] == 19 and mined["rejection_mining_context_weight"] == 0.005
-    assert mined["retrieval"]["context_weight"] == 0
-    assert "rejection_context" in mined["pools"]["train"]
-
-
-def test_context_mining_waits_for_active_context_and_rejection(
-    tiny_training_run, monkeypatch
-):
-    cfg, cache, _, _ = tiny_training_run
-    data = training.load_rcr_data(None)
-    for i in range(4):
-        _add_gallery_image(cache, data, f"extra{i}", "train")
-    data.gt_head_boxes_by_image["n"][0]["identity_id"] = "other"
-    cfg["train"].update(epochs=3, context_warmup_epochs=2, candidates=4)
-    cfg["train"]["sampling"].update(
-        warmup_epochs=0, refresh_every_epochs=1, hard_fraction=0.34
+    assert mined["epoch"] == 2 and mined["rejection_top_m"] == top_m
+    assert set(mined["pools"]["train"]["negative_scores"]) == {"same"}
+    assert set(mined["pools"]["train"]["rejection"]) == (
+        {2, 4} if rejection_weight else set()
     )
-    cfg["train"]["identity_sampling"]["max_crops"] = 0
-    cfg["loss"]["context_rejection_weight"] = 0.5
-    cfg["evaluation"]["enabled"] = cfg["wandb"]["enabled"] = False
-    mine, weights, pools = training.mine_hard_negatives, [], []
-
-    def observe(*args, **kwargs):
-        weights.append(kwargs["rejection_mining_context_weight"])
-        result = mine(*args, **kwargs)
-        pools.append(result["train"])
-        return result
-
-    monkeypatch.setattr(training, "mine_hard_negatives", observe)
-    training.train(cfg)
-    assert weights == [0, 0, 0.005]
-    assert ["rejection_context" in pool for pool in pools] == [False, False, True]
 
 
 def test_model_forward_uses_the_requested_linear_coefficients(objective_batch):
@@ -2633,13 +2093,7 @@ def _pause(cfg, monkeypatch):
 
 def _configure(cfg, data):
     cfg["train"].update(epochs=4, context_warmup_epochs=1)
-    cfg["train"]["sampling"].update(
-        warmup_epochs=1,
-        refresh_every_epochs=2,
-        identity_fraction=1.0,
-        hard_fraction=0.0,
-        semantic_hard_fraction=0.5,
-    )
+    cfg["train"]["sampling"].update(warmup_epochs=1, identity_fraction=1.0)
     cfg["evaluation"]["calibration"] = {
         "coverage_weights": [0.05],
         "context_weights": [0.025],
@@ -2829,76 +2283,47 @@ def test_resume_matches_uninterrupted_training(tiny_training_run, monkeypatch, f
 
 
 @pytest.mark.parametrize("prefetch", [0, 1])
-def test_resume_retains_partial_and_context_pools_batches_masks_and_rng(
+def test_resume_retains_mined_pairs_shortlist_batches_masks_and_rng(
     tiny_training_run, monkeypatch, prefetch
 ):
     cfg, cache, _, _ = tiny_training_run
     data = training.load_rcr_data(None)
     _configure(cfg, data)
-    cfg["train"].update(candidates=32, prefetch_batches=prefetch)
-    cfg["train"]["sampling"].update(identity_fraction=0.45, hard_fraction=0.1)
+    cfg["train"].update(candidates=5, prefetch_batches=prefetch)
     cfg["train"]["identity_sampling"]["max_crops"] = 0
     cfg["loss"]["context_rejection_weight"] = 0.5
     cfg["evaluation"]["enabled"] = cfg["wandb"]["enabled"] = False
-    for sample_id in data.splits["train"]:
-        sample = data.samples_by_id[sample_id]
-        sample["subjects"][0]["identity_ids"] = ["p1", "p2"]
-        sample["case_type"] = "GROUP"
-    for image in ("q", "a"):
-        data.gt_head_boxes_by_image[image].append(
-            {**data.gt_head_boxes_by_image[image][0], "identity_id": "p2", "x": 0.7}
-        )
-    for prefix in ("same", "part", "zero"):
-        for i in range(16):
-            image = f"{prefix}{i}"
-            _add_gallery_image(cache, data, image, "train")
-            if prefix == "same":
-                data.gt_head_boxes_by_image[image].append(
-                    {
-                        **data.gt_head_boxes_by_image[image][0],
-                        "identity_id": "p2",
-                        "x": 0.7,
-                    }
-                )
-            elif prefix == "zero":
-                data.gt_head_boxes_by_image[image][0]["identity_id"] = "other"
+    for image in ("same", "other1", "other2"):
+        _add_gallery_image(cache, data, image, "train")
+        if image.startswith("other"):
+            data.gt_head_boxes_by_image[image][0]["identity_id"] = "other"
     batches, mining = [], []
     build = training.build_batch
 
     def observe_batch(rows, images, *args, **kwargs):
         batch = build(rows, images, *args, **kwargs)
-        for n, (sample, candidates) in enumerate(zip(rows, images, strict=True)):
-            required = {
-                i for subject in sample["subjects"] for i in subject["identity_ids"]
-            }
-            selected = kwargs["hard_identity_image_ids"][n]
-            partial = 0
-            for j, image in enumerate(candidates):
-                ids = {box["identity_id"] for box in data.gt_head_boxes_by_image[image]}
-                identity_positive = required <= ids
-                partial += 0 < len(required & ids) < len(required)
-                assert bool(batch["identity_positive_mask"][n, j]) == identity_positive
-                assert bool(batch["hard_identity_negative_mask"][n, j]) == (
-                    image in selected
-                )
-                assert not (image in selected and identity_positive)
-            assert partial >= 6
-            if len(batches) < 3:
-                assert (
-                    not selected
-                )  # Warmup random/partial images never acquire provenance.
-        batches.append((deepcopy(images), deepcopy(kwargs["hard_identity_image_ids"])))
+        pairs = kwargs["semantic_pairs"]
+        selected = kwargs["hard_identity_image_ids"]
+        assert bool(selected[0]) == (pairs is not None)
+        if pairs is not None:
+            at = batch["semantic_pair_mask"].nonzero().tolist()
+            assert at == [
+                [0, images[0].index(pairs[0][0][0]), images[0].index(pairs[0][0][1])]
+            ]
+            assert batch["hard_identity_negative_mask"].sum() == 1
+        batches.append((deepcopy(images), deepcopy(pairs), deepcopy(selected)))
         return batch
 
     def mine(rows, *args, **kwargs):
-        # A fixed valid pool isolates checkpoint/RNG recovery from rank changes.
-        assert kwargs["rejection_mining_context_weight"] == 0.005
+        # Fixed scores isolate checkpoint/RNG recovery from ranking numerics.
+        gallery = kwargs["index"].gallery
+        assert kwargs["rejection_top_m"] == 500
         mining.append(len(batches))
         return {
             row["sample_id"]: {
-                "semantic": [f"same{i}" for i in range(16)],
-                "identity": [i for j in range(16) for i in (f"part{j}", f"zero{j}")],
-                "rejection_context": ["part0", "zero0"],
+                "positive_scores": {"a": 0.5},
+                "negative_scores": {"n": 0.25, "same": 0.7},
+                "rejection": [gallery.index("other1"), gallery.index("other2")],
             }
             for row in rows
         }
@@ -2911,7 +2336,7 @@ def test_resume_retains_partial_and_context_pools_batches_masks_and_rng(
     reference_path = training.train(reference_cfg)
     reference = torch.load(reference_path, weights_only=True)
     expected_batches = list(batches)
-    expected_mining = list(mining)
+    assert mining == [3]
     batches.clear()
     mining.clear()
     compute = training.compute_loss
@@ -2926,17 +2351,25 @@ def test_resume_retains_partial_and_context_pools_batches_masks_and_rng(
         interrupted.setattr(training, "compute_loss", stop)
         training.train(cfg)
     output = Path(cfg["output"]["dir"])
-    pending = torch.load(output / "last.pt", weights_only=True)["training_state"][
-        "progress"
-    ]
+    path = output / "last.pt"
+    pending = torch.load(path, weights_only=True)["training_state"]["progress"]
     assert pending["phase"] == "train" and pending["next_batch"] == 2
-    assert pending["hard_pools"]["train"]["rejection_context"] == ["part0", "zero0"]
-    assert pending["candidate_totals"]["candidate_rejection_context"] == 2
-    assert mining == [3]
+    assert pending["candidate_totals"]["candidate_semantic_pairs"] == 2
+
+    mining_path = output / "hard_negatives.json"
+    assert pending["hard_negatives_sha256"] == sha256_file(mining_path)
+    saved_cache = mining_path.read_bytes()
+    checkpoint_digest = sha256_file(path)
+    mining_path.write_bytes(saved_cache + b" ")
+    with pytest.raises(ValueError, match="hard_negatives.json"):
+        training.train(cfg, resume="auto")
+    assert sha256_file(path) == checkpoint_digest
+    mining_path.write_bytes(saved_cache)
+
     resumed_path = training.train(cfg, resume="auto")
     resumed = torch.load(resumed_path, weights_only=True)
     assert batches == expected_batches
-    assert mining == expected_mining == [3, 9]
+    assert mining == [3]
     for key in ("model", "text_encoder", "state_supervised_pairs"):
         _equal(resumed[key], reference[key])
     for key in ("optimizer", "scaler", "rng", "progress"):
@@ -2944,8 +2377,7 @@ def test_resume_retains_partial_and_context_pools_batches_masks_and_rng(
     history = (output / "history.jsonl").read_text()
     assert history == (reference_path.parent / "history.jsonl").read_text()
     logs = [json.loads(row) for row in history.splitlines()]
-    assert [row["train_candidate_rejection_context"] for row in logs] == [0, 3, 3, 3]
-    assert all(row["train_candidate_partial_id"] >= 18 for row in logs)
+    assert [row["train_candidate_identity_hard"] for row in logs] == [0, 3, 3, 3]
 
 
 def test_prefetch_preserves_serial_weights_optimizer_sampling_and_history(
@@ -3087,8 +2519,8 @@ def test_incompatible_resume_leaves_run_untouched(
 @pytest.mark.parametrize(
     "key,value",
     [
-        ("train.sampling.partial_id_quota", 7),
-        ("train.sampling.rejection_mining_context_weight", 0.006),
+        ("train.sampling.semantic_redraw", False),
+        ("train.sampling.rejection_top_m", 64),
         ("model.fda_k", 4),
         ("model.fine_matching.identity_threshold", 0.3),
     ],

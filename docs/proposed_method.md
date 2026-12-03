@@ -238,32 +238,31 @@ for any target with a match.
 ## Objective and ranking
 
 The shared linear scorer combines native FAFA binding `B` with `subject_mean`
-pooling, matching coverage `C`, and raw context `H`:
+pooling, matching coverage `C`, and raw context `H`.
 
 ```text
-D = model.binding_scale * B + a_train * C
-F = D + b_train * H
-
-L_sem = retrieval_loss((stopgrad(D) + b_train * H) / tau_c, P, I & (C > 0))
+D(t) = model.binding_scale * B(t) + a_train * C(t)
+S(t) = (stopgrad(D(t)) + b_train * H(t)) / tau_c
+pair_loss(p, n) = softplus(S(n) - S(p))
 L_ctx = L_sem + rho_effective * L_rej
 ```
 
-`P` is Full Positives, `I` is identity positives, and `N` is hard identity
-negatives. `retrieval_loss(S,P,V)` uses every positive/negative pair within `V`
-and contributes `softplus(S_negative - S_positive)`. It averages pairs within
-each query, then queries with at least one valid pair.
+The semantic loss averages selected pairs within each query, then averages
+queries with at least one eligible pair. Each sampled Full Positive `p` pairs
+with one reviewed negative `n` containing all required identities. Both images
+must have positive predicted coverage. The pair uses the model's predicted
+query membership and target assignments for `B`, `C` and `H`.
 
-In each sampled row, the semantic loss pairs every Full Positive with every
-nonpositive image that also contains all requested identities according to
-the image labels. Both images must have strictly
-positive predicted coverage. Even if different Subjects or group members are
-matched in the two images, the pair uses the model's predicted query membership
-and target assignments for `B`, `C` and `H`. A query with missing or incorrect
-crop ID labels can still contribute. At equal raw context margins, a negative
-with a larger base advantage induces a larger gradient through `H`.
+The miner saves `D` at the start of context training. For each positive, draw
+one same-ID negative uniformly. If the cached `D(n)` is below `D(p)`, draw once
+more and use that sample. When the first draw ties or beats the positive,
+use the first draw. If a fraction `r` of a positive's pool ties or beats it,
+this sampler assigns those negatives probability `1 - (1 - r)^2` in total.
+Set `train.sampling.semantic_redraw=false` to sample uniformly from the same pool.
 
-The rejection objective is a hinge. For each Full
-Positive `p` and mined wrong-ID negative `n`, both with `C > 0`, it computes:
+The rejection objective is a hinge. Draw one wrong-ID negative `n` per
+query from the frozen coarse shortlist. For each sampled Full Positive `p`,
+the hinge uses pairs with `C > 0` for both images.
 
 ```text
 D(t) = model.binding_scale * B(t) + a_train * C(t)
@@ -304,26 +303,11 @@ Matching and cache I/O run once per chunk. During backpropagation, activation
 checkpointing recomputes the neural context path. See
 [GPU performance](gpu_performance.md) for profiling and runtime settings.
 
-Base mining omits context from the score. The sampler reserves top-ranked
-eligible same-ID negatives according to `train.sampling.semantic_top_quota`,
-then samples the other mined slots from the same window. With a positive
-`train.sampling.semantic_context_quota`, it can replace randomly drawn mined
-slots using covered same-ID negatives ranked by raw H.
-When context rejection is enabled, the miner computes H on the screened
-wrong-ID group when `train.sampling.rejection_mining_context_weight` is
-positive. It compares `z(B' + a*C) + eta*z(G)` with
-`z(B' + a*C + b_mine*H) + eta*z(G)`, where `B'=model.binding_scale*B` and
-`b_mine` is the configured mining weight. Population z-scores precede the
-`C>0` filter, and coarse order breaks ties. Candidates with improved ranks
-near the top of the context ranking form a pool for one random batch slot.
-The other hard slots use the base wrong-ID pool. See the
-[run guide](proposed_runs.md) for quotas, partial-ID sampling and refresh timing.
-The mining coefficient affects selection only. Validation collects raw `H`
-before multiplying by `b`. The existing Top-M fusion scorer
-calibrates `(a,b,eta)` and selects the checkpoint; the rest of the gallery keeps
-its coarse order. Calibrated coefficients serve retrieval, while losses keep
-`a_train,b_train` from the original training config. Test uses the validation
-selection unchanged under the [benchmark protocol](benchmark_protocol.md).
+Validation collects raw `H` before multiplying by `b`. The Top-M fusion scorer
+calibrates `(a,b,eta)` and selects the checkpoint. The rest of the gallery keeps
+its coarse order. Calibrated coefficients serve retrieval, and the losses use
+`a_train,b_train` from the training config. Test uses the validation selection
+under the [benchmark protocol](benchmark_protocol.md).
 
 ## Configuration and checkpoints
 
