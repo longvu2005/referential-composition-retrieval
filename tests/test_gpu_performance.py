@@ -785,7 +785,6 @@ def _dense_context(model, query, batch, patch_hw, size, **kwargs):
         batch["target_boxes"].flatten(0, 1),
         patch_hw,
         batch["target_mask"].flatten(0, 1),
-        fafa_targets=batch["fafa_targets"].flatten(0, 1),
     )
     binding = fafa_binding_scores(
         repeated.fafa,

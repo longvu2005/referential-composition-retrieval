@@ -34,8 +34,8 @@ FAFA image format 8 stores pooled body and head features followed by a
 `head_valid` bit per detection. Missing head features are zero. FAFA image and
 query features bind to the detection cache identity. The image cache preserves
 the detection slot order and head-valid mask. Query features use the same
-reference body slots with the query text. Binding and context use the same
-query-selected mean of native target body tokens.
+reference body slots with the query text. FDA reads native target body tokens.
+Context reads the pooled views of the person assigned by the same identity match.
 
 The pinned CLIP ViT-B/32 pair requires `image_encoder.scene_size` of
 `[224, 224]`, giving 49 scene patches, and a text context of 77 positions.
@@ -54,11 +54,12 @@ enabled it also records the adapter settings and weights. Retrieval uses the
 checkpoint's text settings, pinned CLIP base weights and sibling `tokenizer/`
 files.
 
-Checkpoint architecture `fafa-aligned-pair-cls-v11` records the crop-to-text selector,
-the native body dimension and the weights that project its top-k mean into context space.
-Retrieval checks dimensions and cache identities before loading the weights.
-Train a fresh checkpoint with the existing compatible feature caches. Earlier
-checkpoints require the source revision that trained their context weights.
+Checkpoint architecture `fafa-aligned-pair-cls-v12` records person-to-query
+and person-to-scene target binding. The native feature dimension identifies
+the FDA cache. Existing compatible scene, detection and FAFA caches can be reused.
+A v11 body/head checkpoint can initialize the frozen matching base for a new
+context run as described in the [run guide](proposed_runs.md). Full retrieval
+or exact resume from earlier architectures uses their original code revision.
 
 Saved rankings with compatible `subject_mean` evidence remain usable for CPU
 replay and calibration under schemas 4 and 5. Replay uses the original assignments,

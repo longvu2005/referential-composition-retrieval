@@ -8,7 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from rcr.proposed.cache.native import NativeTargetBatch, load_context_tokens
+from rcr.proposed.cache.native import NativeTargetBatch
 from rcr.proposed.contracts import ARCHITECTURE_VERSION, DEFAULT_TAU_BG
 from rcr.proposed.matching import (
     PersonMatching,
@@ -30,7 +30,7 @@ from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
     POOLING_MODES,
-    fafa_evidence,
+    fafa_binding_scores,
     linear_score_components,
 )
 
@@ -89,6 +89,14 @@ class RCRModel(nn.Module):
     """Shared person features for identity, grounding and semantic composition."""
 
     architecture_version = ARCHITECTURE_VERSION
+    matching_base_modules = (
+        "grounding",
+        "person_proj",
+        "visual_proj",
+        "identity_head",
+        "state_text_proj",
+        "state_image_proj",
+    )
 
     @classmethod
     def from_config(
@@ -193,8 +201,6 @@ class RCRModel(nn.Module):
         self.target_builder = TargetPersonBuilder(dim, mlp_ratio, dropout)
         self.reasoner = FineReasoner(dim, num_heads, mlp_ratio, dropout)
         self.null_person = nn.Parameter(torch.zeros(dim))
-        self.context_token_output = nn.Linear(native_input_dim, dim, bias=False)
-        self.context_token_norm = nn.LayerNorm(dim)
 
     @property
     def binding_scale(self) -> Tensor:
@@ -216,18 +222,11 @@ class RCRModel(nn.Module):
         """Freeze all parameters that determine grounding, ID and coarse scores."""
         if self.binding_shared:
             raise RuntimeError("split the target binding before freezing the base")
-        for module in (
-            self.grounding,
-            self.person_proj,
-            self.visual_proj,
-            self.identity_head,
-            self.state_text_proj,
-            self.state_image_proj,
-        ):
-            module.requires_grad_(False)
+        for name in self.matching_base_modules:
+            self.get_submodule(name).requires_grad_(False)
 
     def encode_persons(self, persons: Tensor):
-        """Shared view projection for reference grounding and cross-image identity."""
+        """Project body/head once for person semantics and cross-image identity."""
         if not self.body_head:
             semantic = self.person_proj(persons)
             return semantic, self.identity_head(semantic)
@@ -238,15 +237,6 @@ class RCRModel(nn.Module):
     def _view_identity(self, body, head, valid):
         return torch.cat(
             (self.identity_head(body), self.identity_head(head), valid), -1
-        )
-
-    def encode_target_persons(self, persons):
-        """Reuse the projected head from identity matching for target context."""
-        if not self.body_head:
-            return None, self.encode_identity(persons)
-        body, head, valid = self._project_views(persons)
-        return torch.cat((head, valid.to(head.dtype)), -1), self._view_identity(
-            body, head, valid
         )
 
     def _project_views(self, persons):
@@ -464,49 +454,32 @@ class RCRModel(nn.Module):
         boxes: Tensor,
         patch_hw: tuple[int, int],
         person_mask: Tensor | None = None,
-        *,
-        fafa_targets: Tensor | NativeTargetBatch,
     ) -> tuple[Tensor, PersonMatching]:
-        """Learnable context path shared by training and fine inference.
-
-        Selection/assignment stay prediction-based and detached. The caller
-        combines raw context with frozen native FDA using the shared scorer.
-        """
-        heads, boxes, matching = self._encode_context_target(
+        """Score context from pooled person features on the predicted assignment."""
+        semantic, boxes, matching = self._encode_context_target(
             query, persons, boxes, person_mask
         )
-        body, _ = self.fafa_evidence(query, fafa_targets, matching)
         return self.score_aligned_context(
-            query, scene, body, boxes, matching.indices, patch_hw, heads=heads
+            query, scene, semantic, boxes, matching.indices, patch_hw
         ), matching
-
-    def target_heads(self, persons):
-        """Project the pooled head for training on an already fixed assignment."""
-        if not self.body_head:
-            return None
-        width = self.person_proj[0].in_features
-        head, valid = persons[..., width:].split((width, 1), -1)
-        head = self.person_proj(head.masked_fill(~valid.bool(), 0))
-        return torch.cat((head, valid.to(head.dtype)), -1)
 
     def _encode_context_target(self, query, persons, boxes, person_mask):
         if person_mask is not None:
             persons = persons.masked_fill(~person_mask[..., None], 0)
             boxes = boxes.masked_fill(~person_mask[..., None], 0)
-        heads, identity = self.encode_target_persons(persons)
+        semantic, identity = self.encode_persons(persons)
         matching = self.match_target(query, identity, boxes, person_mask)
-        return heads, boxes, matching
-
-    load_context_tokens = staticmethod(load_context_tokens)
+        return semantic, boxes, matching
 
     def fafa_evidence(self, query, targets, matching):
         if query.fafa is None:
             raise ValueError("fine retrieval requires native FAFA query features")
-        return fafa_evidence(
+        return fafa_binding_scores(
             query.fafa,
             targets,
             matching=matching,
             k=self.fda_k,
+            return_poolings=True,
             missing_penalty=self.fine_matching["missing_penalty"],
         )
 
@@ -532,24 +505,18 @@ class RCRModel(nn.Module):
         self,
         query,
         scene,
-        body,
+        semantic,
         boxes,
         indices,
         patch_hw,
         *,
-        heads=None,
         layout=None,
     ):
         """Score a condition on a fixed person assignment."""
         selected = query.subjects[..., None] & (query.membership > 0)
         matched = selected & (indices >= 0)[:, None]
         boxes = gather_matched(boxes, indices)
-        semantic = self.context_token_norm(self.context_token_output(body))
-        if heads is not None:
-            head = gather_matched(heads, indices)
-            valid = head[..., -1:].bool()
-            semantic = torch.where(valid, (semantic + head[..., :-1]) * 0.5, semantic)
-        semantic = semantic.masked_fill(~matched.any(1)[..., None], 0)
+        semantic = gather_matched(semantic, indices)
         scene = self.visual_proj(scene)
         reference, mask, prior = query.reference, query.mask, query.prior
         if layout is not None:
@@ -617,13 +584,13 @@ class RCRModel(nn.Module):
             raise ValueError(f"unknown FAFA pooling: {pooling!r}")
         if not compute_context and context_weight != 0:
             raise ValueError("skipping context requires context_weight=0")
-        heads, boxes, matching = self._encode_context_target(
+        semantic, boxes, matching = self._encode_context_target(
             query, persons, boxes, person_mask
         )
-        body, poolings = self.fafa_evidence(query, fafa_targets, matching)
+        poolings = self.fafa_evidence(query, fafa_targets, matching)
         context = (
             self.score_aligned_context(
-                query, scene, body, boxes, matching.indices, patch_hw, heads=heads
+                query, scene, semantic, boxes, matching.indices, patch_hw
             )
             if compute_context
             else torch.zeros_like(matching.coverage)

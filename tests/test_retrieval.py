@@ -18,7 +18,11 @@ from rcr.evaluation.evaluate import evaluate_retrieval_output, selection_metrics
 from rcr.evaluation.runner import evaluate_run
 from rcr.proposed import calibration, ranking, retrieve
 from rcr.proposed import train as training
-from rcr.proposed.cache.native import MatchedTargetTokens, NativeTargetBatch
+from rcr.proposed.cache.native import (
+    MatchedTargetTokens,
+    NativeTargetBatch,
+    load_context_tokens,
+)
 from rcr.proposed.contracts import (
     ARCHITECTURE_VERSION,
     BASELINE_ARCHITECTURE_VERSION,
@@ -676,9 +680,7 @@ def test_aligned_evidence_is_bound_once_and_injected_into_the_assigned_slots():
     assert len(calls) == 1 and calls[0][0].shape == (1, 3, 4)
     torch.testing.assert_close(
         calls[0][0],
-        model.context_token_norm(model.context_token_output(semantic)).masked_fill(
-            torch.tensor([False, True, False])[None, :, None], 0
-        ),
+        torch.stack((semantic[0, 2], torch.zeros(4), semantic[0, 0]))[None],
     )
     args, kwargs = injected[0]
     target, selected, matched = args[1], args[2], kwargs["matched_mask"]
@@ -800,7 +802,7 @@ def _person_token_case():
 
 
 @pytest.mark.parametrize("length", [1, 4, 6, 11])
-def test_shared_topk_vector_reproduces_fda_and_drives_matched_head_fusion(length):
+def test_native_topk_scores_fda_and_pooled_views_drive_target_context(length):
     model, query, target = _person_token_case()
     native = torch.randn(1, 3, length, 5, requires_grad=True)
     target["fafa_targets"] = native
@@ -819,19 +821,55 @@ def test_shared_topk_vector_reproduces_fda_and_drives_matched_head_fusion(length
         j = int(result["matched_indices"][0, i])
         q = torch.nn.functional.normalize(query.fafa[0, owner, i], dim=0)
         tokens = torch.nn.functional.normalize(native[0, j].detach(), dim=-1)
-        values, top = (tokens @ q).topk(min(model.fda_k, length))
+        values = (tokens @ q).topk(min(model.fda_k, length)).values
         fda[0, owner, i] = values.mean()  # Original mean of top-k cosines.
-        body = model.context_token_norm(model.context_token_output(tokens[top].mean(0)))
         person = target["persons"][0, j]
+        body = model.person_proj(person[:8])
         if person[-1]:
             body = (body + model.person_proj(person[8:16])) / 2
         expected_persons.append(body)
     weights = query.membership / query.membership.sum(-1, keepdim=True)
     torch.testing.assert_close(result["binding"], (weights * fda).sum(-1).mean(-1))
     torch.testing.assert_close(observed[0][0], torch.stack(expected_persons))
+    perturbed = model.score_target(
+        query, **{**target, "fafa_targets": -native}, return_details=True
+    )
+    torch.testing.assert_close(perturbed["context"], result["context"], rtol=0, atol=0)
+    assert not torch.allclose(perturbed["binding"], result["binding"])
     result["context"].sum().backward()
-    assert model.context_token_output.weight.grad.abs().sum() > 0
+    assert model.reasoning_binding.ref_attn.in_proj_weight.grad.abs().sum() > 0
     assert native.grad is None
+
+
+def test_matched_people_read_composed_keys_then_all_scene_patches():
+    model, query, target = _person_token_case()
+    calls = []
+
+    def record(_module, args, kwargs):
+        calls.append((args, kwargs))
+
+    model.reasoning_binding.ref_attn.register_forward_pre_hook(record, with_kwargs=True)
+    model.reasoning_binding.person_attn.register_forward_pre_hook(
+        record, with_kwargs=True
+    )
+    raw, matching = model.score_context(
+        query, target["scene"], target["persons"], target["boxes"], target["patch_hw"]
+    )
+    assert raw.isfinite().all() and matching.matched.all()
+    (ref_args, ref_kw), (scene_args, scene_kw) = calls
+    torch.testing.assert_close(ref_args[0], model.encode_semantic(target["persons"]))
+    torch.testing.assert_close(ref_args[1], query.reference)
+    torch.testing.assert_close(ref_args[2], query.reference)
+    prior = query.prior.masked_fill(~query.mask, -torch.inf)
+    torch.testing.assert_close(ref_kw["key_padding_mask"], prior)
+    binding = model.reasoning_binding
+    update, _ = binding.ref_attn(*ref_args, **ref_kw)
+    torch.testing.assert_close(scene_args[0], binding.norm_f(ref_args[0] + update))
+    torch.testing.assert_close(scene_args[1], target["scene"])
+    torch.testing.assert_close(scene_args[2], target["scene"])
+    bias = binding._geo_bias(target["boxes"], target["patch_hw"])
+    torch.testing.assert_close(scene_kw["attn_mask"], bias)
+    assert bias.isfinite().all()
 
 
 def test_person_tokens_dense_and_packed_agree_and_skip_null_padding():
@@ -853,25 +891,21 @@ def test_person_tokens_dense_and_packed_agree_and_skip_null_padding():
     deferred = NativeTargetBatch(
         SimpleNamespace(native_matched_targets=load_matched), torch.tensor([0]), 3
     )
-    with torch.no_grad():
-        model.context_token_output.weight.normal_(std=0.2)
     dense = model.score_target(query, **target, return_details=True)
     packed = model.score_target(
         query, **{**target, "fafa_targets": deferred}, return_details=True
     )
-    assert len(reads) == 1  # Context and FDA share the same matched token load.
+    assert len(reads) == 1  # Only FDA reads the native tokens.
     for key in dense:
         torch.testing.assert_close(packed[key], dense[key])
 
     indices = torch.tensor([[1, -1, 0]])
     native[:, 2].fill_(torch.nan)
-    dense_tokens = model.load_context_tokens(native, indices, "cpu")
-    packed_tokens = model.load_context_tokens(deferred, indices, "cpu")
+    dense_tokens = load_context_tokens(native, indices, "cpu")
+    packed_tokens = load_context_tokens(deferred, indices, "cpu")
     torch.testing.assert_close(packed_tokens, dense_tokens)
     assert torch.isfinite(dense_tokens).all() and not dense_tokens[:, 1].any()
-    empty = model.load_context_tokens(
-        native[:, :0], torch.full_like(indices, -1), "cpu"
-    )
+    empty = load_context_tokens(native[:, :0], torch.full_like(indices, -1), "cpu")
     assert empty.shape == (1, 3, 4, 5) and not empty.any()
 
 

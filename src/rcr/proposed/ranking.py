@@ -538,7 +538,7 @@ def _score_packed_targets(
     packed, boxes, mask = prepared
     positions = packed.positions.to(device, non_blocking=True)
     persons = packed.values.to(device, non_blocking=True).float()
-    heads, identities = model.encode_target_persons(persons)
+    semantic, identities = model.encode_persons(persons)
 
     def unpack(values):
         output = values.new_zeros((mask.numel(), values.shape[-1]))
@@ -600,7 +600,7 @@ def _score_packed_targets(
             indices_cpu.index_select(0, rows),
         )
     native = NativeTargetBatch(cache, targets[rows], mask.shape[1])
-    body, poolings = model.fafa_evidence(chosen, native, chosen_matching)
+    poolings = model.fafa_evidence(chosen, native, chosen_matching)
     for mode, values in poolings.items():
         components[f"binding_{mode}"].index_copy_(0, selected, values)
     if compute_context:
@@ -610,12 +610,11 @@ def _score_packed_targets(
         context = model.score_aligned_context(
             chosen,
             scene,
-            body,
+            unpack(semantic).index_select(0, selected),
             boxes.index_select(0, selected),
             chosen_matching.indices,
             cache.patch_hw,
             layout=state.layout,
-            heads=None if heads is None else unpack(heads).index_select(0, selected),
         )
         components["context"].index_copy_(0, selected, context)
     return components

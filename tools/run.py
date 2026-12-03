@@ -30,12 +30,18 @@ def main(argv=None):
     ):
         command = commands.add_parser(name, parents=[shared])
         if name == "train":
-            command.add_argument(
+            start = command.add_mutually_exclusive_group()
+            start.add_argument(
                 "--resume",
                 nargs="?",
                 const="auto",
                 metavar="CHECKPOINT",
                 help="Resume from output.dir/last.pt or the specified checkpoint",
+            )
+            start.add_argument(
+                "--warmup-base",
+                metavar="CHECKPOINT",
+                help="Start context training from a saved body/head matching base",
             )
         if name == "build-cache":
             command.add_argument(
@@ -99,6 +105,8 @@ def main(argv=None):
     if command == "train":
         from rcr.proposed.train import train
 
+        if args.warmup_base:
+            return train(cfg, warmup_base=args.warmup_base)
         return train(cfg, resume=args.resume)
     if command == "run":
         from rcr.proposed.runner import run_experiment

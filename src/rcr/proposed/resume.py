@@ -57,6 +57,7 @@ class TrainingProgress:
             **dict.fromkeys(CALIBRATED_RETRIEVAL_KEYS),
         }
     )
+    warmup_base_sha256: str | None = None
     hard_negatives_sha256: str | None = None
     history: list = field(default_factory=list)
     batches: list = field(default_factory=list)
@@ -177,7 +178,9 @@ def load_resume(path: Path, output: Path) -> dict:
         )
     progress = TrainingProgress(**state["progress"])
     train_cfg = checkpoint["config"]["train"]
-    expected_shared = progress.epoch <= train_cfg.get("context_warmup_epochs", 0)
+    warmup = train_cfg.get("context_warmup_epochs", 0)
+    first_epoch = warmup + 1 if progress.warmup_base_sha256 else 1
+    expected_shared = progress.epoch <= warmup
     expects_mining = (
         not expected_shared and checkpoint["config"]["loss"]["context_weight"] > 0
     )
@@ -189,7 +192,7 @@ def load_resume(path: Path, output: Path) -> dict:
     ):
         raise ValueError("checkpoint binding phase disagrees with training progress")
     if (
-        not 0 <= progress.epoch <= train_cfg["epochs"]
+        not first_epoch - 1 <= progress.epoch <= train_cfg["epochs"]
         or progress.global_step < 0
         or progress.phase not in ("train", "validation", "epoch_end")
         or not 0 <= progress.next_batch <= len(progress.batches)
@@ -207,7 +210,7 @@ def load_resume(path: Path, output: Path) -> dict:
             and progress.next_batch != len(progress.batches)
         )
         or [row["epoch"] for row in progress.history]
-        != list(range(1, progress.epoch + (progress.phase == "epoch_end")))
+        != list(range(first_epoch, progress.epoch + (progress.phase == "epoch_end")))
     ):
         raise ValueError("checkpoint has inconsistent training progress")
     return checkpoint

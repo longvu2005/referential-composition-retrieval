@@ -252,15 +252,9 @@ def _context_scores(
             else torch.zeros(pairs, dtype=torch.long)
         )
 
-    def score_pairs(indices, scene, persons, boxes, assignment, body):
+    def score_pairs(indices, scene, semantic, boxes, assignment):
         return model.score_aligned_context(
-            query.index_select(indices),
-            scene,
-            body,
-            boxes,
-            assignment,
-            patch_hw,
-            heads=model.target_heads(persons),
+            query.index_select(indices), scene, semantic, boxes, assignment, patch_hw
         )
 
     context, coverage, binding = [], [], []
@@ -284,20 +278,12 @@ def _context_scores(
             native_chunk = native[:, :width].index_select(0, index)
         indices = rows // candidates
         selected = query.index_select(indices)
-        with torch.no_grad():
-            target_identity = model.encode_identity(
-                persons.masked_fill(~mask[..., None], 0)
-            )
-            matching = model.match_target(selected, target_identity, boxes, mask)
-        body, poolings = model.fafa_evidence(selected, native_chunk, matching)
-        inputs = (
-            indices,
-            scene,
-            persons.masked_fill(~mask[..., None], 0),
-            boxes,
-            matching.indices,
-            body,
+        semantic, target_identity = model.encode_persons(
+            persons.masked_fill(~mask[..., None], 0)
         )
+        matching = model.match_target(selected, target_identity, boxes, mask)
+        poolings = model.fafa_evidence(selected, native_chunk, matching)
+        inputs = (indices, scene, semantic, boxes, matching.indices)
         if len(positions_cpu) > batch_size and torch.is_grad_enabled():
             values = checkpoint(score_pairs, *inputs, use_reentrant=False)
         else:

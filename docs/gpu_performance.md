@@ -50,7 +50,7 @@ next batch or chunk. Native target prefetch also has an internal memory cap.
 5. Native FAFA tokens are gathered using the CPU assignment already computed by
    matching. Only assigned token rows and their positions cross PCIe; null rows
    and person padding are reconstructed on the device before FP32 FDA scoring.
-   FDA and context reuse one top-k body vector per matched reference crop.
+   Context reuses the projected pooled body/head features and assignment from matching.
    Backward checkpointing recomputes only the neural context path.
 
 Each prefetched batch carries the sampling/identity generator states following

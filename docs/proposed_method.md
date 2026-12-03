@@ -44,8 +44,8 @@ The source selector adds projected normalized box center and size to each
 body/head crop token. The crop attends directly to the words of a single
 Subject description, then reads scene patches intersecting its box and one
 adjacent patch ring, with geometric attention bias and residual normalization.
-A linear head produces one logit per Subject and crop. The target reasoner
-continues to read the scene conditioned on the composed query.
+A linear head produces one logit per Subject and crop. Each matched target
+person reads the composed query, then all target scene patches.
 
 For each valid crop, normalize over active Subjects and a background logit of
 zero. Coarse training, retrieval and mining pool with these soft probabilities.
@@ -137,32 +137,29 @@ o_ik = LN_target(W_e e_k + W_g g(box_pi(k)))  when matched(i,k)
 X = LN_inject(R + Dropout([0_CLS, 0_text, {o_ik}]))
 ```
 
-`reasoning_binding` conditions target patches on the composed query and
-produces one attended vector per aligned reference detection. The target
-builder applies the residual FFN and LayerNorm to obtain `e_k` before its
-evidence and box projections. The result is routed into the Subject-person slots.
-
-For each matched reference crop `k`, its owning Subject `s` supplies the
-cached, text-conditioned FAFA query `q_sk`. Let `u_jl` be native body token
-`l` of the assigned target detection `j = pi(k)`. Normalize each query and
-token in FP32, then compute one body vector per matched reference crop.
+For each assigned detection `j = pi(k)`, the shared `person_proj` maps pooled
+body and observed-head features into the model space. An observed head contributes
+half the person vector. A missing head uses the projected body alone.
+The matched person attends to all valid composed query keys (CLS, change text and
+Subject-person slots) with their existing membership priors. It then attends to
+all target scene patches with the learned geometry bias from its matched body box.
 
 ```text
-K      = indices of the min(model.fda_k, number of tokens) largest q_sk · u_jl
-b_k    = mean(u_jl for l in K)
-f_sk   = q_sk · b_k
-body_k = LayerNorm(W_body b_k)
-p_k    = (body_k + person_proj(head_j)) / 2   if head_valid_j
-       = body_k                               otherwise
+p_j = (person_proj(body_j) + person_proj(head_j)) / 2   if head_valid_j
+    = person_proj(body_j)                              otherwise
+d_k = LN(p_j + Dropout(Attention(p_j, R, R; query.prior)))
+v_k = LN(d_k + Dropout(Attention(d_k, scene, scene; G(box_j))))
 ```
 
-The default `model.fda_k` is 6. Taking the dot product with the unnormalized
-mean gives the mean of the selected cosine scores, up to FP32 rounding.
-Subject pooling aggregates these scalars for binding. Target scene binding
-receives `p_k` in each matched member's slot. Group members retain separate
-vectors and the two-Subject cases retain their assigned roles. FAFA query and
-body features are frozen. The context loss trains the body projection and
-its LayerNorm after warmup.
+The target builder applies its residual FFN and normalization to `v_k` before
+the evidence and box projections above. Each result returns to its assigned
+Subject-person slot. GROUP members keep separate vectors.
+
+For FDA, the owning Subject supplies the cached text-conditioned FAFA query.
+Its dot product with the mean of the top `min(model.fda_k, token_count)`
+normalized native body tokens gives the mean selected cosine score (up to FP32
+rounding). Subject pooling aggregates these scalars into binding score `B`.
+The default `model.fda_k` is 6.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
 `reasoning_binding` refer to the same `EvidenceBinding` instance. Warmup
@@ -285,7 +282,7 @@ score differences. A batch without valid pairs returns a differentiable zero.
 `loss.context_rejection_weight` multiplies the reduced rejection loss when active.
 Membership, assignment, `B` and `C` are detached in the context loss.
 After the split, gradients through `H` reach the reasoner, composition,
-target-side binding and context-specific projections. The matching base stays fixed.
+target-side binding and the target builder. The matching base stays fixed.
 
 The context objective is weighted by `loss.context_weight` and uses
 `loss.context_temperature` for `tau_c`. Training takes `a_train` from
@@ -298,7 +295,8 @@ fixed-shape tensor operations with deferred numerical checks. It introduces no
 device scalar reads, dynamic boolean indexing or extra scorer/cache calls.
 The GPU input path keeps sparse eligible rows from `context_layout`, chunked
 `SceneTargetBatch` scene loads and assignment-based `NativeTargetBatch.load_matched`
-FAFA loads. FDA and context share the top-k body vectors from each predicted match.
+FAFA loads. FDA reads native body tokens. Context gathers pooled person features
+with the same assignment.
 Matching and cache I/O run once per chunk. During backpropagation, activation
 checkpointing recomputes the neural context path. See
 [GPU performance](gpu_performance.md) for profiling and runtime settings.

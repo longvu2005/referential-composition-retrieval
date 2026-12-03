@@ -98,6 +98,26 @@ the `selected.yaml` needed for test.
   --config "$RUN_DIR/config.yaml" --split val
 ```
 
+### Reuse a trained matching base
+
+To compare target context blocks, start a new run from a v11 or v12 body/head
+checkpoint. An earlier context epoch's `best.pt` also contains its frozen
+matching base. Use the same visual caches and text backbone.
+
+```bash
+.venv-proposed/bin/python -m tools.run train --config configs/proposed.yaml \
+  --warmup-base runs/proposed/best.pt --set output.dir=runs/target-binding
+```
+
+The new run imports grounding, visual/person projections, identity and global
+state heads, the binding scale and the trained text encoder state. It starts at
+`train.context_warmup_epochs + 1` on the configured schedule. The target binding
+starts as a clone of the imported query binding. Composition, the target builder,
+pair reasoning and optimizer start fresh. Mining and calibration use the current
+configuration. Checkpoints and `runtime.json` record the source SHA-256.
+Resume this new run with its own `last.pt`. Training without `--warmup-base`
+continues to run the full warmup.
+
 ## Resume after interruption
 
 Use the saved training configuration and the same output directory.

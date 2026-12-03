@@ -76,7 +76,7 @@ class NativeTargetBatch:
 
 
 def load_context_tokens(fafa_targets, indices, device, *, indices_cpu=None):
-    """Load only assigned frozen native tokens, reusable by both FDA and H."""
+    """Load the assigned frozen native body tokens for FDA."""
     if isinstance(fafa_targets, NativeTargetBatch):
         if len(fafa_targets.image_indices) != indices.shape[0]:
             raise ValueError("native FAFA targets must match candidate images")
@@ -89,7 +89,7 @@ def load_context_tokens(fafa_targets, indices, device, *, indices_cpu=None):
     if isinstance(fafa_targets, MatchedTargetTokens):
         return fafa_targets.to_aligned(device).detach()
     if not isinstance(fafa_targets, Tensor) or fafa_targets.ndim != 4:
-        raise ValueError("context person pooling requires native FAFA target tokens")
+        raise ValueError("FDA requires native FAFA target tokens")
     if fafa_targets.shape[0] != indices.shape[0]:
         raise ValueError("native FAFA targets must match candidate images")
     # Gather on the cache tensor's device before transfer; padded detections

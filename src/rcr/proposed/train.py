@@ -1,5 +1,6 @@
 """Train the proposed model with cached visual features and CLIP text."""
 
+import hashlib
 import json
 import math
 import uuid
@@ -419,8 +420,56 @@ def _training_config(cfg):
     return cfg
 
 
-def train(cfg: dict, *, resume: str | Path | None = None) -> Path:
-    """Train on ``train`` and select ``best.pt`` by calibrated validation mAP."""
+def _load_warmup_base(path, model, tokenizer, text_encoder, cache, cfg, progress):
+    """Initialize only the frozen query, matching and state branches of a new run."""
+    with Path(path).open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        handle.seek(0)
+        source = torch.load(handle, map_location="cpu", weights_only=True)
+    if (
+        source.get("architecture_version")
+        not in ("fafa-aligned-pair-cls-v11", model.architecture_version)
+        or source.get("person_views") != "body_head"
+    ):
+        raise ValueError("warmup base requires a compatible body/head checkpoint")
+    source_cfg = source["config"]
+    for key in ("cache_id", "scene_cache_id", "detection_cache_id", "encoder_metadata"):
+        if source[key] != getattr(cache, key):
+            raise ValueError(f"warmup base differs from current {key}")
+    if (
+        source_cfg["model"]["num_heads"] != model.grounding.binding.num_heads
+        or source_cfg["model"]["text_model"] != cfg["model"]["text_model"]
+        or source_cfg["image_encoder"]["revision"] != cfg["image_encoder"]["revision"]
+    ):
+        raise ValueError("warmup base uses different attention heads or text backbone")
+    weights = source["model"]
+    for name in model.matching_base_modules:
+        prefix = name + "."
+        module = model.get_submodule(name)
+        module.load_state_dict(
+            {
+                key.removeprefix(prefix): value
+                for key, value in weights.items()
+                if key.startswith(prefix)
+            }
+        )
+    with torch.no_grad():
+        model.binding_log_scale.copy_(weights["binding_log_scale"])
+    load_text_encoder_state(text_encoder, tokenizer, source["text_encoder"])
+    progress.epoch = cfg["train"]["context_warmup_epochs"]
+    progress.state_pairs_seen = source["state_supervised_pairs"]
+    progress.warmup_base_sha256 = digest
+
+
+def train(
+    cfg: dict,
+    *,
+    resume: str | Path | None = None,
+    warmup_base: str | Path | None = None,
+) -> Path:
+    """Train a new run, optionally from a frozen matching base, or resume last.pt."""
+    if resume is not None and warmup_base is not None:
+        raise ValueError("choose either resume or a warmup base")
     validate_training_schedule(cfg)
     cfg = _training_config(deepcopy(cfg))
     output = Path(cfg["output"]["dir"])
@@ -436,10 +485,10 @@ def train(cfg: dict, *, resume: str | Path | None = None) -> Path:
             require_new_run(output)
         elif checkpoint_version(path) != loaded_version:
             checkpoint = load_resume(path, output)
-        return _train(cfg, output, checkpoint)
+        return _train(cfg, output, checkpoint, warmup_base)
 
 
-def _train(cfg, output, resumed):
+def _train(cfg, output, resumed, warmup_base):
     warmup_epochs = cfg["train"].get("context_warmup_epochs", 0)
     evaluation = cfg.get("evaluation", {"enabled": False})
     sampling = cfg["train"]["sampling"]
@@ -581,6 +630,10 @@ def _train(cfg, output, resumed):
     )
     cfg = {**cfg, "clip_text_stats": dict(text_cache.stats)}
     print(f"CLIP text policy (77 tokens): {text_cache.stats}", flush=True)
+    if warmup_base is not None and not (
+        getattr(cache, "body_head", False) and context_enabled
+    ):
+        raise ValueError("warmup base requires body/head context training")
     if getattr(cache, "body_head", False):
         if context_enabled and not 0 < warmup_epochs < cfg["train"]["epochs"]:
             raise ValueError(
@@ -614,12 +667,17 @@ def _train(cfg, output, resumed):
         optimizer.load_state_dict(resumed["training_state"]["optimizer"])
         scaler.load_state_dict(resumed["training_state"]["scaler"])
     else:
+        if warmup_base is not None:
+            _load_warmup_base(
+                warmup_base, model, tokenizer, text_encoder, cache, cfg, progress
+            )
         atomic_write_text(output / "history.jsonl", "")
         tokenizer.save_pretrained(output / "tokenizer")
     write_json(
         output / "runtime.json",
         {
             **signature["runtime"],
+            "warmup_base_sha256": progress.warmup_base_sha256,
             "seed": seed,
             "deterministic": deterministic,
             "scene_dim": scene_dim,
@@ -653,7 +711,7 @@ def _train(cfg, output, resumed):
     prefetch = bool(cfg["train"].get("prefetch_batches", 0))
 
     def make_checkpoint(validation=None):
-        return _make_checkpoint(
+        checkpoint = _make_checkpoint(
             epoch=progress.epoch,
             model=model,
             text_encoder=text_encoder,
@@ -667,6 +725,8 @@ def _train(cfg, output, resumed):
             state_pairs=progress.state_pairs_seen + progress.state_pairs_epoch,
             validation=validation,
         )
+        checkpoint["warmup_base_sha256"] = progress.warmup_base_sha256
+        return checkpoint
 
     def save_last(validation=None, *, reason="running"):
         if device.type == "cuda":
@@ -763,7 +823,7 @@ def _train(cfg, output, resumed):
                     "state_weight",
                 ):
                     epoch_loss[objective] = 0.0
-            # Warmup skips context and its native tokens.
+            # Warmup does not score fine candidates.
             fafa_pooling = (
                 cfg["retrieval"]["pooling"]
                 if context_enabled and not in_warmup

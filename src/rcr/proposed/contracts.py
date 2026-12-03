@@ -1,6 +1,6 @@
 """Checkpoint names and validation selection fields; no model runtime imports."""
 
-ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v11"
+ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v12"
 BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
 DEFAULT_TAU_BG = 0.0
 OWNERSHIP_BACKGROUND_LOGIT = 0.0

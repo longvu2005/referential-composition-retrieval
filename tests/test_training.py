@@ -1823,7 +1823,8 @@ def test_predicted_person_token_context_has_finite_checkpointed_cpu_amp_gradient
     assert parts["context_active_fraction"] == 1
     value.backward()
     assert _has_gradient(model.reasoner)
-    assert model.context_token_output.weight.grad.abs().sum() > 0
+    assert _has_gradient(model.reasoning_binding.ref_attn)
+    assert _has_gradient(model.reasoning_binding.person_attn)
     assert all(
         parameter.grad is None or torch.isfinite(parameter.grad).all()
         for parameter in model.parameters()

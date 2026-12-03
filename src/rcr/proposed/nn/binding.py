@@ -5,7 +5,7 @@ from torch import Tensor, nn
 
 
 class EvidenceBinding(nn.Module):
-    """Bind reference-conditioned scene evidence to person candidates."""
+    """Condition each person on reference keys, then read spatial scene evidence."""
 
     def __init__(
         self,
@@ -45,34 +45,29 @@ class EvidenceBinding(nn.Module):
     ) -> Tensor:
         """scene [B,P,D], persons [B,K,D], boxes [B,K,4], reference [B,L,D]."""
 
-        # Apply membership priors to reference keys; CLS keeps empty queries valid.
-        attn_mask = None
-        if reference_key_bias is not None or reference_mask is not None:
-            prior = (
-                torch.zeros(
-                    reference.shape[:2], device=reference.device, dtype=reference.dtype
-                )
-                if reference_key_bias is None
-                else reference_key_bias
-            )
-            if reference_mask is not None:
-                prior = prior.masked_fill(~reference_mask.bool(), -torch.inf)
-            attn_mask = prior[:, None, :].expand(-1, scene.shape[1], -1)
-            attn_mask = attn_mask.repeat_interleave(self.num_heads, dim=0)
-
-        update, _ = self.ref_attn(
-            scene,
-            reference,
-            reference,
-            attn_mask=attn_mask,
-            need_weights=False,
-        )
-        scene = self.norm_f(scene + self.dropout(update))
-
         if persons.shape[1] == 0:
             return persons
+        # Every person reads the same valid composed keys with their membership prior.
+        key_bias = reference_key_bias
+        if reference_mask is not None:
+            padding = ~reference_mask.bool()
+            key_bias = (
+                padding
+                if key_bias is None
+                else key_bias.masked_fill(padding, -torch.inf)
+            )
+        described = self.read_reference(persons, reference, key_bias)
+        return self.read_scene(described, scene, self._geo_bias(boxes, patch_hw))
 
-        return self.read_scene(persons, scene, self._geo_bias(boxes, patch_hw))
+    def read_reference(self, persons, reference, key_padding_mask):
+        update, _ = self.ref_attn(
+            persons,
+            reference,
+            reference,
+            key_padding_mask=key_padding_mask,
+            need_weights=False,
+        )
+        return self.norm_f(persons + self.dropout(update))
 
     def read_scene(self, persons: Tensor, scene: Tensor, bias: Tensor) -> Tensor:
         # Geometry offsets can overflow FP16 attention; compute this region in FP32.

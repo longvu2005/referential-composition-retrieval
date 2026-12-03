@@ -442,3 +442,63 @@ def test_resumed_context_uses_exact_frozen_base_and_reasoner(
     assert (reference.parent / "history.jsonl").read_text() == (
         resumed.parent / "history.jsonl"
     ).read_text()
+
+
+def test_warmup_base_import_skips_warmup_and_resumes_without_source(
+    body_head_run, monkeypatch, tmp_path
+):
+    cfg, _ = body_head_run
+    old = torch.load(training.train(cfg), weights_only=True)
+    old["architecture_version"] = "fafa-aligned-pair-cls-v11"
+    # A historical context checkpoint has independent, already trained target weights.
+    for name, tensor in old["model"].items():
+        if name.split(".")[0] in {"reasoning_binding", "composition", "reasoner"}:
+            tensor.fill_(float("nan"))
+    source = tmp_path / "previous.pt"
+    torch.save(old, source)
+    cfg["output"]["dir"] += "-target"
+    cfg["train"]["seed"] += 1
+    mine = training.mine_hard_negatives
+
+    def inspect(samples, cache, tokenizer, text, model, *args, **kwargs):
+        for name, p in model.named_parameters():
+            if name.split(".")[0] in model.matching_base_modules:
+                assert not p.requires_grad
+                torch.testing.assert_close(p, old["model"][name], rtol=0, atol=0)
+        torch.testing.assert_close(
+            model.reasoning_binding.state_dict(),
+            model.grounding.binding.state_dict(),
+            rtol=0,
+            atol=0,
+        )
+        assert all(p.requires_grad for p in model.reasoning_binding.parameters())
+        assert all(torch.isfinite(p).all() for p in model.composition.parameters())
+        assert not any(p.requires_grad for p in text.parameters())
+        torch.testing.assert_close(
+            text.proj.state_dict(), old["text_encoder"]["projection"]
+        )
+        return mine(samples, cache, tokenizer, text, model, *args, **kwargs)
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(training, "mine_hard_negatives", inspect)
+        best = training.train(cfg, warmup_base=source)
+    expected = torch.load(best, weights_only=True)
+    assert expected["warmup_base_sha256"] == training.sha256_file(source)
+    assert expected["architecture_version"] == RCRModel.architecture_version
+    history = (best.parent / "history.jsonl").read_bytes()
+    assert [json.loads(line)["epoch"] for line in history.splitlines()] == [2, 3]
+    cfg["output"]["dir"] += "-interrupted"
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("interrupt first context validation")
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(training, "_evaluate", interrupt)
+        with pytest.raises(RuntimeError, match="interrupt first context validation"):
+            training.train(cfg, warmup_base=source)
+    source.unlink()
+    resumed = training.train(cfg, resume="auto")
+    actual = torch.load(resumed, weights_only=True)
+    assert actual["warmup_base_sha256"] == expected["warmup_base_sha256"]
+    torch.testing.assert_close(actual["model"], expected["model"], rtol=0, atol=0)
+    assert (resumed.parent / "history.jsonl").read_bytes() == history

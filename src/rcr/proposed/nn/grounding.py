@@ -47,13 +47,8 @@ class SubjectGrounding(nn.Module):
             selection_mask = selection_mask.clone()
             selection_mask[:, 0] |= empty
 
-        update, _ = self.binding.ref_attn(
-            persons,
-            selections,
-            selections,
-            key_padding_mask=None if selection_mask is None else ~selection_mask,
-            need_weights=False,
+        described = self.binding.read_reference(
+            persons, selections, None if selection_mask is None else ~selection_mask
         )
-        described = self.binding.norm_f(persons + self.binding.dropout(update))
         bound = self.binding.read_scene(described, scene, bias).reshape(b, s, k, d)
         return self.score(bound).squeeze(-1)

@@ -241,6 +241,7 @@ def combine_scores(
     return result
 
 
+@torch.no_grad()
 def fafa_binding_scores(
     query: Tensor,
     targets: Tensor | NativeTargetBatch,
@@ -252,33 +253,11 @@ def fafa_binding_scores(
     return_poolings: bool = False,
     aligned_targets: Tensor | None = None,
 ) -> Tensor | dict[str, Tensor]:
-    """Return the binding score from the shared FAFA evidence."""
-    if pooling not in POOLING_MODES:
-        raise ValueError(f"unknown FAFA pooling: {pooling!r}")
-    _, scores = fafa_evidence(
-        query,
-        targets,
-        matching=matching,
-        k=k,
-        missing_penalty=missing_penalty,
-        aligned_targets=aligned_targets,
-    )
-    return scores if return_poolings else scores[pooling]
-
-
-@torch.no_grad()
-def fafa_evidence(
-    query: Tensor,
-    targets: Tensor | NativeTargetBatch,
-    *,
-    matching: PersonMatching,
-    k: int = 6,
-    missing_penalty: float = 1.1,
-    aligned_targets: Tensor | None = None,
-) -> tuple[Tensor, dict[str, Tensor]]:
-    """One native body vector per assigned crop, shared by context and FDA."""
+    """Score native top-k body tokens for FDA on the predicted assignment."""
     from rcr.proposed.cache.native import load_context_tokens
 
+    if pooling not in POOLING_MODES:
+        raise ValueError(f"unknown FAFA pooling: {pooling!r}")
     if not math.isfinite(missing_penalty) or missing_penalty <= 1:
         raise ValueError("missing_penalty must exceed 1 for normalized FDA scores")
     if type(k) is not int or k < 1:
@@ -313,4 +292,5 @@ def fafa_evidence(
         body = u.gather(2, indices[..., None].expand(-1, -1, -1, dim)).mean(2)
         # Keep the vector magnitude: q dot mean(u) equals mean of the top-k cosines.
         fda = (q * body).sum(-1)
-        return body, pool_fafa_scores(fda[:, None], matching, missing_penalty)
+        scores = pool_fafa_scores(fda[:, None], matching, missing_penalty)
+        return scores if return_poolings else scores[pooling]
