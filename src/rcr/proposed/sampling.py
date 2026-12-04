@@ -18,8 +18,8 @@ CONTEXT_REJECTION = 4
 CONTEXT_CANDIDATES = CONTEXT_POSITIVES + CONTEXT_SEMANTIC + CONTEXT_REJECTION
 
 
-def natural_condition_negatives(samples, excluded):
-    """Find reciprocal, reviewed condition changes on the same reference people."""
+def reciprocal_condition_options(samples, excluded, reviewed=None):
+    """Find two-way negatives among original conditions and reviewed positives."""
     groups = defaultdict(list)
     for row in samples:
         subjects = tuple(
@@ -27,34 +27,48 @@ def natural_condition_negatives(samples, excluded):
             for s in row["subjects"]
         )
         groups[row["query_image_id"], row["case_type"], subjects].append(row)
-    result = defaultdict(set)
     for rows in groups.values():
         for a, b in combinations(rows, 2):
-            if a["final_change"].casefold() == b["final_change"].casefold():
+            if (
+                a["final_change"].casefold().split()
+                == b["final_change"].casefold().split()
+            ):
                 continue
             aid, bid = a["sample_id"], b["sample_id"]
             apos, bpos = set(a["positive_image_ids"]), set(b["positive_image_ids"])
-            aneg = bpos - apos - excluded.get(aid, set())
-            bneg = apos - bpos - excluded.get(bid, set())
+            aneg = bpos - apos - excluded.get(aid, set()) - {a["query_image_id"]}
+            bneg = apos - bpos - excluded.get(bid, set()) - {b["query_image_id"]}
+            if reviewed is not None:
+                aneg.intersection_update(reviewed.get(aid, ()))
+                bneg.intersection_update(reviewed.get(bid, ()))
             if aneg and bneg:
-                result[aid].update(aneg)
-                result[bid].update(bneg)
+                yield (aid, bid), (sorted(bneg), sorted(aneg)), a["case_type"]
+
+
+def natural_condition_negatives(samples, excluded, reviewed=None):
+    result = defaultdict(set)
+    for (aid, bid), (apos, bpos), _ in reciprocal_condition_options(
+        samples, excluded, reviewed
+    ):
+        result[aid].update(bpos)
+        result[bid].update(apos)
     return result
 
 
 def training_batches(samples, batch_size, generator, *, case_balanced=True):
     """Draw one epoch and group rows by Subject count for tensor collation."""
+    count = len(samples)
+    if not count:
+        return []
     if case_balanced:
         counts = Counter(row["case_type"] for row in samples)
         weights = torch.tensor(
             [1 / math.sqrt(counts[row["case_type"]]) for row in samples],
             dtype=torch.double,
         )
-        order = torch.multinomial(
-            weights, len(samples), replacement=True, generator=generator
-        )
+        order = torch.multinomial(weights, count, replacement=True, generator=generator)
     else:
-        order = torch.randperm(len(samples), generator=generator)
+        order = torch.randperm(count, generator=generator)
 
     groups = defaultdict(list)
     for index in order.tolist():
@@ -67,6 +81,78 @@ def training_batches(samples, batch_size, generator, *, case_balanced=True):
     ]
     order = torch.randperm(len(batches), generator=generator).tolist()
     return [batches[index] for index in order]
+
+
+@dataclass(frozen=True, slots=True)
+class ReciprocalPair:
+    """Two original queries and their respective correct target images."""
+
+    sample_ids: tuple[str, str]
+    positives: tuple[str, str]
+    case_type: str
+
+
+def choose_reciprocal_pairs(options, pools, context_weight):
+    """Choose one shared contrast per query pair on the frozen, covered shortlists."""
+    for (aid, bid), (apos, bpos), case in options:
+        left, right = pools[aid], pools[bid]
+        a_images = sorted(set(apos) & set(left["positives"]) & set(right["natural"]))
+        b_images = sorted(set(bpos) & set(right["positives"]) & set(left["natural"]))
+        if not a_images or not b_images:
+            continue
+
+        def priority(pair, left=left, right=right):
+            a, b = pair
+            gaps = [
+                abs(pool["base_scores"][a] - pool["base_scores"][b])
+                for pool in (left, right)
+            ]
+            ranks = sum(pool["base_ranks"][i] for pool in (left, right) for i in pair)
+            reachable = sum(max(0.0, gap - 2 * context_weight) for gap in gaps)
+            return reachable, ranks, sum(gaps)
+
+        images = min(((a, b) for a in a_images for b in b_images), key=priority)
+        yield ReciprocalPair((aid, bid), images, case)
+
+
+def reciprocal_training_batches(
+    samples, batch_size, generator, pairs, *, case_balanced
+):
+    """Reserve room for both directions within the epoch's query budget."""
+    chosen, used = [], set()
+    if batch_size >= 2 and len(samples) >= 2:
+        groups = defaultdict(list)
+        for pair in pairs:
+            groups[pair.case_type].append(pair)
+        limit = max(1, len(samples) // 8)
+        for case in ("RELATIONAL", "DUAL", "GROUP", "INDIVIDUAL"):
+            for pair in _draw(groups[case], len(groups[case]), generator):
+                if len(chosen) < limit and used.isdisjoint(pair.sample_ids):
+                    chosen.append(pair)
+                    used.update(pair.sample_ids)
+    ordinary = (
+        [row for row in samples if row["sample_id"] not in used] if used else samples
+    )
+    batches = [
+        (rows, [])
+        for rows in training_batches(
+            ordinary, batch_size, generator, case_balanced=case_balanced
+        )
+    ]
+    if not chosen:
+        return batches
+    by_id = {sample["sample_id"]: sample for sample in samples}
+    by_subjects = defaultdict(list)
+    for pair in chosen:
+        by_subjects[len(by_id[pair.sample_ids[0]]["subjects"])].append(pair)
+    width = batch_size // 2
+    for group in by_subjects.values():
+        for start in range(0, len(group), width):
+            selected = group[start : start + width]
+            batches.append(
+                ([by_id[key] for pair in selected for key in pair.sample_ids], selected)
+            )
+    return _draw(batches, len(batches), generator)
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,20 +442,35 @@ def _targeted_negatives(pool, positives, negatives, weight, temperature):
     return [negatives[i] for i in order]
 
 
-def _sample_targeted(pool, count, generator, rejection_enabled, weight, temperature):
+def _sample_targeted(
+    pool, count, generator, rejection_enabled, weight, temperature, required=None
+):
     positives = _draw(pool["positives"], min(CONTEXT_POSITIVES, count - 1), generator)
+    if required is not None:
+        positive, negative = required
+        if positive not in pool["positives"] or negative not in pool["semantic"]:
+            raise ValueError("a reciprocal contrast must have both targets in its pool")
+        if positive not in positives:
+            positives[-1] = positive
     if not positives:
         return [], [], []
     budget = count - len(positives)
     rejection = pool["rejection"] if rejection_enabled else []
-    reject_quota = min(CONTEXT_REJECTION, len(rejection), max(1, budget // 3))
+    reject_quota = min(
+        CONTEXT_REJECTION, len(rejection), max(1, budget // 3), budget - bool(required)
+    )
     semantic = _targeted_negatives(
         pool, positives, pool["semantic"], weight, temperature
     )
     sem_quota = min(CONTEXT_SEMANTIC, budget - reject_quota)
     if sem_quota and semantic:
         natural = set(pool["natural"])
-        forced = [k for k in semantic if k in natural][: min(3, sem_quota)]
+        forced = [required[1]] if required is not None else []
+        forced.extend(
+            [k for k in semantic if k in natural and k not in forced][
+                : min(3, sem_quota) - len(forced)
+            ]
+        )
         other = [k for k in semantic if k not in forced]
         hard = other[: max(0, sem_quota - 2 - len(forced))]
         semantic = (
@@ -419,6 +520,7 @@ def sample_candidates(
     partial_id_quota=0,
     context_score_weight=0.16,
     context_temperature=0.12,
+    required_pairs=None,
 ):
     """Draw one base-conditioned negative per positive when mining is active."""
     if type(num_candidates) is not int or num_candidates < 2:
@@ -427,6 +529,7 @@ def sample_candidates(
         raise ValueError("rejection sampling requires a prepared coarse shortlist")
     rows, hard_identity_ids, pairs_by_query = [], [], []
     semantic_base_violations = partial_id_count = 0
+    required_pairs = required_pairs or {}
     for sample in samples:
         sample_id = sample["sample_id"]
         positives, base_forbidden, identity_pool = index.rows[sample_id]
@@ -439,6 +542,7 @@ def sample_candidates(
                 rejection_enabled,
                 context_score_weight,
                 context_temperature,
+                required_pairs.get(sample_id),
             )
             row = selected + semantic + rejected
             pairs = [(p, n) for p in selected for n in semantic]
@@ -460,6 +564,8 @@ def sample_candidates(
             rows.append([row[i] for i in permutation])
             hard_identity_ids.append(set(rejected))
             pairs_by_query.append(pairs)
+            partial_pool = index.partial.get(sample_id, {})
+            partial_id_count += sum(image in partial_pool for image in row)
             continue
         rejection_pool = pools["rejection"] if rejection_enabled else ()
         positive_limit = num_candidates - 1

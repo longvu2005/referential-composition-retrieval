@@ -26,6 +26,7 @@ from rcr.proposed.cache.build import (
 from rcr.proposed.cache.native import checkpoint_native_metadata
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
 from rcr.proposed.contracts import (
+    CONTEXT_SCALE_DEFAULTS,
     DEFAULT_TAU_BG,
     FIXED_FINE_KEYS,
     OWNERSHIP_BACKGROUND_LOGIT,
@@ -34,7 +35,10 @@ from rcr.proposed.contracts import (
 )
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
-    check_clip_config,
+    SIGLIP_MODEL,
+    SIGLIP_TEXT_POLICY,
+    TEXT_POLICY,
+    check_encoder_config,
     load_text_encoder_state,
     load_text_modules,
     text_lora_settings,
@@ -45,7 +49,7 @@ from rcr.proposed.ranking import (
     retrieval_settings,
     retrieve_rankings,
 )
-from rcr.proposed.scores import FINE_SCORE_MODES
+from rcr.proposed.scores import FINE_SCORE_MODES, context_scale_settings
 
 
 def retrieve(
@@ -82,18 +86,32 @@ def retrieve(
     # A retrieval YAML cannot silently change query encoding after val selection.
     model_cfg = dict(train_cfg["model"])
     model_cfg["text_lora"] = text_lora_settings(model_cfg.get("text_lora"))
-    validate_text_encoder_state(checkpoint["text_encoder"], model_cfg["text_lora"])
+    text_policy = (
+        SIGLIP_TEXT_POLICY if model_cfg["text_model"] == SIGLIP_MODEL else TEXT_POLICY
+    )
+    validate_text_encoder_state(
+        checkpoint["text_encoder"], model_cfg["text_lora"], text_policy
+    )
     model_cfg["fine_matching"] = matching_settings(model_cfg.get("fine_matching"))
     model_state = checkpoint["model"]
-    settings = retrieval_settings(
-        cfg["retrieval"], model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
-    )
     trained_settings = retrieval_settings(
         train_cfg["retrieval"], model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
     )
+    configured = dict(cfg["retrieval"])
+    if "selected_retrieval" not in cfg:
+        configured.update(context_scale_settings(trained_settings))
+    base_only = (
+        checkpoint.get("binding_shared")
+        and checkpoint.get("person_views") == "body_head"
+    )
+    if base_only:
+        configured["context_weight"] = 0.0
+    settings = retrieval_settings(
+        configured, model_cfg.get("coarse_beta", DEFAULT_COARSE_BETA)
+    )
     if any(settings[key] != trained_settings[key] for key in FIXED_FINE_KEYS):
         raise ValueError(
-            "fine score mode and pooling must match training; train a new run"
+            "fine score mode, pooling and context scale must match the checkpoint"
         )
     present = [key in cfg for key in selection_keys]
     if any(present) and not all(present):
@@ -102,7 +120,12 @@ def retrieve(
         )
     selected = cfg.get("selected_retrieval")
     if isinstance(selected, dict):
-        selected = {"tau_bg": DEFAULT_TAU_BG, **selected}
+        legacy_scale = (
+            CONTEXT_SCALE_DEFAULTS
+            if CONTEXT_SCALE_DEFAULTS.keys().isdisjoint(train_cfg["retrieval"])
+            else {}
+        )
+        selected = {"tau_bg": DEFAULT_TAU_BG, **legacy_scale, **selected}
     if selected is not None and (
         not isinstance(selected, dict) or set(selected) != set(SELECTED_RETRIEVAL_KEYS)
     ):
@@ -130,8 +153,10 @@ def retrieve(
         != model_cfg["fine_matching"]
     ):
         raise ValueError("matching settings differ from validation selection")
-    check_clip_config(train_cfg)
-    check_clip_config(cfg)
+    check_encoder_config(train_cfg)
+    check_encoder_config(cfg)
+    if cfg["image_encoder"] != train_cfg["image_encoder"]:
+        raise ValueError("retrieval image/text encoder differs from the checkpoint")
     if checkpoint.get("representation", "shared_person") != "shared_person":
         raise ValueError("checkpoint representation differs from its architecture")
     if model_cfg.get("representation", "shared_person") != "shared_person":
@@ -182,7 +207,7 @@ def retrieve(
         if checkpoint.get(key) != getattr(cache, key):
             raise ValueError(f"retrieval {key} differs from training")
     if cache.global_dim != checkpoint.get("global_dim"):
-        raise ValueError("retrieval CLIP global dimensions differ from training")
+        raise ValueError("retrieval global feature dimensions differ from training")
     if checkpoint.get("native_input_dim") != cache.native.dim:
         raise ValueError("retrieval native token dimensions differ from training")
     if (cache.scene_dim, cache.person_dim) != (
@@ -229,6 +254,7 @@ def retrieve(
         **settings,
         description=cfg["split"],
         state_trained=not state_untrained,
+        compute_context=not base_only,
     )
     metadata = retrieval_metadata(
         data,

@@ -17,7 +17,7 @@ that file for the commands below.
 | `retrieval.prefetch_batches` | Number of future fine-scoring chunks to read on a CPU worker |
 | `retrieval.gpu_cache_mib` | Budget for resident gallery identity, mask and global projections |
 | `cache.lru_mib`, `cache.native_lru_mib` | Separate CPU budgets for visual and native FAFA shards |
-| `cache.text_lru_mib` | CPU budget for frozen CLIP text states before the adapters, or full frozen-tower states with LoRA disabled |
+| `cache.text_lru_mib` | CPU budget for frozen text states before the adapters, or full frozen-tower states with LoRA disabled |
 
 Both prefetch settings accept `0` for serial execution or `1` to prepare the
 next batch or chunk. Native target prefetch also has an internal memory cap.
@@ -131,7 +131,7 @@ execution, set `SELECTED_CONFIG` to the same `selected.yaml` and
 | Coarse retrieval/mining | Identity and state scores share one read per query batch; both use the same CPU shortlist/fusion convention. |
 | Fine retrieval/mining | Score components and pending numerical checks share one read per query. |
 | Gallery projection | Residency is decided from CPU masks and the VRAM budget before projection. Resident outputs stay on GPU; the fallback reads identity/state together per chunk. |
-| Frozen text cache | The frozen CLIP prefix encodes each uncached text at the encoder's context length in FP32. Adapted blocks follow the active AMP policy in training and use FP32 in evaluation. Misses share a batched transfer and hits upload unique cached rows together. |
+| Frozen text cache | The frozen text prefix encodes each uncached block at the encoder's context length in FP32. Adapted blocks follow the active AMP policy in training and use FP32 in evaluation. Misses share a batched transfer and hits upload unique cached rows together. |
 | Checkpoints | Commit the consumed training stream, without fencing the independent producer copy stream. Tensor serialization still performs its required state copies. |
 
 CPU annotation layouts replace CUDA boolean-index operations whose output size
@@ -217,7 +217,7 @@ by device. The optional `trace.json` is collected after the timing loop so audit
 and tracing overhead do not enter reported throughput. The audit runs in a
 separate extra step so dispatch instrumentation cannot duplicate trace events.
 CUDA runtime synchronization appears in the trace. Source bytes count logical
-tensor payloads. The synthetic workload excludes real cache assembly, CLIP text
+tensor payloads. The synthetic workload excludes real cache assembly, text
 forwards, producer overlap, mining and validation.
 
 Batch size and candidate count follow the YAML unless set with `--batch-size`

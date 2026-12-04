@@ -100,7 +100,7 @@ def retrieval_metadata(
         "score_schema_version": output["score_schema_version"],
         "schema_version": output["schema_version"],
         "score_config": output["score_config"],
-        "clip_text_stats": output.get("clip_text_stats"),
+        "text_stats": output.get("text_stats", output.get("clip_text_stats")),
         **{
             key: settings[key]
             for key in (

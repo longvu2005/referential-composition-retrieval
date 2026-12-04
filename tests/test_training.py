@@ -61,6 +61,81 @@ from tests.helpers import (
 )
 from tools.run import main
 
+
+def test_reciprocal_pairs_keep_both_original_conditions_and_targets_in_batch():
+    first = _sample("a", "q", "p")
+    second = _sample("b", "q", "n")
+    second["final_change"] = "then retrieve target images where Subject 1 is seated"
+    rows = [first, second]
+    pool_a = {
+        "base_scores": {"p": 0.05, "n": 0.1},
+        "base_ranks": {"p": 1, "n": 0},
+        "scores": {"p": 0.05, "n": 0.1},
+        "width": 2,
+        "positive_ranks": [1],
+        "positives": ["p"],
+        "semantic": ["n"],
+        "natural": ["n"],
+        "rejection": [],
+        "guard": [],
+    }
+    pool_b = {
+        **pool_a,
+        "positive_ranks": [0],
+        "positives": ["n"],
+        "semantic": ["p"],
+        "natural": ["p"],
+    }
+    pools = {"a": pool_a, "b": pool_b}
+    options = list(sampling.reciprocal_condition_options(rows, {}))
+    assert len(options) == 1
+    assert list(sampling.reciprocal_condition_options(rows, {}, {"a": ["n"]})) == []
+    pairs = list(sampling.choose_reciprocal_pairs(options, pools, 0.12))
+    generator = torch.Generator().manual_seed(6)
+    plan = sampling.reciprocal_training_batches(
+        rows, 2, generator, pairs, case_balanced=True
+    )
+    assert len(plan) == 1 and plan[0] == (rows, pairs)
+    index = CandidateIndex(rows, ["q", "p", "n"], {"a": ["n"], "b": ["p"]})
+    drawn = sample_candidates(
+        rows,
+        2,
+        generator,
+        index=index,
+        hard_pools=pools,
+        rejection_enabled=True,
+        required_pairs={"a": ("p", "n"), "b": ("n", "p")},
+    )
+    assert drawn.semantic_pairs == [[("p", "n")], [("n", "p")]]
+
+
+def test_raw_reciprocal_objective_and_bounded_wrong_id_guard():
+    h = torch.tensor([[3.0, 2.0], [4.0, 3.0]], requires_grad=True)
+    positions = torch.tensor([[0, 1, 2, 3]])
+    covered = torch.ones_like(h)
+    loss = losses.reciprocal_context_loss(h, covered, positions)
+    loss.backward()
+    assert h.grad[0, 0] < 0 and h.grad[1, 1] < 0
+    assert h.grad[0, 1] > 0 and h.grad[1, 0] > 0
+    covered[0, 1] = 0
+    assert losses.reciprocal_context_loss(h, covered, positions) == 0
+
+    base = torch.tensor([[1.0, 0.9, 1.1]])
+    positive = torch.tensor([[True, False, False]])
+    residual = torch.tensor([[0.0, 0.25, 0.25]], requires_grad=True)
+    guard = rejection_hinge_loss(
+        base,
+        residual,
+        positive,
+        torch.ones_like(positive),
+        temperature=1.0,
+        protect_base_order=True,
+    )
+    assert guard.item() == pytest.approx(0.15)
+    guard.backward()
+    torch.testing.assert_close(residual.grad, torch.tensor([[-1.0, 1.0, 0.0]]))
+
+
 # Objectives, warmup, validation and checkpoint selection.
 
 

@@ -398,7 +398,10 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
             torch.testing.assert_close(ranking[key], evidence_base[key], rtol=0, atol=0)
     assert not torch.equal(snapshots[0][2], snapshots[-1][2])
     selected = yaml.safe_load((checkpoint.parent / "selected.yaml").read_text())
-    assert torch.load(checkpoint, weights_only=True)["epoch"] > 1
+    expected = max(history, key=lambda row: row["val_checkpoint_score"])
+    assert torch.load(checkpoint, weights_only=True)["epoch"] == expected["epoch"]
+    if expected["phase"] == "warmup":
+        assert selected["retrieval"]["context_weight"] == 0
     monkeypatch.setattr(retrieve, "load_rcr_data", training.load_rcr_data)
     monkeypatch.setattr(retrieve, "GalleryCache", training.GalleryCache)
     monkeypatch.setattr(
@@ -434,6 +437,7 @@ def test_resumed_context_uses_exact_frozen_base_and_reasoner(
     if bounded:
         cfg["model"]["context_topk"] = True
         cfg["retrieval"].update(fine_score_mode="bounded", context_weight=0.16)
+        cfg["train"]["fit_context_scale"] = True
     reference = training.train(cfg)
     cfg["output"]["dir"] += "-interrupted"
     evaluate = training._evaluate
@@ -464,6 +468,14 @@ def test_resumed_context_uses_exact_frozen_base_and_reasoner(
         assert (reference.parent / pool).read_bytes() == (
             resumed.parent / pool
         ).read_bytes()
+        saved_fit = json.loads((resumed.parent / "context_scale.json").read_text())
+        assert saved_fit["train_covered_semantic_scores"] > 0
+        assert (
+            torch.load(resumed.parent / "last.pt", weights_only=True)["config"][
+                "retrieval"
+            ]["context_scale"]
+            == saved_fit["context_scale"]
+        )
 
 
 def test_warmup_base_import_skips_warmup_and_resumes_without_source(

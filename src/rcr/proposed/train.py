@@ -1,9 +1,10 @@
-"""Train the proposed model with cached visual features and CLIP text."""
+"""Train the proposed model with cached visual features and a paired text tower."""
 
 import hashlib
 import json
 import math
 import uuid
+from collections import Counter
 from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
@@ -43,12 +44,13 @@ from rcr.proposed.calibration import (
     write_calibration,
 )
 from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS
+from rcr.proposed.diagnostics import validation_diagnostics
 from rcr.proposed.identity import IdentityCropSampler, identity_sampling_settings
 from rcr.proposed.losses import FINE_COUNT_FIELDS, compute_loss, loss_settings
 from rcr.proposed.matching import matching_settings
 from rcr.proposed.nn.encoders import (
     QueryTextCache,
-    check_clip_config,
+    check_encoder_config,
     load_text_encoder_state,
     load_text_modules,
     text_encoder_state,
@@ -80,13 +82,15 @@ from rcr.proposed.sampling import (
     CONTEXT_CANDIDATES,
     CandidateIndex,
     annotation_candidate_pools,
+    choose_reciprocal_pairs,
     natural_condition_negatives,
+    reciprocal_condition_options,
+    reciprocal_training_batches,
     reviewed_candidate_pools,
     sample_candidates,
     sampling_settings,
-    training_batches,
 )
-from rcr.proposed.scores import BOUNDED_SCORE_MODE
+from rcr.proposed.scores import BOUNDED_SCORE_MODE, context_scale_settings
 from rcr.proposed.supervision import TrainSupervision
 
 DEFAULT_TEXT_LORA_LR = 1e-4
@@ -330,6 +334,14 @@ def _make_checkpoint(
                 "text_lora": dict(text_encoder.lora),
                 "fine_matching": dict(model.fine_matching),
             },
+            "retrieval": {
+                **cfg["retrieval"],
+                **(
+                    {"context_weight": 0.0}
+                    if model.body_head and model.binding_shared
+                    else {}
+                ),
+            },
         },
         "dim": dim,
         "input_dim": scene_dim,
@@ -356,7 +368,7 @@ def _make_checkpoint(
 
 
 def _training_config(cfg):
-    check_clip_config(cfg)
+    check_encoder_config(cfg)
     lora = text_lora_settings(cfg["model"].get("text_lora"))
     optimizer = cfg["optimizer"]
     if lora["enabled"]:
@@ -406,6 +418,17 @@ def _training_config(cfg):
         cfg.pop(key, None)
     if not cfg["loss"]["state_weight"] and cfg["retrieval"]["coarse_beta"] != 0:
         raise ValueError("loss.state_weight=0 requires retrieval.coarse_beta=0")
+    fit_scale = cfg["train"].get("fit_context_scale", False)
+    if type(fit_scale) is not bool:
+        raise ValueError("train.fit_context_scale must be a boolean")
+    if cfg["retrieval"]["fine_score_mode"] != BOUNDED_SCORE_MODE and (
+        fit_scale
+        or cfg["loss"]["context_reciprocal_weight"]
+        or cfg["loss"]["context_range_weight"]
+    ):
+        raise ValueError(
+            "context scale fitting and auxiliary losses require bounded scoring"
+        )
     warmup_epochs = cfg["train"].get("context_warmup_epochs", 0)
     if warmup_epochs and not any(
         cfg["loss"][key]
@@ -539,6 +562,12 @@ def _train(cfg, output, resumed, warmup_base):
         )
     progress = TrainingProgress()
 
+    def apply_context_scale(calibration):
+        return {
+            **cfg["retrieval"],
+            **context_scale_settings(calibration),
+        }
+
     def mining_path(epoch):
         if bounded and epoch > warmup_epochs + 1:
             return output / "mining" / f"epoch_{epoch:03d}" / "hard_negatives.json"
@@ -548,6 +577,8 @@ def _train(cfg, output, resumed, warmup_base):
     if resumed is not None:
         progress = verify_resume(resumed, signature)
         verify_best(output, progress)
+        if progress.context_calibration is not None:
+            cfg["retrieval"] = apply_context_scale(progress.context_calibration)
         if progress.hard_negatives_sha256 is not None:
             hard_negatives_path = mining_path(progress.epoch)
             if (
@@ -604,12 +635,20 @@ def _train(cfg, output, resumed, warmup_base):
         train_gallery,
         include_partial=bool(
             sampling["partial_id_quota"]
-            and (not context_enabled or warmup_epochs)
-            and hard_pools is None
+            and (not context_enabled or warmup_epochs or bounded)
         ),
     )
     excluded = negative_exclusions(train_samples)
-    natural = natural_condition_negatives(train_samples, excluded) if bounded else None
+    natural = (
+        natural_condition_negatives(train_samples, excluded, reviewed_candidates)
+        if bounded and context_enabled
+        else None
+    )
+    reciprocal_options = (
+        list(reciprocal_condition_options(train_samples, excluded, reviewed_candidates))
+        if context_enabled and cfg["loss"]["context_reciprocal_weight"]
+        else []
+    )
     candidate_index = CandidateIndex(
         train_samples,
         train_gallery,
@@ -638,13 +677,13 @@ def _train(cfg, output, resumed, warmup_base):
         **({"tokenizer_source": output / "tokenizer"} if resumed is not None else {}),
     )
     if text_encoder.global_dim != cache.global_dim:
-        raise ValueError("CLIP image/text global dimensions differ")
+        raise ValueError("image/text global dimensions differ")
     text_cache = QueryTextCache(tokenizer)
     text_cache.prepare(
         [*train_samples, *(val_samples if evaluation.get("enabled", False) else [])]
     )
-    cfg = {**cfg, "clip_text_stats": dict(text_cache.stats)}
-    print(f"CLIP text policy (77 tokens): {text_cache.stats}", flush=True)
+    cfg = {**cfg, "text_stats": dict(text_cache.stats)}
+    print(f"{model_cfg['text_model']} text policy: {text_cache.stats}", flush=True)
     if warmup_base is not None and not (
         getattr(cache, "body_head", False) and context_enabled
     ):
@@ -864,6 +903,12 @@ def _train(cfg, output, resumed, warmup_base):
                     else 0
                 )
                 started = perf_counter()
+                calibration = (
+                    {}
+                    if cfg["train"].get("fit_context_scale", False)
+                    and progress.context_calibration is None
+                    else None
+                )
                 hard_pools = mine_hard_negatives(
                     train_samples,
                     cache,
@@ -879,8 +924,13 @@ def _train(cfg, output, resumed, warmup_base):
                     text_cache=text_cache,
                     previous_pools=hard_pools if bounded else None,
                     natural_negatives=natural,
+                    context_calibration=calibration,
                     seed=seed,
                 )
+                if calibration is not None:
+                    progress.context_calibration = calibration
+                    cfg["retrieval"] = apply_context_scale(calibration)
+                    write_json(output / "context_scale.json", calibration)
                 hard_negatives_path = mining_path(epoch)
                 atomic_write_text(
                     hard_negatives_path,
@@ -900,7 +950,6 @@ def _train(cfg, output, resumed, warmup_base):
                     + "\n",
                 )
                 progress.hard_negatives_sha256 = sha256_file(hard_negatives_path)
-                candidate_index.partial.clear()
                 print(
                     f"Prepared train negatives in {perf_counter() - started:.2f}s",
                     flush=True,
@@ -913,11 +962,27 @@ def _train(cfg, output, resumed, warmup_base):
                     if bounded
                     else (2 * sampling["positives_per_query"] + rejection_enabled),
                 )
-            batches = training_batches(
+            eligible_contrasts = (
+                list(
+                    choose_reciprocal_pairs(
+                        reciprocal_options,
+                        hard_pools,
+                        cfg["retrieval"]["context_weight"],
+                    )
+                )
+                if reciprocal_options and epoch_loss["context_weight"]
+                else []
+            )
+            batch_plan = reciprocal_training_batches(
                 train_samples,
                 cfg["train"]["batch_size"],
                 generator,
+                eligible_contrasts,
                 case_balanced=cfg["train"].get("case_balanced", True),
+            )
+            batches = [rows for rows, _ in batch_plan]
+            scheduled_contrasts = Counter(
+                pair.case_type for _, pairs in batch_plan for pair in pairs
             )
             if resuming_epoch:
                 if progress.batches != [
@@ -926,9 +991,6 @@ def _train(cfg, output, resumed, warmup_base):
                     raise ValueError(
                         "resume batch plan differs from the seeded training order"
                     )
-                batches = [
-                    [data.samples_by_id[key] for key in row] for row in progress.batches
-                ]
                 generator.set_state(progress.sampling_rng)
                 identity_generator.set_state(progress.identity_rng)
             else:
@@ -950,6 +1012,9 @@ def _train(cfg, output, resumed, warmup_base):
                     "context",
                     "context_semantic",
                     "context_rejection",
+                    "context_reciprocal",
+                    "context_range",
+                    "context_saturated_fraction",
                     "context_fda_error",
                     "state",
                     "context_active_fraction",
@@ -1030,7 +1095,13 @@ def _train(cfg, output, resumed, warmup_base):
                 rejection_enabled=rejection_enabled,
                 candidate_count=candidate_count,
             ):
-                batch_index, rows = index_rows
+                batch_index, (rows, reciprocal_pairs) = index_rows
+                required_pairs = {}
+                for pair in reciprocal_pairs:
+                    a, b = pair.sample_ids
+                    positive_a, positive_b = pair.positives
+                    required_pairs[a] = (positive_a, positive_b)
+                    required_pairs[b] = (positive_b, positive_a)
                 sampled = sample_candidates(
                     rows,
                     candidate_count,
@@ -1044,6 +1115,7 @@ def _train(cfg, output, resumed, warmup_base):
                     partial_id_quota=sampling["partial_id_quota"],
                     context_score_weight=cfg["retrieval"]["context_weight"],
                     context_temperature=cfg["loss"]["context_temperature"],
+                    required_pairs=required_pairs,
                 )
                 identity_crops = (
                     active_identity_sampler.sample(
@@ -1062,6 +1134,7 @@ def _train(cfg, output, resumed, warmup_base):
                     identity_crops=identity_crops,
                     hard_identity_image_ids=sampled.hard_identity_ids,
                     semantic_pairs=sampled.semantic_pairs,
+                    reciprocal_pairs=reciprocal_pairs,
                     context_base=(
                         [
                             [
@@ -1098,7 +1171,7 @@ def _train(cfg, output, resumed, warmup_base):
 
             prepared_batches = resources.enter_context(
                 OrderedPrefetch(
-                    enumerate(batches[progress.next_batch :], progress.next_batch),
+                    enumerate(batch_plan[progress.next_batch :], progress.next_batch),
                     prepare_training_batch,
                     enabled=prefetch,
                 )
@@ -1168,6 +1241,7 @@ def _train(cfg, output, resumed, warmup_base):
                             context_score_weight=cfg["retrieval"]["context_weight"],
                             coverage_score_weight=cfg["retrieval"]["coverage_weight"],
                             tau_bg=cfg["retrieval"]["tau_bg"],
+                            **context_scale_settings(cfg["retrieval"]),
                             **epoch_loss,
                         )
                     check_tensor(
@@ -1280,6 +1354,23 @@ def _train(cfg, output, resumed, warmup_base):
                 **{f"train_{name}": value for name, value in candidate_totals.items()},
                 **{f"train_{name}": value for name, value in fine_metrics.items()},
             }
+            if (
+                epoch_loss["context_weight"]
+                and cfg["loss"]["context_reciprocal_weight"]
+            ):
+                eligible_by_case = Counter(
+                    pair.case_type for pair in eligible_contrasts
+                )
+                for case in ("INDIVIDUAL", "GROUP", "DUAL", "RELATIONAL"):
+                    name = case.lower()
+                    epoch_log[f"train_reciprocal_available_{name}"] = eligible_by_case[
+                        case
+                    ]
+                    epoch_log[f"train_reciprocal_unique_{name}"] = scheduled_contrasts[
+                        case
+                    ]
+            if progress.context_calibration is not None:
+                epoch_log.update(context_scale_settings(progress.context_calibration))
             optimizer.zero_grad(set_to_none=True)
             is_best = False
             validation = None
@@ -1325,12 +1416,17 @@ def _train(cfg, output, resumed, warmup_base):
                         if row["num_queries"]
                     },
                 }
+                if bounded:
+                    metrics.update(
+                        validation_diagnostics(
+                            val_samples, data, cache, validation.output, cfg
+                        )
+                    )
                 epoch_log.update(
                     {f"val_{key}": value for key, value in metrics.items()}
                 )
                 if (
                     progress.best["score"] is None
-                    or (context_only and progress.best["epoch"] <= warmup_epochs)
                     or metrics["checkpoint_score"] > progress.best["score"]
                 ):
                     progress.best = {

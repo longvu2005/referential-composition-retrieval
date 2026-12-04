@@ -135,6 +135,7 @@ def prepare_visual_batch(
     identity_sampling=None,
     hard_identity_image_ids=None,
     semantic_pairs=None,
+    reciprocal_pairs=(),
     context_base=None,
     load_weak_grounding: bool = True,
     fafa_pooling: str | None = None,
@@ -447,6 +448,27 @@ def prepare_visual_batch(
             raise ValueError(
                 "frozen shortlist scores must align with sampled candidates"
             )
+    if reciprocal_pairs:
+        sample_positions = {sample["sample_id"]: i for i, sample in enumerate(samples)}
+        contrasts = []
+        for pair in reciprocal_pairs:
+            a, b = (sample_positions[key] for key in pair.sample_ids)
+            image_a, image_b = pair.positives
+            aa = candidate_image_ids[a].index(image_a)
+            ab = candidate_image_ids[a].index(image_b)
+            ba = candidate_image_ids[b].index(image_a)
+            bb = candidate_image_ids[b].index(image_b)
+            if semantic_pairs is None or not (pairs[a, aa, ab] and pairs[b, bb, ba]):
+                raise ValueError("reciprocal labels must be eligible semantic pairs")
+            contrasts.append(
+                [
+                    a * candidates_per_query + aa,
+                    a * candidates_per_query + ab,
+                    b * candidates_per_query + ba,
+                    b * candidates_per_query + bb,
+                ]
+            )
+        batch["reciprocal_indices"] = torch.tensor(contrasts, dtype=torch.long)
     if defer_target_scenes and load_target_context:
         width = (
             torch.where(t_mask, torch.arange(t_mask.shape[1]), -1).amax(1) + 1

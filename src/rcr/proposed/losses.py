@@ -16,6 +16,8 @@ from rcr.proposed.identity import identity_similarity, select_identity_observati
 from rcr.proposed.matching import ownership_log_probs
 from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.scores import (
+    CONTEXT_CENTER,
+    CONTEXT_STD,
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
     bounded_context,
@@ -37,6 +39,8 @@ def loss_settings(config: dict) -> dict:
         "coarse_weight": 1.0,
         "context_weight": 1.0,
         "context_rejection_weight": 0.0,
+        "context_reciprocal_weight": 0.0,
+        "context_range_weight": 0.0,
         "context_temperature": 0.1,
         "state_weight": 1.0,
         "identity_temperature": 0.1,
@@ -59,7 +63,14 @@ def loss_settings(config: dict) -> dict:
     if not any(
         value
         for key, value in settings.items()
-        if key.endswith("weight") and key != "context_rejection_weight"
+        if key
+        in {
+            "grounding_weight",
+            "identity_weight",
+            "coarse_weight",
+            "context_weight",
+            "state_weight",
+        }
     ):
         raise ValueError("at least one loss weight must be positive")
     return settings
@@ -164,16 +175,15 @@ def retrieval_loss(
     return _pairwise_loss(scores, valid, _ranking_pairs(positive.bool(), valid))
 
 
-def _pairwise_loss(scores, valid, pairs, weights=None):
+def _pairwise_loss(scores, valid, pairs):
     scores = scores.float().masked_fill(~valid, 0)
     check_tensor(
         torch.isfinite(scores).all(), "ranking loss requires finite eligible scores"
     )
     difference = scores[:, None, :] - scores[:, :, None]
     pair_loss = F.softplus(difference).masked_fill(~pairs, 0)
-    counts = pairs.sum((1, 2)) if weights is None else (weights * pairs).sum((1, 2))
-    total = pair_loss if weights is None else pair_loss * weights
-    per_query = total.sum((1, 2)) / counts.clamp_min(1)
+    counts = pairs.sum((1, 2))
+    per_query = pair_loss.sum((1, 2)) / counts.clamp_min(1)
     return per_query.sum() / (counts > 0).sum().clamp_min(1)
 
 
@@ -184,6 +194,8 @@ def rejection_hinge_loss(
     positive: Tensor,
     valid_mask: Tensor,
     temperature: float = 0.1,
+    *,
+    protect_base_order: bool = False,
 ) -> Tensor:
     """Penalize context only when it worsens a Full Positive/wrong-ID ordering.
 
@@ -200,12 +212,24 @@ def rejection_hinge_loss(
     )
     positive = positive.bool() & valid
     pairs = positive[:, :, None] & (valid & ~positive)[:, None]
-    margin = (base[:, :, None] - base[:, None, :]).clamp_min(0)
+    gap = base[:, :, None] - base[:, None, :]
+    if protect_base_order:
+        pairs = pairs & (gap > 0)
+    margin = gap.clamp_min(0)
     residual = context[:, None, :] - context[:, :, None]
     pair_loss = F.relu(residual - margin).masked_fill(~pairs, 0) / temperature
     counts = pairs.sum((1, 2))
     per_query = pair_loss.sum((1, 2)) / counts.clamp_min(1)
     return per_query.sum() / (counts > 0).sum().clamp_min(1)
+
+
+def reciprocal_context_loss(logits, coverage, indices):
+    """Compare both images per condition and both conditions per image."""
+    aa, ab, ba, bb = logits.flatten()[indices].unbind(1)
+    valid = (coverage.flatten()[indices] > 0).all(1)
+    gaps = torch.stack((aa - ab, bb - ba, aa - ba, bb - ab), dim=1)
+    losses = F.softplus(-gaps).mean(1).masked_fill(~valid, 0)
+    return losses.sum() / valid.sum().clamp_min(1)
 
 
 def _context_scores(
@@ -351,11 +375,15 @@ def compute_loss(
     coarse_temperature: float,
     state_temperature: float,
     context_rejection_weight: float = 0.0,
+    context_reciprocal_weight: float = 0.0,
+    context_range_weight: float = 0.0,
     context_temperature: float = 0.1,
     context_score_weight: float = DEFAULT_CONTEXT_WEIGHT,
     coverage_score_weight: float = DEFAULT_COVERAGE_WEIGHT,
     context_batch_size: int = 64,
     tau_bg: float = DEFAULT_TAU_BG,
+    context_center: float = CONTEXT_CENTER,
+    context_scale: float = CONTEXT_STD,
 ):
     """Train semantic context on covered, same-ID candidates using predicted matches."""
     if (
@@ -410,7 +438,7 @@ def compute_loss(
     )
     zero = query_identity.new_zeros(())
     ground, identity, coarse, context, state = [zero] * 5
-    semantic = rejection = zero
+    semantic = rejection = reciprocal = logit_range = saturated = zero
     context_active = rejection_active = fda_error = zero.detach()
     fine_counts = None
     hard_count = random_count = 0
@@ -568,7 +596,24 @@ def compute_loss(
         bounded = "context_base" in batch
         if bounded:
             base = batch["context_base"]
-            residual = bounded_context(raw_context, coverage, context_score_weight)
+            residual = bounded_context(
+                raw_context,
+                coverage,
+                context_score_weight,
+                context_center,
+                context_scale,
+            )
+            logits = (raw_context.float() - context_center) / context_scale
+            covered = eligible & (coverage > 0)
+            count = covered.sum().clamp_min(1)
+            saturated = ((logits.abs() >= 2) & covered).sum() / count
+            if context_range_weight:
+                outside = (logits.abs() - 1.5).clamp_min(0).square()
+                logit_range = outside.masked_fill(~covered, 0).sum() / count
+            if context_reciprocal_weight and "reciprocal_indices" in batch:
+                reciprocal = reciprocal_context_loss(
+                    logits, coverage, batch["reciprocal_indices"]
+                )
         else:
             scores = linear_score_components(
                 binding,
@@ -592,7 +637,11 @@ def compute_loss(
         counts = pairs.sum((1, 2))
         active = counts > 0
         fine_counts = torch.stack((counts, active), dim=1)
-        context = semantic
+        context = (
+            semantic
+            + context_reciprocal_weight * reciprocal
+            + context_range_weight * logit_range
+        )
         context_active = active.float().mean()
         if context_rejection_weight:
             hard = batch["hard_identity_negative_mask"].bool()
@@ -601,27 +650,19 @@ def compute_loss(
                 "rejection negatives must lack required identities",
             )
             rejection_valid = (positive | hard) & (coverage > 0)
-            if bounded:
-                wrong_id_pairs = _ranking_pairs(positive.bool(), rejection_valid)
-                rejection = _pairwise_loss(
-                    semantic_scores, rejection_valid, wrong_id_pairs
-                )
-                context = _pairwise_loss(
-                    semantic_scores,
-                    valid | rejection_valid,
-                    pairs | wrong_id_pairs,
-                    weights=1 + (context_rejection_weight - 1) * wrong_id_pairs.float(),
-                )
-            else:
-                rejection = rejection_hinge_loss(
-                    base, residual, positive, rejection_valid, context_temperature
-                )
-                context = semantic + context_rejection_weight * rejection
-            rejection_active = (
-                ((positive & rejection_valid).any(1) & (hard & rejection_valid).any(1))
-                .float()
-                .mean()
+            rejection = rejection_hinge_loss(
+                base,
+                residual,
+                positive,
+                rejection_valid,
+                context_temperature,
+                protect_base_order=bounded,
             )
+            context = context + context_rejection_weight * rejection
+            wrong_id_pairs = _ranking_pairs(positive.bool(), rejection_valid)
+            if bounded:
+                wrong_id_pairs = wrong_id_pairs & (base[:, :, None] > base[:, None, :])
+            rejection_active = wrong_id_pairs.any((1, 2)).float().mean()
 
     if state_weight:
         text_state = model.encode_text_state(batch["change_global"])
@@ -645,6 +686,9 @@ def compute_loss(
         "context": context.detach(),
         "context_semantic": semantic.detach(),
         "context_rejection": rejection.detach(),
+        "context_reciprocal": reciprocal.detach(),
+        "context_range": logit_range.detach(),
+        "context_saturated_fraction": saturated.detach(),
         "context_fda_error": fda_error,
         "state": state.detach(),
         "context_active_fraction": context_active.detach(),

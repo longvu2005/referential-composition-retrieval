@@ -15,6 +15,7 @@ from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.provenance import BENCHMARK_FIELDS, PROTOCOL, digest_json
 from rcr.proposed.contracts import (
     BASELINE_ARCHITECTURE_VERSION,
+    CONTEXT_SCALE_DEFAULTS,
     DEFAULT_TAU_BG,
     SELECTED_RETRIEVAL_KEYS,
 )
@@ -127,7 +128,10 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
             or run.get("score_schema_version") == 4
             else {}
         )
-        defaults = {"tau_bg": DEFAULT_TAU_BG, **legacy_pooling}
+        legacy_scale = (
+            CONTEXT_SCALE_DEFAULTS if (run.get("score_schema_version") or 0) < 6 else {}
+        )
+        defaults = {"tau_bg": DEFAULT_TAU_BG, **legacy_pooling, **legacy_scale}
         selected_checkpoint = config.get("selected_checkpoint_sha256")
         selected_validation = config.get("selected_validation_sha256")
         selected_retrieval = config.get("selected_retrieval")

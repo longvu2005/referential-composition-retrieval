@@ -17,7 +17,9 @@ from rcr.common.tensor_checks import TensorChecks, check_tensor
 from rcr.proposed.cache.native import MatchedTargetTokens, NativeTargetBatch
 from rcr.proposed.identity import IdentityLayout
 from rcr.proposed.losses import compute_loss, loss_settings
+from rcr.proposed.nn.encoders import SIGLIP_MODEL
 from rcr.proposed.nn.model import RCRModel
+from rcr.proposed.scores import BOUNDED_SCORE_MODE, context_scale_settings
 
 
 class TransferAudit(TorchDispatchMode):
@@ -75,9 +77,12 @@ class FrozenTargets:
 
 
 def _inputs(cfg, queries, candidates, people, device):
-    """Mirror cached CLIP/FAFA shapes; annotations only determine loss masks."""
-    scene_dim, person_dim, global_dim, native_dim = 768, 1537, 512, 256
-    tokens, patches, subjects, length = 32, 49, 2, 16
+    """Mirror frozen scene and FAFA features and the production loss shapes."""
+    siglip = cfg["image_encoder"]["model"] == SIGLIP_MODEL
+    grid = (16, 16) if siglip else (7, 7)
+    scene_dim, person_dim, native_dim = 768, 1537, 256
+    global_dim = 768 if siglip else 512
+    tokens, patches, subjects, length = 32, grid[0] * grid[1], 2, 16
     query = torch.randn(queries, people, person_dim)
     target = torch.randn(queries, candidates, people, person_dim)
     same_count = min(candidates - 1, max(2, int(candidates * 0.5)))
@@ -134,6 +139,8 @@ def _inputs(cfg, queries, candidates, people, device):
         "selection_mask": torch.ones(queries, subjects, length, dtype=torch.bool),
         "change_mask": torch.ones(queries, length, dtype=torch.bool),
     }
+    if cfg["retrieval"]["fine_score_mode"] == BOUNDED_SCORE_MODE:
+        batch["context_base"] = torch.randn(queries, candidates)
     layout = IdentityLayout.from_batch(batch)
     batch = {key: value.to(device) for key, value in batch.items()}
     batch["identity_layout"] = layout
@@ -157,7 +164,7 @@ def _inputs(cfg, queries, candidates, people, device):
         torch.randn(queries, subjects, length, global_dim, device=device),
         torch.randn(queries, length, global_dim, device=device),
     )
-    return batch, source, text
+    return batch, source, text, grid
 
 
 def main(argv=None):
@@ -198,7 +205,7 @@ def main(argv=None):
     )
     output = Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    batch, source, text = _inputs(cfg, queries, candidates, args.people, device)
+    batch, source, text, grid = _inputs(cfg, queries, candidates, args.people, device)
     global_dim = batch["change_global"].shape[-1]
     model = (
         RCRModel.from_config(
@@ -251,10 +258,12 @@ def main(argv=None):
                 loss, parts = compute_loss(
                     model,
                     batch,
-                    (7, 7),
+                    grid,
                     context_batch_size=cfg["train"]["context_batch_size"],
                     context_score_weight=cfg["retrieval"]["context_weight"],
                     coverage_score_weight=cfg["retrieval"]["coverage_weight"],
+                    tau_bg=cfg["retrieval"]["tau_bg"],
+                    **context_scale_settings(cfg["retrieval"]),
                     **settings,
                 )
             check_tensor(
@@ -297,7 +306,7 @@ def main(argv=None):
             "checkpoint and optimizer"
         ),
         "excludes": (
-            "image/disk I/O, CLIP text tower and adapters, extra identity sampling, "
+            "image/disk I/O, text tower and adapters, extra identity sampling, "
             "gallery mining and validation"
         ),
         "device": str(device),

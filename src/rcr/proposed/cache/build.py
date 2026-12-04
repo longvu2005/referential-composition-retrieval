@@ -11,9 +11,9 @@ from rcr.common.io import sha256_file
 from rcr.common.runtime import resolve_device, seed_feature_extraction
 from rcr.proposed.cache.native import NATIVE_VERSION, NativeQueryCache
 from rcr.proposed.cache.person_encoder import text_policy
-from rcr.proposed.cache.scene import SceneCache, _prepare_scene
+from rcr.proposed.cache.scene import _prepare_scene
 from rcr.proposed.cache.store import GalleryCache
-from rcr.proposed.nn.encoders import check_clip_config
+from rcr.proposed.nn.encoders import check_encoder_config
 
 
 def load_fafa_config(cfg: dict) -> dict:
@@ -60,40 +60,36 @@ def check_cache_config(
     cache: GalleryCache,
     cfg: dict,
     *,
-    person_backend: str = "fafa",
     current_detections: bool = False,
 ) -> None:
     """Check encoder provenance only when building or explicitly reusing a cache."""
     if "person_encoder" not in cfg:
         return  # Small in-memory test configs have no external encoder spec.
-    if person_backend == "clip":
-        if cache.encoder_metadata["image_encoder"] != cfg["image_encoder"]:
-            raise ValueError("cache image encoder/preprocessing differs from config")
-        return
-    if cache._scene_cache is not None:
-        check_cache_config(cache._scene_cache, cfg, person_backend="clip")
+    if cache._scene_cache is not None and (
+        cache.encoder_metadata["image_encoder"] != cfg["image_encoder"]
+    ):
+        raise ValueError("cache image encoder/preprocessing differs from config")
     if cache.format_version not in (7, 8) or cache.detections is None:
         raise ValueError("build a FAFA image cache bound to data.detection_cache")
     cache.detections.check_config(cfg["detector"], current=current_detections)
     actual = cache.encoder_metadata["person_encoder"] or {}
-    if actual.get("backend") != person_backend:
+    if actual.get("backend") != "fafa":
         raise ValueError("cache person encoder differs; use a matching cache directory")
     if cache.encoder_metadata["detector"] != cfg["detector"]:
         raise ValueError("cache detector differs from config")
-    if person_backend == "fafa":
-        if cache.native is None:
-            raise ValueError("build a FAFA image cache in data.fafa_image_cache")
-        native_path = cfg["person_encoder"].get("fafa_config")
-        if native_path is None or not Path(native_path).is_file():
-            return  # Cache-only train/retrieve uses the recorded native provenance.
-        native_cfg = load_fafa_config(cfg)
-        if actual.get("spec") != fafa_spec(native_cfg, body_head=cache.body_head):
-            raise ValueError("cache FAFA checkpoint/source/preprocessing spec differs")
-        checkpoint = Path(native_cfg["checkpoint"]["path"])
-        if checkpoint.is_file() and actual.get("checkpoint_sha256") != sha256_file(
-            checkpoint
-        ):
-            raise ValueError("cache FAFA checkpoint weights differ")
+    if cache.native is None:
+        raise ValueError("build a FAFA image cache in data.fafa_image_cache")
+    native_path = cfg["person_encoder"].get("fafa_config")
+    if native_path is None or not Path(native_path).is_file():
+        return  # Cache-only train/retrieve uses the recorded native provenance.
+    native_cfg = load_fafa_config(cfg)
+    if actual.get("spec") != fafa_spec(native_cfg, body_head=cache.body_head):
+        raise ValueError("cache FAFA checkpoint/source/preprocessing spec differs")
+    checkpoint = Path(native_cfg["checkpoint"]["path"])
+    if checkpoint.is_file() and actual.get("checkpoint_sha256") != sha256_file(
+        checkpoint
+    ):
+        raise ValueError("cache FAFA checkpoint weights differ")
 
 
 def existing_cache(
@@ -102,16 +98,11 @@ def existing_cache(
     *,
     scene_root: Path | None = None,
     detection_root: Path | None = None,
-    person_backend: str = "fafa",
 ):
     if not (root / "index.pt").is_file() or (root / ".building").exists():
         return None
-    cache = (
-        SceneCache(root)
-        if person_backend == "clip"
-        else GalleryCache(root, scene_root=scene_root, detection_root=detection_root)
-    )
-    check_cache_config(cache, cfg, person_backend=person_backend)
+    cache = GalleryCache(root, scene_root=scene_root, detection_root=detection_root)
+    check_cache_config(cache, cfg)
     return cache
 
 
@@ -174,7 +165,7 @@ def prepare_cache(cfg: dict, *, stage: str = "all") -> None:
     if stage not in ("all", "detections", "scene", "fafa", "fafa-image", "fafa-query"):
         raise ValueError("invalid cache stage")
     if stage in ("all", "scene"):
-        check_clip_config(cfg)
+        check_encoder_config(cfg)
     detection_root, root, image_root, query_root = cache_paths(cfg)
     data_cfg = cfg["data"]
     data = load_rcr_inputs(data_cfg["final_dir"], data_cfg["image_root"])

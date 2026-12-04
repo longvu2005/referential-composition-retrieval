@@ -29,6 +29,7 @@ from rcr.evaluation.runner import save_evaluation
 from rcr.proposed.contracts import (
     CALIBRATED_RETRIEVAL_KEYS,
     CALIBRATION_PARAMETERS,
+    CONTEXT_SCALE_DEFAULTS,
     DEFAULT_TAU_BG,
     selected_retrieval_values,
 )
@@ -211,8 +212,8 @@ def save_selection(
     output = selection.output
     provenance = output["provenance"]
     retrieval = selected_retrieval_values(output["score_config"])
-    if "tau_bg" in retrieval and "tau_bg" not in cfg["retrieval"]:
-        cfg = {**cfg, "retrieval": {**cfg["retrieval"], "tau_bg": DEFAULT_TAU_BG}}
+    defaults = {"tau_bg": DEFAULT_TAU_BG, **CONTEXT_SCALE_DEFAULTS}
+    cfg = {**cfg, "retrieval": {**defaults, **cfg["retrieval"]}}
     selected = override_config(
         cfg,
         {

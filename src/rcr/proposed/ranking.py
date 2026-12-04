@@ -15,10 +15,16 @@ from tqdm import tqdm
 from rcr.common.data import inference_samples
 from rcr.common.runtime import derived_generator, evaluating
 from rcr.common.tensor_checks import check_tensor, checked, cpu_tensors
-from rcr.proposed.contracts import DEFAULT_TAU_BG, OWNERSHIP_BACKGROUND_LOGIT
+from rcr.proposed.contracts import (
+    CONTEXT_SCALE_DEFAULTS,
+    DEFAULT_TAU_BG,
+    OWNERSHIP_BACKGROUND_LOGIT,
+)
 from rcr.proposed.matching import PersonMatching
 from rcr.proposed.scores import (
     BOUNDED_SCORE_MODE,
+    CONTEXT_CENTER,
+    CONTEXT_STD,
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
     FINE_SCORE_MODE,
@@ -26,12 +32,13 @@ from rcr.proposed.scores import (
     POOLING_MODES,
     bounded_context,
     combine_scores,
+    context_scale_settings,
     identity_scores_batched,
     linear_score_components,
     pool_fafa_scores,
 )
 
-SCORE_SCHEMA_VERSION = 5
+SCORE_SCHEMA_VERSION = 6
 SCORE_EPS = 1e-6
 DEFAULT_FINE_COARSE_WEIGHT = 0.15
 if TYPE_CHECKING:
@@ -265,6 +272,9 @@ def score_shortlist(
     context_weight,
     coverage_weight,
     fine_coarse_weight,
+    *,
+    context_center=CONTEXT_CENTER,
+    context_scale=CONTEXT_STD,
 ):
     """Score the full finite Top-M before any training or ranking selection."""
     bounded = fine_score_mode == BOUNDED_SCORE_MODE
@@ -286,7 +296,9 @@ def score_shortlist(
     base = fine
     if fine_coarse_weight:
         base = base + fine_coarse_weight * normalize_fusion_scores(coarse, support)
-    residual = bounded_context(context, coverage, context_weight)
+    residual = bounded_context(
+        context, coverage, context_weight, context_center, context_scale
+    )
     components.update(fine_scores=fine + residual, context_contribution=residual)
     return components, base + residual
 
@@ -313,6 +325,7 @@ def score_configuration(settings: dict, binding_scale: float) -> dict:
             )
         },
         "pooling": settings.get("pooling", "subject_mean"),
+        **context_scale_settings(settings),
         "binding_scale": binding_scale,
         "ownership_background_logit": OWNERSHIP_BACKGROUND_LOGIT,
         "normalization": "per_query_coarse_topm_population",
@@ -342,6 +355,7 @@ def retrieval_settings(cfg: dict, default_beta: float) -> dict:
         "gpu_cache_mib",
         "prefetch_batches",
         "tau_bg",
+        *CONTEXT_SCALE_DEFAULTS,
     }
     if unknown:
         raise ValueError(f"unknown retrieval settings: {', '.join(sorted(unknown))}")
@@ -358,6 +372,7 @@ def retrieval_settings(cfg: dict, default_beta: float) -> dict:
         "prefetch_batches": 1,
         "tau_bg": DEFAULT_TAU_BG,
         **cfg,
+        **context_scale_settings(cfg),
     }
     if settings["coarse_beta"] is None:
         settings["coarse_beta"] = default_beta
@@ -700,6 +715,8 @@ def retrieve_rankings(
     prefetch_batches: int = 1,
     tau_bg: float = DEFAULT_TAU_BG,
     compute_context: bool = True,
+    context_center: float = CONTEXT_CENTER,
+    context_scale: float = CONTEXT_STD,
 ) -> dict[str, Any]:
     """Rank the gallery once for every query.
 
@@ -732,6 +749,8 @@ def retrieve_rankings(
             "gpu_cache_mib": gpu_cache_mib,
             "prefetch_batches": prefetch_batches,
             "tau_bg": tau_bg,
+            "context_center": context_center,
+            "context_scale": context_scale,
         },
         model.coarse_beta,
     )
@@ -749,6 +768,7 @@ def retrieve_rankings(
     text_cache.prepare(list(samples))
     text_stats = text_cache.statistics(list(samples))
     rows = [None] * len(samples)
+    grounded_subjects = [None] * len(samples)
     with evaluating(model, text_encoder):
         stage = perf_counter()
         gallery_batches, gallery_state = _encode_gallery(
@@ -819,6 +839,10 @@ def retrieve_rankings(
             host_coarse = cpu_tensors(
                 {
                     "identity": identity,
+                    "query_mask": q_mask,
+                    "subject_ids": torch.where(
+                        queries.membership > 0, text["subject_ids"][..., None], 0
+                    ).amax(1),
                     **({"state": state} if state is not None else {}),
                 }
             )
@@ -826,6 +850,11 @@ def retrieve_rankings(
             timings["query_and_coarse"] += perf_counter() - stage
             for n, (sample_index, sample) in enumerate(batch):
                 stage = perf_counter()
+                grounded_subjects[sample_index] = (
+                    host_coarse["subject_ids"][n, host_coarse["query_mask"][n].bool()]
+                    .long()
+                    .tolist()
+                )
                 query = queries.select(n)
                 query_index = gallery_by_id[sample["query_image_id"]]
                 coarse = combine_scores(
@@ -868,6 +897,8 @@ def retrieve_rankings(
                     context_weight=context_weight,
                     coverage_weight=coverage_weight,
                     fine_coarse_weight=fine_coarse_weight,
+                    context_center=context_center,
+                    context_scale=context_scale,
                 )
                 fine = rerank_topm(order, top, scored["fine_scores"]).to(torch.int32)
                 rows[sample_index] = {
@@ -893,7 +924,8 @@ def retrieve_rankings(
         "gallery_ids": gallery_ids,
         "score_schema_version": SCORE_SCHEMA_VERSION,
         "schema_version": SCORE_SCHEMA_VERSION,
-        "clip_text_stats": text_stats,
+        "text_stats": text_stats,
+        "grounded_subjects": grounded_subjects,
         "binding_scale": binding_scale,
         "state_trained": state_trained,
         "fine_matching": dict(model.fine_matching),
@@ -969,15 +1001,68 @@ def _bounded_mining_pool(
     )
 
 
-def _refresh_bounded_pool(pool, score_targets, gallery_by_id, image_indices, weight):
+def _refresh_bounded_pool(pool, score_targets, gallery_by_id, image_indices, settings):
     base_scores = pool["base_scores"]
+    fit_scale = settings is None
     if not base_scores:
-        return {**pool, "scores": {}}
+        return {
+            **pool,
+            **(
+                {"raw_context": {}, "raw_coverage": []} if fit_scale else {"scores": {}}
+            ),
+        }
     targets = image_indices[[gallery_by_id[name] for name in base_scores]]
     evidence = score_targets(targets, compute_context=True)
-    residual = bounded_context(evidence["context"], evidence["coverage"], weight)
+    if fit_scale:
+        return {
+            **pool,
+            "raw_context": dict(
+                zip(base_scores, evidence["context"].tolist(), strict=True)
+            ),
+            "raw_coverage": evidence["coverage"].tolist(),
+        }
+    residual = bounded_context(
+        evidence["context"],
+        evidence["coverage"],
+        settings["context_weight"],
+        **context_scale_settings(settings),
+    )
     scores = torch.tensor(list(base_scores.values()), dtype=torch.float32) + residual
     return {**pool, "scores": dict(zip(base_scores, scores.tolist(), strict=True))}
+
+
+def _fit_mined_context_scale(pools, settings, calibration):
+    """Lock a robust TRAIN scale before any context updates or validation."""
+    logits = torch.tensor(
+        [
+            pool["raw_context"][target]
+            for pool in pools.values()
+            for target in (*pool["positives"], *pool["semantic"])
+        ]
+    )
+    values = context_scale_settings(settings)
+    if logits.numel():
+        if not torch.isfinite(logits).all():
+            raise FloatingPointError(
+                "TRAIN context logits must be finite to fit the scale"
+            )
+        q1, median, q3 = logits.quantile(torch.tensor([0.25, 0.5, 0.75])).tolist()
+        values["context_center"] = median
+        # An untrained head can have a narrow distribution. The configured
+        # floor leaves room for the logits to grow during optimization.
+        values["context_scale"] = max(values["context_scale"], (q3 - q1) / 1.349)
+    calibration.update(**values, train_covered_semantic_scores=logits.numel())
+    for pool in pools.values():
+        raw = pool.pop("raw_context")
+        context = torch.tensor(list(raw.values()))
+        residual = bounded_context(
+            context,
+            torch.tensor(pool.pop("raw_coverage")),
+            settings["context_weight"],
+            **values,
+        )
+        scores = torch.tensor(list(pool["base_scores"].values())) + residual
+        pool["scores"] = dict(zip(raw, scores.tolist(), strict=True))
 
 
 @torch.inference_mode()
@@ -997,6 +1082,7 @@ def mine_hard_negatives(
     text_cache=None,
     previous_pools=None,
     natural_negatives=None,
+    context_calibration=None,
     seed=0,
 ):
     """Score train pairs once and save wrong-ID candidates from the coarse Top-M."""
@@ -1008,6 +1094,8 @@ def mine_hard_negatives(
         raise ValueError("mining_batch_size must be a positive integer")
     settings = retrieval_settings(retrieval, model.coarse_beta)
     bounded = settings["fine_score_mode"] == BOUNDED_SCORE_MODE
+    if context_calibration is not None and (not bounded or previous_pools is not None):
+        raise ValueError("context scale fitting requires the first bounded mining pass")
     include_coarse = previous_pools is None if bounded else bool(rejection_top_m)
     gallery_ids, gallery_by_id, image_indices = _gallery_scope(
         cache, index.gallery, samples, "mining"
@@ -1155,7 +1243,7 @@ def mine_hard_negatives(
                             score_targets,
                             gallery_by_id,
                             image_indices,
-                            settings["context_weight"],
+                            settings if context_calibration is None else None,
                         )
                         continue
                     scores = {}
@@ -1221,4 +1309,6 @@ def mine_hard_negatives(
                         "rejection": rejection,
                     }
                 progress.update(len(rows))
+    if context_calibration is not None:
+        _fit_mined_context_scale(pools, settings, context_calibration)
     return pools

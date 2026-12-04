@@ -4,8 +4,9 @@
 
 The proposed model uses native FAFA person tokens, per-crop categorical Subject
 ownership, partial one-to-one Hungarian assignment, `subject_mean` FDA pooling
-and a bounded context correction. The same body/head identity metric serves coarse retrieval and
-fine assignment. The CLIP base weights are frozen. Configure its text adapters
+and a bounded context correction. The same body/head identity metric serves
+coarse retrieval and fine assignment. The SigLIP 2 base weights are frozen.
+Configure its text adapters
 with `model.text_lora`. See the [method guide](proposed_method.md#features).
 
 `train.epochs` sets the run length. With context enabled, the
@@ -15,7 +16,7 @@ with the context contribution disabled and the configured crop acceptance
 threshold in effect. The first context epoch restores
 that base when available, copies its binding for target-side reasoning and
 freezes the matching and text modules. The remaining epochs train composition
-and context. Validation selects the final checkpoint among those context epochs.
+and context. Validation selects the final checkpoint across warmup and context.
 Warmup validation, context training, fine mining and retrieval apply
 `retrieval.tau_bg` as the crop acceptance threshold. The main config uses −2
 throughout the run. Ownership weights use
@@ -23,7 +24,7 @@ the zero-background softmax from training.
 
 `optimizer.text_lora_lr` sets the adapter learning rate and `optimizer.text_lr`
 sets the text token projection learning rate. Both follow the model's cosine
-schedule. Set `model.text_lora.enabled=false` to train with a frozen CLIP tower
+schedule. Set `model.text_lora.enabled=false` to train with a frozen SigLIP 2 tower
 and a trainable token projection.
 
 ## Configure paths and execution
@@ -70,6 +71,14 @@ query cache when the image and detection inputs are still compatible.
   --config "$CONFIG" --cache-stage fafa-query
 ```
 
+To migrate a run with existing BPJDet and FAFA features, build the SigLIP 2
+scene cache at the path configured in `data.scene_cache`.
+
+```bash
+.venv-proposed/bin/python -m tools.run build-cache \
+  --config "$CONFIG" --cache-stage scene
+```
+
 Context training and fine mining need train query features. Scheduled validation
 needs validation query features. Training checks the joined cache indexes and
 encoder provenance.
@@ -85,7 +94,11 @@ Training writes directly to `output.dir`. Use a fresh output directory for a
 new run. Validation runs every `evaluation.every_epochs`, at the end of warmup
 and at the final epoch. The bounded score uses the configured coefficients for
 training, mining and validation. During warmup, validation uses the same score
-with the context coefficient set to zero. Selection publishes the checkpoint
+with the context coefficient set to zero. The first context mining pass locks
+the logit center and scale from TRAIN in `context_scale.json`. To use a fixed
+recipe from a pilot, set `train.fit_context_scale=false` and supply its
+`retrieval.context_center` and `retrieval.context_scale` in the run config.
+Selection publishes the checkpoint
 and its coefficients for test in
 `selected.yaml`. See the [benchmark protocol](benchmark_protocol.md#split-and-leakage-policy).
 
@@ -152,6 +165,9 @@ negatives and four wrong-ID negatives per query. It favors negatives near
 positive margins with a large effect on AP and reserves draws for diversity,
 reviewed reciprocal condition changes and wrong-ID candidates with partial
 identities or high predicted coverage. Random fillers give rows a common width.
+When both directions of a reviewed contrast have covered candidates in their
+shortlists, the sampler reserves both original queries and both images in the
+same batch, prioritizing RELATIONAL and DUAL.
 The miner refreshes the retained candidates' context scores each epoch.
 `train.mining_batch_size` controls how many queries it encodes at once.
 
@@ -165,7 +181,9 @@ recorded in the checkpoint.
 | `train_candidate_semantic_pairs` | Drawn Full Positive / same-ID negative pairs |
 | `train_candidate_semantic_base_violations` | Drawn pairs in which the cached base scores the negative at least as high as the positive |
 | `train_candidate_identity_hard` | Wrong-ID images drawn from the fixed coarse shortlist |
-| `train_candidate_partial_id` | Partial-ID images sampled during base training |
+| `train_candidate_partial_id` | Drawn images containing some of the required identities |
+| `train_reciprocal_available_{case}`, `train_reciprocal_unique_{case}` | Eligible original contrasts and distinct contrasts scheduled in the epoch |
+| `train_context_saturated_fraction` | Mean covered-candidate fraction with absolute normalized logit of at least 2 |
 | `train_fine_effective_pairs` | Drawn semantic pairs with positive live predicted coverage on both images |
 | `train_fine_effective_queries`, `train_fine_effective_fraction` | Count and fraction of sampled query rows with at least one such pair |
 

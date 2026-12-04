@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from rcr.common.tensor_checks import check_tensor, checked
+from rcr.proposed.contracts import CONTEXT_SCALE_DEFAULTS
 from rcr.proposed.identity import identity_similarity
 from rcr.proposed.matching import (
     PersonMatching,
@@ -25,13 +26,34 @@ DEFAULT_COVERAGE_WEIGHT = 0.04
 FINE_SCORE_MODE = "linear"
 BOUNDED_SCORE_MODE = "bounded"
 FINE_SCORE_MODES = (FINE_SCORE_MODE, BOUNDED_SCORE_MODE)
-CONTEXT_CENTER = 0.013627292588353157
-CONTEXT_STD = 4.114328861236572
+CONTEXT_CENTER = CONTEXT_SCALE_DEFAULTS["context_center"]
+CONTEXT_STD = CONTEXT_SCALE_DEFAULTS["context_scale"]
 
 
-def bounded_context(context: Tensor, coverage: Tensor, weight: float) -> Tensor:
-    residual = weight * ((context.float() - CONTEXT_CENTER) / CONTEXT_STD).tanh()
+def bounded_context(
+    context: Tensor,
+    coverage: Tensor,
+    weight: float,
+    context_center: float = CONTEXT_CENTER,
+    context_scale: float = CONTEXT_STD,
+) -> Tensor:
+    residual = weight * ((context.float() - context_center) / context_scale).tanh()
     return residual.masked_fill(coverage <= 0, 0)
+
+
+def context_scale_settings(settings: dict) -> dict:
+    values = {
+        key: settings.get(key, value) for key, value in CONTEXT_SCALE_DEFAULTS.items()
+    }
+    if (
+        any(
+            type(value) not in (float, int) or not math.isfinite(value)
+            for value in values.values()
+        )
+        or values["context_scale"] <= 0
+    ):
+        raise ValueError("context_center must be finite and context_scale positive")
+    return values
 
 
 @checked

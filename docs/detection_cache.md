@@ -61,8 +61,9 @@ Compatible completed caches can be reused across runs or mounted read-only.
 Keep each cache's index and shards together when moving it, then update the
 configured path.
 
-Query text changes affect query features. Scene encoder changes affect scene
-features. Changes to detections or person preprocessing affect dependent person
+Query text changes affect query features. SigLIP 2 scene features use
+`cache/scene-siglip2` in the main YAML. Changes to detections or person
+preprocessing affect dependent person
 features. Readers validate stored identities and provenance before reuse.
 Visual extraction and train annotation alignment remain separate.
 

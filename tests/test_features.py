@@ -15,6 +15,10 @@ from transformers import (
     CLIPTextModelWithProjection,
     CLIPVisionConfig,
     CLIPVisionModelWithProjection,
+    SiglipTextConfig,
+    SiglipTextModel,
+    SiglipVisionConfig,
+    SiglipVisionModel,
 )
 
 from rcr.common import detection
@@ -26,7 +30,9 @@ from rcr.proposed.cache.store import GalleryCache
 from rcr.proposed.nn.encoders import (
     CLIP_CONTEXT_LENGTH,
     CLIP_MODEL,
+    SIGLIP_CONTEXT_LENGTH,
     ImageEncoder,
+    QueryTextCache,
     TextEncoder,
     load_text_encoder_state,
     load_text_modules,
@@ -34,6 +40,88 @@ from rcr.proposed.nn.encoders import (
 )
 from tests.helpers import TextBackbone, Tokenizer, _sample
 from tools.profile_gpu import TransferAudit
+
+
+def test_siglip_native_patch_and_text_pooling_with_frozen_lora_prefix():
+    vision = SiglipVisionModel(
+        SiglipVisionConfig(
+            image_size=32,
+            patch_size=8,
+            hidden_size=8,
+            intermediate_size=16,
+            num_attention_heads=2,
+            num_hidden_layers=1,
+        )
+    ).eval()
+    pixels = torch.randn(1, 3, 32, 32)
+    patches, image_global, grid = ImageEncoder(vision)(pixels)
+    vision_output = vision(pixels)
+    assert grid == (4, 4) and patches.shape[1] == 16
+    torch.testing.assert_close(patches, vision_output.last_hidden_state)
+    torch.testing.assert_close(image_global, vision_output.pooler_output)
+
+    backbone = SiglipTextModel(
+        SiglipTextConfig(
+            vocab_size=16,
+            max_position_embeddings=64,
+            hidden_size=8,
+            intermediate_size=16,
+            num_attention_heads=2,
+            num_hidden_layers=2,
+        )
+    ).eval()
+    encoder = TextEncoder(
+        backbone,
+        dim=4,
+        cache_mib=1,
+        lora={
+            "enabled": True,
+            "last_layers": 1,
+            "rank": 2,
+        },
+    )
+    ids = torch.tensor([[5, 6, 1, 0], [7, 8, 9, 1]])
+    mask = ids.ne(0)
+    result, valid, pooled = encoder(ids, mask)
+    native = backbone(torch.nn.functional.pad(ids, (0, 60)))
+    torch.testing.assert_close(valid, mask)
+    torch.testing.assert_close(result, encoder.proj(native.last_hidden_state[:, :4]))
+    torch.testing.assert_close(pooled, native.pooler_output)
+
+    long_ids = torch.tensor([[5] * 63 + [8, 9, 1]])
+    local, valid, global_ = encoder(long_ids, long_ids.ne(0))
+    assert local.shape == (1, 66, 4) and valid.all()
+    first = encoder(long_ids.new_tensor([[5] * 63 + [1]]), valid[:, :64])
+    last = encoder(long_ids[:, 63:], valid[:, 63:])
+    torch.testing.assert_close(local[:, :63], first[0][:, :63])
+    torch.testing.assert_close(local[:, 63:], last[0])
+    torch.testing.assert_close(global_, (63 * first[2] + 2 * last[2]) / 65)
+    (local.square().sum() + global_.square().sum()).backward()
+    assert any(
+        p.grad is not None and p.grad.abs().sum() > 0
+        for name, p in encoder.named_lora_parameters()
+        if name.endswith("lora_b")
+    )
+    assert all(p.grad is None for p in backbone.parameters() if not p.requires_grad)
+
+
+def test_siglip_query_text_lowercases_before_matching_subject_offsets():
+    class SiglipTokenizer(Tokenizer):
+        model_max_length = SIGLIP_CONTEXT_LENGTH
+
+        def __call__(self, texts, **options):
+            assert all(text == text.lower() for text in texts)
+            return super().__call__(texts, **options)
+
+    query = _sample("dual", "reference", "target")
+    query["subjects"].append({"subject_id": 2, "identity_ids": ["p2"]})
+    query["final_desc"] = "Identify Subject 1 as İris and Subject 2 as Alex"
+    query["final_change"] = "then retrieve images where Subject 2 is next to Subject 1"
+    batch = QueryTextCache(SiglipTokenizer()).batch([query])
+    mask = batch["subject_token_mask"][0]
+    assert mask.sum(1).tolist() == [2, 2]
+    assert mask[1].nonzero()[0] < mask[0].nonzero()[0]
+
 
 # Independent scene cache.
 
@@ -647,6 +735,7 @@ def test_fafa_and_queries_are_independent_of_scene_but_bind_exact_detections(
             )
 
     scene_root = Path(cfg["data"]["scene_cache"])
+    cfg["image_encoder"] = {"model": "tiny-scene", "scene_size": [224, 224]}
     scene.build_cache(
         data.gallery_ids,
         [data.image_path(i) for i in data.gallery_ids],

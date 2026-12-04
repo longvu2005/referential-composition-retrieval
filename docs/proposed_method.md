@@ -26,15 +26,18 @@ A shared projection maps the two pooled views into the model space. Reference gr
 and composition use their arithmetic mean when the head exists and the body alone
 otherwise. Native target tokens and text-conditioned query tokens for FDA come
 from the full body crop. Geometry throughout reasoning uses the body box.
-Frozen CLIP ViT-B/32 supplies scene patches and the global image embedding.
+Frozen SigLIP 2 Base/16-256 supplies a 16 × 16 scene patch grid and the
+global image embedding. Grounding and target reasoning share the scene
+encoder and patch projection.
 
-When `model.text_lora.enabled` is active, the CLIP text tower applies LoRA to
+When `model.text_lora.enabled` is active, the SigLIP 2 text tower applies LoRA to
 the query and value projections in the final `model.text_lora.last_layers`
 attention blocks. Each adapted projection adds `(alpha/r) B(Ax)` to the frozen
 linear output. The `model.text_lora.rank` and `model.text_lora.alpha` settings
 determine `r` and `alpha`, and `B` starts at zero. The adapted tower supplies
-token features for grounding and composition and a global end-of-text embedding
-for state scoring. The token projection and enabled adapters train during warmup.
+token features for grounding and composition and a pooled global text embedding
+for state scoring. SigLIP 2 pools the final position of its fixed 64-token
+blocks. The token projection and enabled adapters train during warmup.
 See the [feature contracts](feature_contracts.md) for compatibility requirements.
 
 ## Grounding and composition
@@ -241,7 +244,7 @@ context reasoner's raw output `H`.
 
 ```text
 S0(t) = z(B(t) + 0.06 C(t)) + 0.125 z(coarse(t))
-R(t)  = 0.16 tanh((H(t) - 0.013627292588353157) / 4.114328861236572)
+R(t)  = b tanh((H(t) - context_center) / context_scale)
 R(t)  = 0 when C(t) = 0
 S(t)  = S0(t) + R(t)
 pair_loss(p, n) = softplus((S(n) - S(p)) / 0.12)
@@ -251,16 +254,23 @@ Both z-scores use population standard deviation on the same finite coarse
 Top-500. Validation applies the configured acceptance threshold (−2 in
 `configs/proposed.yaml`) in every phase. Warmup validation sets `R=0`.
 Coarse order breaks ties and supplies the gallery tail after the shortlist.
+The main configuration uses `b=0.12`. The first TRAIN mining pass estimates
+the logit center by the median and the scale by IQR / 1.349 with a minimum
+scale of 1.0. Mining, training, validation and retrieval use the resolved
+values for the rest of the run.
 
 At the start of the context phase, the miner computes and stores `S0` before
 selecting a candidate pool. It refreshes `S` over the retained candidates each
 epoch. It prioritizes negatives by potential AP impact, score margin and the
 range the residual can change. The sampler reserves slots for reviewed
 different-condition negatives from original queries and for candidate diversity.
-Covered same-ID negatives and covered wrong-ID negatives both use the deployed
-score in the pairwise loss. The loss averages pairs within each active query,
-then averages active queries. `loss.context_rejection_weight` weights wrong-ID
-pairs in that reduction.
+The semantic loss compares covered Full Positives with same-ID negatives using
+the deployed score. Verified reciprocal contrasts put both original queries
+and both target images in one batch. The auxiliary loss on the normalized
+raw logits compares two images for each condition and two conditions for
+each image. A squared penalty limits excursions past 1.5 normalized logit
+units. For wrong-ID negatives, the rejection hinge activates when context
+reverses a strictly correct ordering under the base score.
 
 After the split, gradients through `H` reach composition, target-side binding,
 the context token projection, the target builder and the reasoner. Query
@@ -277,7 +287,9 @@ options. Test uses the validation selection from the
 ## Configuration and checkpoints
 
 The run saves one model and optimizer directly to `output.dir`. Validation
-publishes `best.pt` and `selected.yaml`. Its checkpoint and coefficients are
-used together on test. `last.pt` records progress for exact resume with the
+compares warmup and context checkpoints by the same checkpoint score and retains
+the earlier checkpoint on ties. `best.pt` and `selected.yaml` bind the
+winning checkpoint to its coefficients, including zero context when the warmup
+model wins. `last.pt` records progress for exact resume with the
 same source, configuration, caches and runtime. See the
 [run guide](proposed_runs.md) for commands and artifact locations.

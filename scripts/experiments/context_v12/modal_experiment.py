@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import modal
@@ -19,6 +20,10 @@ PRIOR = Path(
 )
 LOCAL_RESULTS = REPO / "runs/context-v12-l4"
 V11_TUNING = REPO / "runs/context-v11-log-tuning"
+FOLLOWUP_RESULTS = REPO / "runs/context-followup-l4"
+GEOMETRY_RESULTS = REPO / "runs/context-geometry-l4"
+LATEST_RESULTS = REPO / "runs/context-7b44-analysis"
+FOLLOWUP_FOLDER = "readout-followup"
 REMOTE = Path("/opt/pilot")
 RUNS = Path("/pilot-runs")
 TARGET_WORKSPACE = "vu181205"
@@ -83,6 +88,11 @@ image = (
         .add_local_file(HERE / "objectives.py", str(REMOTE / "objectives.py"))
         .add_local_file(HERE / "pilot.py", str(REMOTE / "pilot.py"))
         .add_local_file(HERE / "tune_v11.py", str(REMOTE / "tune_v11.py"))
+        .add_local_file(HERE / "followup.py", str(REMOTE / "followup.py"))
+        .add_local_file(
+            HERE / "geometry_followup.py", str(REMOTE / "geometry_followup.py")
+        )
+        .add_local_file(HERE / "latest_pilot.py", str(REMOTE / "latest_pilot.py"))
     )
     if modal.is_local()
     else base
@@ -107,6 +117,40 @@ def tuning_folder(lock):
 def fit_on_l4(run_id: str, phase: str, tuning: dict | None = None):
     sys.path.insert(0, str(REMOTE))
     root = RUNS / "_pilots" / run_id
+    if phase == "latest-val":
+        from latest_pilot import full_validation
+
+        latest_root = root / tuning["folder"]
+        return full_validation(
+            root / "inputs",
+            latest_root,
+            latest_root / "val/results",
+            REMOTE / "legacy",
+            runs.commit,
+        )
+    if phase in ("latest-pilot", "latest-guard"):
+        from latest_pilot import run
+
+        latest_root = root / tuning["folder"]
+        output = latest_root / "guard" if phase == "latest-guard" else latest_root
+        return run(
+            root / "inputs",
+            latest_root / "inputs",
+            output / "results",
+            REMOTE / "legacy",
+            runs.commit,
+            guard=phase == "latest-guard",
+        )
+    if phase.startswith("followup-"):
+        from followup import run
+
+        return run(
+            root / "inputs",
+            root / FOLLOWUP_FOLDER / "results",
+            REMOTE / "legacy",
+            phase.removeprefix("followup-"),
+            runs.commit,
+        )
     if phase == "v11-tune":
         from tune_v11 import fit_v11
 
@@ -125,10 +169,20 @@ def fit_on_l4(run_id: str, phase: str, tuning: dict | None = None):
 def download(remote, local):
     local.parent.mkdir(parents=True, exist_ok=True)
     temp = local.with_suffix(".part")
-    with temp.open("wb") as stream:
-        for block in runs.read_file(remote):
-            stream.write(block)
-    temp.replace(local)
+    for _ in range(2):
+        with temp.open("wb") as stream:
+            for block in runs.read_file(remote):
+                stream.write(block)
+        if local.suffix == ".pt":
+            try:
+                with zipfile.ZipFile(temp) as checkpoint:
+                    if checkpoint.testzip() is not None:
+                        continue
+            except zipfile.BadZipFile:
+                continue
+        temp.replace(local)
+        return
+    raise OSError(f"Checkpoint download checksum failed for {local.name}")
 
 
 def sync_results(root, local, weights):
@@ -136,6 +190,20 @@ def sync_results(root, local, weights):
         filename = Path(item.path).name
         if filename in weights or filename.endswith((".json", ".csv")):
             download(item.path, local / filename)
+
+
+def followup_manifest(root):
+    path = FOLLOWUP_RESULTS / "train_contrasts.json"
+    remote_path = f"{root}/train_contrasts.json"
+    expected = path.read_bytes()
+    try:
+        saved = b"".join(runs.read_file(remote_path))
+    except (FileNotFoundError, modal.exception.NotFoundError):
+        with runs.batch_upload(force=False) as batch:
+            batch.put_file(path, remote_path)
+        return
+    if saved != expected:
+        raise ValueError("The saved follow-up contrasts differ from the local manifest")
 
 
 def upload_inputs(root, phase):
@@ -190,7 +258,11 @@ def upload_inputs(root, phase):
 
 
 @app.local_entrypoint()
-def main(phase: str = "screen", run_id: str = "rcr-v12-context-aligned-20261204"):
+def main(
+    phase: str = "screen",
+    run_id: str = "rcr-v12-context-aligned-20261204",
+    latest_checkpoint: str = "",
+):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", run_id):
         raise ValueError("Invalid run ID")
     if phase not in (
@@ -199,11 +271,72 @@ def main(phase: str = "screen", run_id: str = "rcr-v12-context-aligned-20261204"
         "confirm",
         "val",
         "v11-tune",
+        "followup-screen",
+        "followup-val",
+        "followup-geometry",
+        "latest-pilot",
+        "latest-guard",
+        "latest-val",
         "upload-expand",
         "upload-val",
     ):
         raise ValueError("Unknown experiment phase")
     root = f"/_pilots/{run_id}"
+    if phase in ("latest-pilot", "latest-guard", "latest-val"):
+        if not latest_checkpoint:
+            raise ValueError("Provide the completed run checkpoint")
+        path = Path(latest_checkpoint)
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        folder = f"latest-context-{digest[:12]}"
+        latest_root = f"{root}/{folder}"
+        files = {"latest.pt": path, "latest_h.pt": LATEST_RESULTS / "latest_h.pt"}
+        if phase == "latest-val":
+            files["sparse_val.pt"] = LATEST_RESULTS / "sparse_val.pt"
+        try:
+            present = {
+                Path(item.path).name: item.size
+                for item in runs.iterdir(latest_root + "/inputs")
+            }
+        except (FileNotFoundError, modal.exception.NotFoundError):
+            present = {}
+        needed = {name: path for name, path in files.items() if name not in present}
+        for name, path in files.items():
+            if name in present and path.stat().st_size != present[name]:
+                raise ValueError(f"Audit input changed size: {name}")
+        if needed:
+            with runs.batch_upload(force=False) as batch:
+                for name, path in needed.items():
+                    batch.put_file(path, f"{latest_root}/inputs/{name}")
+        result = fit_on_l4.remote(run_id, phase, {"folder": folder})
+        if phase == "latest-guard":
+            sync_results(latest_root + "/guard", LATEST_RESULTS / "l4-guard", set())
+        elif phase == "latest-val":
+            sync_results(latest_root + "/val", LATEST_RESULTS / "l4-val", set())
+        else:
+            sync_results(latest_root, LATEST_RESULTS / "l4", set())
+        print(json.dumps(result, indent=2), flush=True)
+        return
+    if phase.startswith("followup-"):
+        followup_root = f"{root}/{FOLLOWUP_FOLDER}"
+        if phase == "followup-screen":
+            followup_manifest(followup_root)
+        result = fit_on_l4.remote(run_id, phase)
+        weights = {"val_shortlist_orders.pt"}
+        destination = FOLLOWUP_RESULTS
+        if phase == "followup-geometry":
+            followup_root += "/geometry"
+            destination = GEOMETRY_RESULTS
+        if phase in ("followup-screen", "followup-geometry"):
+            download(
+                f"{followup_root}/results/selection.json",
+                destination / "selection.json",
+            )
+            lock = json.loads((destination / "selection.json").read_text())
+            weights.update(trial["weight_file"] for trial in lock["selected"])
+        sync_results(followup_root, destination, weights)
+        print(json.dumps(result, indent=2), flush=True)
+        return
     if phase == "v11-tune":
         lock = json.loads((V11_TUNING / "locked_recipes.json").read_text())
         result = fit_on_l4.remote(run_id, phase, lock)

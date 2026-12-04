@@ -4,10 +4,16 @@ ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v12"
 BASELINE_ARCHITECTURE_VERSION = "fafa-aligned-pair-cls-v6"
 DEFAULT_TAU_BG = 0.0
 OWNERSHIP_BACKGROUND_LOGIT = 0.0
+# Historical bounded artifacts omitted these values.
+CONTEXT_SCALE_DEFAULTS = {
+    "context_center": 0.013627292588353157,
+    "context_scale": 4.114328861236572,
+}
 
 FIXED_FINE_KEYS = (
     "pooling",
     "fine_score_mode",
+    *CONTEXT_SCALE_DEFAULTS,
 )
 
 CALIBRATION_PARAMETERS = {
@@ -31,7 +37,7 @@ def selected_retrieval_values(settings: dict) -> dict:
     return {
         key: settings[key]
         for key in SELECTED_RETRIEVAL_KEYS
-        if key != "tau_bg" or key in settings
+        if key in settings or key not in ("tau_bg", *CONTEXT_SCALE_DEFAULTS)
     }
 
 

@@ -46,7 +46,8 @@ bash scripts/methods/proposed.bash test
 ```
 
 Training warms up grounding, identity retrieval and state, then enables context
-supervision in the same run. LoRA adapts CLIP text token and global embeddings
+supervision in the same run. SigLIP 2 Base/16-256 supplies scene and global
+image features. LoRA adapts the matching SigLIP 2 text tower
 according to `model.text_lora`. One identity head serves coarse retrieval and
 the partial Hungarian assignment shared by FAFA binding, coverage and context.
 

@@ -9,7 +9,7 @@ from torch import Tensor
 
 from rcr.common.detection import DetectionCache
 from rcr.common.geometry import boxes_to_scene
-from rcr.proposed.cache.scene import SceneCache
+from rcr.proposed.cache.scene import SCENE_LAYOUTS, SceneCache
 
 
 class SceneTargetBatch:
@@ -90,10 +90,10 @@ class GalleryCache:
             weights_only=True,
             mmap=True,
         )
-        if index.get("layout") == "clip-scene-v1":
+        if index.get("layout") in SCENE_LAYOUTS:
             raise ValueError(
                 "GalleryCache requires FAFA person features; "
-                "use SceneCache for standalone CLIP features"
+                "use SceneCache for standalone scene features"
             )
 
         self._scene_cache = None

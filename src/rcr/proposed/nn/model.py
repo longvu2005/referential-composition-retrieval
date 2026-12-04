@@ -175,7 +175,7 @@ class RCRModel(nn.Module):
         if type(native_input_dim) is not int or native_input_dim < 1:
             raise ValueError("native_input_dim must be a positive integer")
         self.native_input_dim = native_input_dim
-        # Scene tokens have their own context projection; globals stay in CLIP space.
+        # Grounds reference and target patches in the same model space.
         self.visual_proj = (
             nn.Identity() if input_dim == dim else nn.Linear(input_dim, dim)
         )

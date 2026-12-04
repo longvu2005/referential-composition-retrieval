@@ -11,7 +11,8 @@ import yaml
 
 from rcr.proposed import calibration, retrieve
 from rcr.proposed import train as training
-from rcr.proposed.nn.encoders import TextEncoder
+from rcr.proposed.contracts import CONTEXT_SCALE_DEFAULTS
+from rcr.proposed.nn.encoders import CLIP_MODEL, CLIP_REVISION, TextEncoder
 from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.train import _make_checkpoint
 from tests.helpers import TextBackbone, TinyCache, Tokenizer, WandbRun, _sample
@@ -19,9 +20,19 @@ from tests.helpers import TextBackbone, TinyCache, Tokenizer, WandbRun, _sample
 
 def _workflow_config():
     cfg = yaml.safe_load(Path("configs/proposed.yaml").read_text(encoding="utf-8"))
+    cfg["image_encoder"].update(
+        model=CLIP_MODEL, revision=CLIP_REVISION, scene_size=[224, 224]
+    )
+    cfg["model"]["text_model"] = CLIP_MODEL
     cfg["model"]["text_lora"]["enabled"] = False
     cfg["model"]["context_topk"] = False
-    cfg["loss"].update(context_temperature=0.1, context_rejection_weight=0.5)
+    cfg["loss"].update(
+        context_temperature=0.1,
+        context_rejection_weight=0.5,
+        context_reciprocal_weight=0.0,
+        context_range_weight=0.0,
+    )
+    cfg["train"]["fit_context_scale"] = False
     cfg["train"]["sampling"].update(semantic_redraw=True, rejection_top_m=500)
     # Preserve the linear protocol for the numerical and legacy artifact fixtures.
     cfg["retrieval"].update(
@@ -30,6 +41,7 @@ def _workflow_config():
         context_weight=0.1,
         fine_coarse_weight=0.15,
     )
+    cfg["retrieval"].update(CONTEXT_SCALE_DEFAULTS)
     cfg["evaluation"]["calibration"] = {"fine_coarse_weights": [0.15, 0.10, 0.20, 0.25]}
     return cfg
 

@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 proposed = [
-    "torch>=2.6,<3",  # Transformers loads the pinned CLIP pytorch_model.bin.
+    "torch>=2.6,<3",  # Includes support for archived CLIP weights.
     "scipy>=1.11,<2",  # Fine partial one-to-one identity assignment.
     "transformers>=4.56,<5",
     "torchvision>=0.17,<1",
@@ -32,7 +32,7 @@ proposed = [
     "setuptools>=69,<81",
     "huggingface-hub>=0.34,<1",
     "wandb>=0.18,<1",
-    "ftfy>=6.1,<7",  # Official CLIP text normalization.
+    "ftfy>=6.1,<7",  # Archived CLIP text normalization.
 ]
 # Frozen person extraction requires the pinned official FAFA runtime.
 person-encoder = [
@@ -73,7 +73,7 @@ evaluation = [
 dev = [
     "torch>=2.2,<3",  # CPU training and AMP workflows.
     "pytest>=8.0",
-    "transformers>=4.56,<5",  # Tiny native CLIP models; no pretrained downloads.
+    "transformers>=4.56,<5",  # Tiny native encoder models; no pretrained downloads.
     "scipy>=1.11,<2",  # CPU matching and cache workflows.
     "ruff>=0.6",
 ]

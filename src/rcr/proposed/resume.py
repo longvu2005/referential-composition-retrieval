@@ -59,6 +59,7 @@ class TrainingProgress:
     )
     warmup_base_sha256: str | None = None
     hard_negatives_sha256: str | None = None
+    context_calibration: dict | None = None
     history: list = field(default_factory=list)
     batches: list = field(default_factory=list)
     sampling_rng: torch.Tensor | None = None
@@ -93,7 +94,7 @@ def restore_rng(state: dict) -> None:
 def resume_signature(cfg, data, cache, device, amp) -> dict:
     """Bind numerical settings, training inputs, implementation and runtime."""
     config = deepcopy(cfg)
-    for key in ("checkpoint", "output", "wandb", "checkpointing", "clip_text_stats"):
+    for key in ("checkpoint", "output", "wandb", "checkpointing", "text_stats"):
         config.pop(key, None)
     for key in (
         "final_dir",

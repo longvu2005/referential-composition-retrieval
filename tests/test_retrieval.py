@@ -1138,7 +1138,7 @@ def test_retrieval_scores_each_shortlist_pair_once_and_stores_topm_evidence(
         output["schema_version"]
         == output["score_schema_version"]
         == SCORE_SCHEMA_VERSION
-        == 5
+        == 6
     )
     assert "score_alignment" not in output["score_config"]
     assert {"identity_scores", "state_scores", "tuning_scores"}.isdisjoint(output)

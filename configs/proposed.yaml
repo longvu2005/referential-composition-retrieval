@@ -7,7 +7,7 @@ data:
   detection_cache: cache/detections
   fafa_image_cache: cache/person-images
   fafa_query_cache: cache/person-queries
-  scene_cache: cache/scene
+  scene_cache: cache/scene-siglip2
 detector:
   model: BPJDet-S-CrowdHuman-head
   image_size: 1536
@@ -17,11 +17,11 @@ detector:
   head_iou: 0.30
   head_inside: 0.60
 image_encoder:
-  model: openai/clip-vit-base-patch32
-  revision: 3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268
+  model: google/siglip2-base-patch16-256
+  revision: 3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab
   scene_size:
-  - 224
-  - 224
+  - 256
+  - 256
 person_encoder:
   python: .venv-person-encoder/bin/python
   fafa_config: configs/person_encoder.yaml
@@ -37,7 +37,7 @@ supervision:
   head_iou: 0.30
   match_offset: 0.30
 model:
-  text_model: openai/clip-vit-base-patch32
+  text_model: google/siglip2-base-patch16-256
   text_lora:
     enabled: true
     last_layers: 2
@@ -48,7 +48,6 @@ model:
   identity_dim: 128
   fda_k: 6
   context_topk: true
-  state_dim: 512
   coarse_beta: 0.4
   num_heads: 6
   mlp_ratio: 2
@@ -60,6 +59,7 @@ model:
 train:
   epochs: 25
   context_warmup_epochs: 6  # Number of epochs before context training starts.
+  fit_context_scale: true
   batch_size: 24
   candidates: 32
   context_batch_size: 64
@@ -92,7 +92,9 @@ loss:
   coarse_temperature: 0.1
   context_weight: 1.0
   context_temperature: 0.12
-  context_rejection_weight: 1.0
+  context_rejection_weight: 0.5
+  context_reciprocal_weight: 0.25
+  context_range_weight: 0.04
   state_weight: 1.0
   state_temperature: 0.1
 retrieval:
@@ -100,7 +102,9 @@ retrieval:
   pooling: subject_mean
   fine_score_mode: bounded
   coverage_weight: 0.06
-  context_weight: 0.16
+  context_weight: 0.12
+  context_center: 0.0
+  context_scale: 1.0
   fine_coarse_weight: 0.125
   coarse_beta: 1.16
   top_m: 500

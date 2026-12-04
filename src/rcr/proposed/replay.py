@@ -10,6 +10,7 @@ import torch
 from rcr.common.io import save_results, sha256_file
 from rcr.evaluation.provenance import digest_json, runtime_metadata
 from rcr.proposed.contracts import (
+    CONTEXT_SCALE_DEFAULTS,
     DEFAULT_TAU_BG,
     OWNERSHIP_BACKGROUND_LOGIT,
     selected_retrieval_values,
@@ -20,12 +21,12 @@ from rcr.proposed.ranking import (
     rerank_topm,
     score_shortlist,
 )
-from rcr.proposed.scores import FINE_SCORE_MODES, POOLING_MODES
+from rcr.proposed.scores import FINE_SCORE_MODES, POOLING_MODES, context_scale_settings
 
 BINDING_KEYS = tuple(f"binding_{mode}" for mode in POOLING_MODES)
 # Schema-4 exports already contain the same linear Subject-pooling evidence. Keep
 # their recorded schema and provenance.
-SUPPORTED_SCORE_SCHEMAS = (4, SCORE_SCHEMA_VERSION)
+SUPPORTED_SCORE_SCHEMAS = (4, 5, SCORE_SCHEMA_VERSION)
 
 
 def _validate_settings(config: dict) -> None:
@@ -45,6 +46,7 @@ def _validate_settings(config: dict) -> None:
             raise ValueError(f"{key} must be finite and nonnegative")
     if config.get("fine_score_mode") not in FINE_SCORE_MODES:
         raise ValueError("unknown fine_score_mode")
+    context_scale_settings(config)
     tau_bg = config.get("tau_bg", DEFAULT_TAU_BG)
     if type(tau_bg) not in (int, float) or not math.isfinite(tau_bg):
         raise ValueError("tau_bg must be finite")
@@ -106,6 +108,11 @@ def validate_artifact(output: dict) -> None:
         }.items()
     ):
         raise ValueError("offline replay has an incompatible score_config")
+    if (
+        output["score_schema_version"] >= 6
+        and CONTEXT_SCALE_DEFAULTS.keys() - config.keys()
+    ):
+        raise ValueError("offline replay is missing the context logit scale")
     if type(output["state_trained"]) is not bool:
         raise ValueError("artifact must record whether the state branch is trained")
     if not isinstance(output["fine_matching"], dict) or not isinstance(
@@ -246,6 +253,7 @@ def replay_rankings(
                 config["context_weight"],
                 config["coverage_weight"],
                 config["fine_coarse_weight"],
+                **context_scale_settings(config),
             )
             for i in range(len(top))
         ],
