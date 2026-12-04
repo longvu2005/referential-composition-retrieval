@@ -67,6 +67,8 @@ def pair_inputs(samples, images, head_boxes, splits):
 
 def normalize_negative_change(text: str, original: str) -> str:
     """Canonicalize the text without judging the edit against the image."""
+    if not isinstance(text, str):
+        raise ValueError("the rewritten condition must be text")
     sentence = " ".join(text.strip().strip('`"').split()).strip('"')
     if sentence.lower().startswith(CHANGE_PREFIX):
         sentence = sentence[len(CHANGE_PREFIX) :]
@@ -76,8 +78,24 @@ def normalize_negative_change(text: str, original: str) -> str:
         raise ValueError("the rewritten condition must mention Subject 1 and Subject 2")
     change = CHANGE_PREFIX + sentence
     if change.casefold() == " ".join(original.split()).rstrip(".;:!?").casefold():
-        raise ValueError("the model returned the unchanged condition")
+        raise ValueError("the rewritten condition is unchanged")
     return change
+
+
+def validate_candidate(pair: dict, candidate: dict) -> str:
+    """Return canonical candidate text after checking its recorded fingerprint."""
+    value = normalize_negative_change(
+        candidate["negative_change"], pair["final_change"]
+    )
+    pair_id = pair["pair_id"]
+    if candidate["negative_change"] != value:
+        raise ValueError(f"{pair_id}: candidate condition is not canonical")
+    contents = {
+        key: content for key, content in candidate.items() if key != "candidate_sha256"
+    }
+    if candidate["candidate_sha256"] != digest(contents):
+        raise ValueError(f"{pair_id}: candidate fingerprint differs")
+    return value
 
 
 def write_catalog(output, pairs, *, work_dir=WORK_DIR):
@@ -103,22 +121,12 @@ def write_catalog(output, pairs, *, work_dir=WORK_DIR):
             if status in {"skip", "error"}:
                 row.update(status=status, reason=candidate["reason"])
             elif status == "candidate":
-                value = normalize_negative_change(
-                    candidate["negative_change"], pair["final_change"]
-                )
-                if candidate["negative_change"] != value:
-                    raise ValueError(f"{pair_id}: candidate condition is not canonical")
-                fingerprint = digest(
-                    {
-                        key: content
-                        for key, content in candidate.items()
-                        if key != "candidate_sha256"
-                    }
-                )
-                if candidate["candidate_sha256"] != fingerprint:
-                    raise ValueError(f"{pair_id}: candidate fingerprint differs")
+                value = validate_candidate(pair, candidate)
                 review = reviews.get(pair_id)
-                if review is None or review["candidate_sha256"] != fingerprint:
+                if (
+                    review is None
+                    or review["candidate_sha256"] != candidate["candidate_sha256"]
+                ):
                     row["status"] = "pending_review"
                 elif review["decision"] in {"accept", "reject"}:
                     row["status"] = (
@@ -129,10 +137,11 @@ def write_catalog(output, pairs, *, work_dir=WORK_DIR):
                         f"{pair_id}: review decision must be accept or reject"
                     )
                 if row["status"] == "verified":
-                    row.update(
-                        negative_change=value,
-                        source=candidate["source"],
-                    )
+                    if "negative_change" in review:
+                        value = normalize_negative_change(
+                            review["negative_change"], pair["final_change"]
+                        )
+                    row.update(negative_change=value, source=candidate["source"])
             else:
                 raise ValueError(f"{pair_id}: invalid candidate status {status!r}")
         rows.append(row)

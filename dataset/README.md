@@ -139,13 +139,15 @@ replies in `responses.jsonl`. It reports invalid output and API failures
 separately from skips. Each request has up to 1,024 output tokens including
 thinking.
 
-Review candidates for **train, val and test**. For each candidate in
-`dataset/data/work/context_pairs/candidates.jsonl`, inspect the target and
-record a decision in `dataset/data/work/context_pairs/reviewed.jsonl`. Copy
-`pair_id` and `candidate_sha256` and set `decision` to `accept` or `reject`.
-Accept when the original condition holds and the rewrite is false on the
-same target. Only accepted candidates are published as `verified` negatives.
-The original condition still comes from `samples.jsonl`.
+Review candidates for **train, val and test** with
+`python -m labelstudio.context_pairs.app`. The [review UI](../labelstudio/README.md#context-pair-review)
+shows the target and original condition, and allows corrections to the proposed
+condition before acceptance. Each decision is saved in
+`dataset/data/work/context_pairs/reviewed.jsonl` with `pair_id`,
+`candidate_sha256` and `decision`. An accepted correction also stores
+`negative_change`. Accept when the original condition holds and the rewrite is
+false on the same target. Only accepted candidates are published as `verified`
+negatives. The original condition still comes from `samples.jsonl`.
 
 For a fresh run after a completed batch, use
 `python -m tools.data.gemini_context_pairs reset`. This removes the local

@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RCR Context Pair Review</title>
+<style>
+:root {
+  --bg: #f5f5f5; --line: #d9d9d9; --text: #171717; --muted: #646b76;
+  --s1: #d03832; --s2: #1a68c4; --ok: #1f7a36; --reject: #a32822;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--text); background: var(--bg); font: 14px/1.5 system-ui, sans-serif; }
+button, input, select, textarea { font: inherit; }
+button, input, select, textarea {
+  color: inherit; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px;
+}
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: #eee; }
+button:disabled { opacity: .48; cursor: default; }
+:focus-visible { outline: 2px solid #1a68c4; outline-offset: 2px; }
+.layout { display: grid; grid-template-columns: 264px minmax(0, 1fr); min-height: 100vh; }
+aside { position: sticky; top: 0; height: 100vh; background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.sidebar-head, .filters { padding: 14px; border-bottom: 1px solid var(--line); }
+.brand { font-weight: 750; }
+h1 { font-size: 14px; margin: 2px 0 12px; color: var(--muted); font-weight: 600; }
+#summary, .note, #taskId, .secondary { color: var(--muted); }
+progress { display: block; width: 100%; height: 7px; margin-top: 8px; accent-color: #242424; }
+.filters { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.filters input, .filters select { width: 100%; min-width: 0; }
+#statusFilter, #search { grid-column: 1 / -1; }
+.task-list { overflow: auto; padding: 6px; }
+.task-list button { display: grid; grid-template-columns: 39px minmax(0,1fr) auto; gap: 6px; width: 100%; text-align: left; border-color: transparent; padding: 8px 7px; margin-bottom: 2px; font-size: 12px; }
+.task-list button[aria-current="true"] { background: #efefef; border-color: #ccc; }
+.accepted { color: var(--ok); }
+.rejected, .error { color: var(--reject); }
+.workspace { min-width: 0; }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+#taskId { font-size: 12px; overflow-wrap: anywhere; }
+main { max-width: 1540px; margin: 0 auto; padding: 16px 18px; }
+.review { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
+.card { min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.card h2, .card label { font-weight: 700; font-size: 14px; margin: 0; }
+.image-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.image-head a { margin-left: auto; color: var(--text); }
+.legend { display: inline-flex; flex-wrap: wrap; gap: 9px; font-size: 12px; font-weight: 600; }
+.s1 { color: var(--s1); }
+.s2 { color: var(--s2); }
+.image-area { display: grid; place-items: center; background: #ececec; border-radius: 6px; min-height: 230px; overflow: hidden; }
+.target { position: relative; width: fit-content; max-width: 100%; }
+.target img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(70vh, 760px); }
+.box { position: absolute; border: 2px solid currentColor; pointer-events: none; }
+.box b { position: absolute; left: -2px; top: -2px; padding: 0 3px; border-radius: 0 0 3px 0; background: #fff; font-size: 11px; }
+.original { margin: 8px 0 18px; padding: 11px; background: #f5f5f5; border-radius: 6px; overflow-wrap: anywhere; }
+textarea { display: block; width: 100%; min-height: 128px; margin-top: 7px; resize: vertical; }
+.note { margin: 8px 0 13px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.primary { background: #171717; border-color: #171717; color: #fff; }
+.primary:hover:not(:disabled) { background: #343434; }
+#message { min-height: 1.5em; margin-top: 9px; overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: 215px minmax(0,1fr); }
+  .review { grid-template-columns: minmax(0,1fr); }
+  .target img { max-height: 53vh; }
+}
+@media (max-width: 620px) {
+  .layout { display: block; }
+  aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .task-list { max-height: 158px; }
+  main { padding: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside aria-label="Review queue">
+    <div class="sidebar-head">
+      <div class="brand">RCR Annotation</div>
+      <h1>Context Pair Review</h1>
+      <div id="summary">Loading tasks…</div>
+      <progress id="progress" value="0" max="1" aria-label="Review progress"></progress>
+    </div>
+    <div class="filters">
+      <select id="statusFilter" aria-label="Review status">
+        <option value="pending">Pending</option><option value="all">All tasks</option>
+        <option value="accept">Accepted</option><option value="reject">Rejected</option>
+      </select>
+      <select id="splitFilter" aria-label="Dataset split">
+        <option value="all">All splits</option><option>train</option><option>val</option><option>test</option>
+      </select>
+      <select id="caseFilter" aria-label="Case type">
+        <option value="all">All cases</option><option>DUAL</option><option>RELATIONAL</option>
+      </select>
+      <input id="search" aria-label="Find a task" type="search" placeholder="Search # or sample ID">
+    </div>
+    <nav id="tasks" class="task-list" aria-label="Tasks"></nav>
+  </aside>
+  <div class="workspace">
+    <header class="toolbar">
+      <button id="previous" disabled>← Prev</button><button id="next" disabled>Next →</button>
+      <strong id="taskTitle">No task selected</strong><span id="taskId"></span>
+    </header>
+    <main>
+      <div id="review" class="review" hidden>
+        <section class="card" aria-labelledby="targetHeading">
+          <div class="image-head">
+            <h2 id="targetHeading">Target image</h2>
+            <span class="legend"><span class="s1">S1 · Subject 1</span><span class="s2">S2 · Subject 2</span></span>
+            <a id="fullImage" target="_blank" rel="noopener">Open full size</a>
+          </div>
+          <div id="imageArea" class="image-area"></div>
+        </section>
+        <section class="card" aria-labelledby="originalHeading">
+          <h2 id="originalHeading">Original condition</h2>
+          <div id="original" class="original"></div>
+          <label for="proposed">Proposed condition</label>
+          <textarea id="proposed" spellcheck="false"></textarea>
+          <p class="note">Accept when the original is true and the proposed condition is clearly false on this target.</p>
+          <div class="actions">
+            <button class="primary" id="accept" disabled>Accept &amp; save</button>
+            <button id="reject" disabled>Reject</button>
+            <button class="secondary" id="restore" disabled>Use Gemini suggestion</button>
+          </div>
+        </section>
+      </div>
+      <div id="message" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+</div>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const editor = byId("proposed");
+const decisions = {accept: "Accepted", reject: "Rejected"};
+const state = {tasks: [], current: null, baseline: "", busy: false, imageReady: false};
+
+function setMessage(text = "", error = false) {
+  const message = byId("message");
+  message.textContent = text;
+  message.classList.toggle("error", error);
+}
+
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+
+function filteredTasks() {
+  const status = byId("statusFilter").value;
+  const split = byId("splitFilter").value;
+  const kind = byId("caseFilter").value;
+  const query = byId("search").value.trim().toLowerCase();
+  return state.tasks.filter(task =>
+    (status === "all" || status === (task.decision || "pending")) &&
+    (split === "all" || task.split === split) &&
+    (kind === "all" || task.case_type === kind) &&
+    (!query || String(task.number) === query.replace(/^#/, "") || task.sample_id.toLowerCase().includes(query))
+  );
+}
+
+function updateControls() {
+  const visible = filteredTasks();
+  const index = visible.findIndex(item => item.pair_id === state.current?.pair_id);
+  byId("previous").disabled = state.busy || index < 1;
+  byId("next").disabled = state.busy || index + 1 >= visible.length;
+  byId("accept").disabled = byId("reject").disabled = state.busy || !state.imageReady;
+  byId("restore").disabled = state.busy || !state.current || editor.value === state.current.negative_change;
+  editor.readOnly = state.busy;
+}
+
+function renderQueue() {
+  const completed = state.tasks.filter(task => task.decision).length;
+  byId("summary").textContent = `${completed} / ${state.tasks.length} reviewed`;
+  byId("progress").max = state.tasks.length || 1;
+  byId("progress").value = completed;
+  const fragment = document.createDocumentFragment();
+  for (const task of filteredTasks()) {
+    const button = document.createElement("button");
+    button.setAttribute("aria-current", String(task.pair_id === state.current?.pair_id));
+    button.title = task.sample_id;
+    const decision = decisions[task.decision] || "Pending";
+    for (const text of [`#${task.number}`, `${task.split} · ${task.case_type}`, decision]) {
+      const span = document.createElement("span");
+      span.textContent = text;
+      if (text === decision && task.decision) span.className = decision.toLowerCase();
+      button.append(span);
+    }
+    button.addEventListener("click", () => loadTask(task));
+    fragment.append(button);
+  }
+  const list = byId("tasks");
+  list.replaceChildren(fragment);
+  if (!list.childElementCount) list.textContent = "No matching tasks";
+  updateControls();
+}
+
+function showTarget(task) {
+  const url = `/api/image?id=${encodeURIComponent(task.pair_id)}`;
+  const frame = document.createElement("div");
+  frame.className = "target";
+  const image = new Image();
+  image.alt = `Target ${task.target_image_id}`;
+  const pending = document.createElement("span");
+  pending.textContent = "Loading target…";
+  byId("imageArea").replaceChildren(pending);
+  byId("fullImage").href = url;
+  image.addEventListener("load", () => {
+    if (state.current !== task) return;
+    frame.append(image);
+    for (const [subject, boxes] of Object.entries(task.target_boxes)) {
+      const number = subject.slice(-1);
+      for (const [x, y, width, height] of boxes) {
+        const box = document.createElement("span");
+        box.className = `box s${number}`;
+        box.style.left = `${100 * x / image.naturalWidth}%`;
+        box.style.top = `${100 * y / image.naturalHeight}%`;
+        box.style.width = `${100 * width / image.naturalWidth}%`;
+        box.style.height = `${100 * height / image.naturalHeight}%`;
+        const label = document.createElement("b");
+        label.textContent = `S${number}`;
+        box.append(label);
+        frame.append(box);
+      }
+    }
+    byId("imageArea").replaceChildren(frame);
+    state.imageReady = true;
+    updateControls();
+  }, {once: true});
+  image.addEventListener("error", () => {
+    if (state.current === task) pending.textContent = "Target image unavailable. Check the image root and reload.";
+  }, {once: true});
+  image.src = url;
+}
+
+async function loadTask(item, preserveMessage = false) {
+  if (state.busy || (item && state.current?.pair_id === item.pair_id)) return;
+  if (state.current && editor.value !== state.baseline && !confirm("Discard the unsaved edit?")) return;
+  if (!preserveMessage) setMessage();
+  state.busy = true;
+  updateControls();
+  try {
+    const task = item ? await request(`/api/task?id=${encodeURIComponent(item.pair_id)}`) : null;
+    state.current = task;
+    state.imageReady = false;
+    byId("review").hidden = !task;
+    byId("taskTitle").textContent = item ? `#${item.number} · ${item.split} · ${item.case_type}` : "No task selected";
+    byId("taskId").textContent = item?.sample_id || "";
+    if (task) {
+      byId("original").textContent = task.final_change;
+      editor.value = state.baseline = task.review?.negative_change ?? task.negative_change;
+      showTarget(task);
+    }
+  } catch (error) {
+    setMessage(error.message, true);
+  } finally {
+    state.busy = false;
+    renderQueue();
+  }
+}
+
+async function save(decision) {
+  if (!state.current || !state.imageReady || state.busy) return;
+  const {pair_id, candidate_sha256} = state.current;
+  const item = state.tasks.find(task => task.pair_id === pair_id);
+  state.busy = true;
+  setMessage("Saving…");
+  updateControls();
+  try {
+    const review = await request("/api/review", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pair_id, candidate_sha256, decision, negative_change: editor.value}),
+    });
+    item.decision = decision;
+    state.current.review = review;
+    editor.value = state.baseline = review.negative_change ?? state.current.negative_change;
+    setMessage(`${decisions[decision]} and saved #${item.number}.`);
+  } catch (error) {
+    setMessage(error.message, true);
+    return;
+  } finally {
+    state.busy = false;
+    renderQueue();
+  }
+  const remaining = filteredTasks();
+  if (!remaining.includes(item)) {
+    await loadTask(remaining.find(task => task.number > item.number) || remaining[0], true);
+  }
+}
+
+function move(offset) {
+  const visible = filteredTasks();
+  const index = visible.findIndex(task => task.pair_id === state.current?.pair_id);
+  const item = visible[index + offset];
+  if (item) loadTask(item);
+}
+
+byId("previous").addEventListener("click", () => move(-1));
+byId("next").addEventListener("click", () => move(1));
+byId("accept").addEventListener("click", () => save("accept"));
+byId("reject").addEventListener("click", () => save("reject"));
+byId("restore").addEventListener("click", () => {
+  editor.value = state.current.negative_change;
+  updateControls();
+});
+editor.addEventListener("input", updateControls);
+for (const id of ["statusFilter", "splitFilter", "caseFilter", "search"]) {
+  byId(id).addEventListener("input", renderQueue);
+}
+window.addEventListener("beforeunload", event => {
+  if (state.current && editor.value !== state.baseline) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
+request("/api/tasks").then(tasks => {
+  state.tasks = tasks.map((task, index) => ({...task, number: index + 1}));
+  renderQueue();
+  const first = filteredTasks()[0];
+  if (first) loadTask(first);
+  else if (tasks.length) setMessage("All tasks reviewed. Choose All tasks to revisit a decision.");
+  else setMessage("The collected batch contains no candidates to review.");
+}).catch(error => setMessage(error.message, true));
+</script>
+</body>
+</html>
