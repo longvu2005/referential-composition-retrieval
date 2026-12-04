@@ -648,6 +648,8 @@ def confirm(data, cls, ckpt, inputs, legacy, output, persist, metadata):
     # The matched v11 control starts from the trained v11 checkpoint.
     v11 = read_checkpoint(inputs / "v11.pt")
     legacy_cls = legacy_model_cls(legacy)
+    # The legacy source imports the current contracts module in the pilot image.
+    legacy_cls.architecture_version = v11["architecture_version"]
     legacy_init = make_model(legacy_cls, v11, data.device)
     legacy_check = check_forward(data, legacy_init, rows, "old_h")
     train_h = data.rank_h(legacy_init, data.train)

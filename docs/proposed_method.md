@@ -137,16 +137,19 @@ o_ik = LN_target(W_e e_k + W_g g(box_pi(k)))  when matched(i,k)
 X = LN_inject(R + Dropout([0_CLS, 0_text, {o_ik}]))
 ```
 
-For each assigned detection `j = pi(k)`, the shared `person_proj` maps pooled
-body and observed-head features into the model space. An observed head contributes
-half the person vector. A missing head uses the projected body alone.
+For each assigned detection `j = pi(k)`, the owning Subject's FAFA query
+selects the six native body tokens with highest cosine similarity. Context
+projects and normalizes their mean. The shared `person_proj` projects a cached
+pooled head when observed. An observed head contributes half the person vector.
+A missing head uses the projected body alone.
 The matched person attends to all valid composed query keys (CLS, change text and
 Subject-person slots) with their existing membership priors. It then attends to
 all target scene patches with the learned geometry bias from its matched body box.
 
 ```text
-p_j = (person_proj(body_j) + person_proj(head_j)) / 2   if head_valid_j
-    = person_proj(body_j)                              otherwise
+b_j = LN(W_context mean(top_k_body_j))
+p_j = (b_j + person_proj(head_j)) / 2   if head_valid_j
+    = b_j                              otherwise
 d_k = LN(p_j + Dropout(Attention(p_j, R, R; query.prior)))
 v_k = LN(d_k + Dropout(Attention(d_k, scene, scene; G(box_j))))
 ```
@@ -155,10 +158,9 @@ The target builder applies its residual FFN and normalization to `v_k` before
 the evidence and box projections above. Each result returns to its assigned
 Subject-person slot. GROUP members keep separate vectors.
 
-For FDA, the owning Subject supplies the cached text-conditioned FAFA query.
-Its dot product with the mean of the top `min(model.fda_k, token_count)`
-normalized native body tokens gives the mean selected cosine score (up to FP32
-rounding). Subject pooling aggregates these scalars into binding score `B`.
+FDA uses the same token mean before the context projection. Its dot product
+with the normalized FAFA query gives the mean selected cosine score up to
+FP32 rounding. Subject pooling aggregates these scalars into binding score `B`.
 The default `model.fda_k` is 6.
 
 During the first `train.context_warmup_epochs` epochs, `grounding.binding` and
@@ -234,78 +236,43 @@ for any target with a match.
 
 ## Objective and ranking
 
-The shared linear scorer combines native FAFA binding `B` with `subject_mean`
-pooling, matching coverage `C`, and raw context `H`.
+The bounded scorer uses native FAFA binding `B`, matching coverage `C` and the
+context reasoner's raw output `H`.
 
 ```text
-D(t) = model.binding_scale * B(t) + a_train * C(t)
-S(t) = (stopgrad(D(t)) + b_train * H(t)) / tau_c
-pair_loss(p, n) = softplus(S(n) - S(p))
-L_ctx = L_sem + rho_effective * L_rej
+S0(t) = z(B(t) + 0.06 C(t)) + 0.125 z(coarse(t))
+R(t)  = 0.16 tanh((H(t) - 0.013627292588353157) / 4.114328861236572)
+R(t)  = 0 when C(t) = 0
+S(t)  = S0(t) + R(t)
+pair_loss(p, n) = softplus((S(n) - S(p)) / 0.12)
 ```
 
-The semantic loss averages selected pairs within each query, then averages
-queries with at least one eligible pair. Each sampled Full Positive `p` pairs
-with one reviewed negative `n` containing all required identities. Both images
-must have positive predicted coverage. The pair uses the model's predicted
-query membership and target assignments for `B`, `C` and `H`.
+Both z-scores use population standard deviation on the same finite coarse
+Top-500. Validation applies the configured acceptance threshold (−2 in
+`configs/proposed.yaml`) in every phase. Warmup validation sets `R=0`.
+Coarse order breaks ties and supplies the gallery tail after the shortlist.
 
-The miner saves `D` at the start of context training. For each positive, draw
-one same-ID negative uniformly. If the cached `D(n)` is below `D(p)`, draw once
-more and use that sample. When the first draw ties or beats the positive,
-use the first draw. If a fraction `r` of a positive's pool ties or beats it,
-this sampler assigns those negatives probability `1 - (1 - r)^2` in total.
-Set `train.sampling.semantic_redraw=false` to sample uniformly from the same pool.
+At the start of the context phase, the miner computes and stores `S0` before
+selecting a candidate pool. It refreshes `S` over the retained candidates each
+epoch. It prioritizes negatives by potential AP impact, score margin and the
+range the residual can change. The sampler reserves slots for reviewed
+different-condition negatives from original queries and for candidate diversity.
+Covered same-ID negatives and covered wrong-ID negatives both use the deployed
+score in the pairwise loss. The loss averages pairs within each active query,
+then averages active queries. `loss.context_rejection_weight` weights wrong-ID
+pairs in that reduction.
 
-The rejection objective is a hinge. Draw one wrong-ID negative `n` per
-query from the frozen coarse shortlist. For each sampled Full Positive `p`,
-the hinge uses pairs with `C > 0` for both images.
+After the split, gradients through `H` reach composition, target-side binding,
+the context token projection, the target builder and the reasoner. Query
+membership, target assignment and the frozen shortlist score are detached.
+The GPU path gathers matched native tokens and loads scenes in chunks. Activation
+checkpointing recomputes the neural context path during backpropagation.
+See [GPU performance](gpu_performance.md) for profiling and runtime settings.
 
-```text
-D(t) = model.binding_scale * B(t) + a_train * C(t)
-delta_0 = stopgrad(D(p) - D(n))
-residual = b_train * (H(n) - H(p))
-pair_loss = relu(residual - max(delta_0, 0)) / tau_c
-```
-
-For a positive base margin, context is penalized only when it makes the wrong-ID
-image overtake the Full Positive. For a nonpositive base margin, context is
-penalized only when it widens the wrong-ID lead; narrowing that lead has zero
-loss even if the Full Positive still ranks below it. The whole base margin is
-detached, so this term trains only the context contribution. The scorer's
-`context_contribution` already includes `b_train`; temperature is applied once.
-
-The rejection reduction averages all valid pairs
-within each query, including zero hinges, then averages queries with at least one
-valid pair, including queries with zero loss. Invalid values are masked before
-score differences. A batch without valid pairs returns a differentiable zero.
-`loss.context_rejection_weight` multiplies the reduced rejection loss when active.
-Membership, assignment, `B` and `C` are detached in the context loss.
-After the split, gradients through `H` reach the reasoner, composition,
-target-side binding and the target builder. The matching base stays fixed.
-
-The context objective is weighted by `loss.context_weight` and uses
-`loss.context_temperature` for `tau_c`. Training takes `a_train` from
-`retrieval.coverage_weight` and `b_train` from `retrieval.context_weight`.
-Validation selects `(a,b,eta)` from `evaluation.calibration` while the training
-loss keeps its configured coefficients.
-
-The hinge loss reuses the forward's `B`, `C` and weighted `H` in FP32 and uses
-fixed-shape tensor operations with deferred numerical checks. It introduces no
-device scalar reads, dynamic boolean indexing or extra scorer/cache calls.
-The GPU input path keeps sparse eligible rows from `context_layout`, chunked
-`SceneTargetBatch` scene loads and assignment-based `NativeTargetBatch.load_matched`
-FAFA loads. FDA reads native body tokens. Context gathers pooled person features
-with the same assignment.
-Matching and cache I/O run once per chunk. During backpropagation, activation
-checkpointing recomputes the neural context path. See
-[GPU performance](gpu_performance.md) for profiling and runtime settings.
-
-Validation collects raw `H` before multiplying by `b`. The Top-M fusion scorer
-calibrates `(a,b,eta)` and selects the checkpoint. The rest of the gallery keeps
-its coarse order. Calibrated coefficients serve retrieval, and the losses use
-`a_train,b_train` from the training config. Test uses the validation selection
-under the [benchmark protocol](benchmark_protocol.md).
+Validation and offline replay use the same bounded score and coefficients.
+Historical linear artifacts retain their recorded scorer and calibration
+options. Test uses the validation selection from the
+[benchmark protocol](benchmark_protocol.md).
 
 ## Configuration and checkpoints
 

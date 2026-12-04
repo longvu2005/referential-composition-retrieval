@@ -752,7 +752,7 @@ def test_pair_condition_is_cached_per_query():
     assert len(calls) == 1
 
 
-def _person_token_case():
+def _person_token_case(*, context_topk=False):
     torch.manual_seed(37)
     model = RCRModel(
         dim=8,
@@ -761,6 +761,7 @@ def _person_token_case():
         body_head=True,
         person_input_dim=17,
         native_input_dim=5,
+        context_topk=context_topk,
         fine_matching={"identity_threshold": -1.0},
     ).eval()
     persons = torch.cat(
@@ -802,8 +803,11 @@ def _person_token_case():
 
 
 @pytest.mark.parametrize("length", [1, 4, 6, 11])
-def test_native_topk_scores_fda_and_pooled_views_drive_target_context(length):
-    model, query, target = _person_token_case()
+@pytest.mark.parametrize("context_topk", [False, True])
+def test_native_topk_scores_fda_and_pooled_views_drive_target_context(
+    length, context_topk
+):
+    model, query, target = _person_token_case(context_topk=context_topk)
     native = torch.randn(1, 3, length, 5, requires_grad=True)
     target["fafa_targets"] = native
     target["persons"] = target["persons"][:, [2, 0, 1]]
@@ -821,10 +825,15 @@ def test_native_topk_scores_fda_and_pooled_views_drive_target_context(length):
         j = int(result["matched_indices"][0, i])
         q = torch.nn.functional.normalize(query.fafa[0, owner, i], dim=0)
         tokens = torch.nn.functional.normalize(native[0, j].detach(), dim=-1)
-        values = (tokens @ q).topk(min(model.fda_k, length)).values
+        values, chosen = (tokens @ q).topk(min(model.fda_k, length))
         fda[0, owner, i] = values.mean()  # Original mean of top-k cosines.
         person = target["persons"][0, j]
-        body = model.person_proj(person[:8])
+        if context_topk:
+            body = model.context_token_norm(
+                model.context_token_output(tokens[chosen].mean(0))
+            )
+        else:
+            body = model.person_proj(person[:8])
         if person[-1]:
             body = (body + model.person_proj(person[8:16])) / 2
         expected_persons.append(body)
@@ -834,10 +843,17 @@ def test_native_topk_scores_fda_and_pooled_views_drive_target_context(length):
     perturbed = model.score_target(
         query, **{**target, "fafa_targets": -native}, return_details=True
     )
-    torch.testing.assert_close(perturbed["context"], result["context"], rtol=0, atol=0)
+    if context_topk:
+        assert not torch.allclose(perturbed["context"], result["context"])
+    else:
+        torch.testing.assert_close(
+            perturbed["context"], result["context"], rtol=0, atol=0
+        )
     assert not torch.allclose(perturbed["binding"], result["binding"])
     result["context"].sum().backward()
     assert model.reasoning_binding.ref_attn.in_proj_weight.grad.abs().sum() > 0
+    if context_topk:
+        assert model.context_token_output.weight.grad.abs().sum() > 0
     assert native.grad is None
 
 
@@ -916,7 +932,22 @@ def test_configured_grid_matches_official_replay_with_fixed_tail(
     saved_pipeline, monkeypatch
 ):
     cfg, data, _ = saved_pipeline
-    grid = load_config("configs/proposed.yaml")["evaluation"]["calibration"]
+    grid = {
+        "coverage_weights": [0.045, 0.0, 0.02, 0.04, 0.06, 0.08, 0.09, 0.12],
+        "context_weights": [
+            0.02375,
+            0.0,
+            0.0025,
+            0.005,
+            0.01,
+            0.0125,
+            0.015,
+            0.02,
+            0.04,
+            0.1,
+        ],
+        "fine_coarse_weights": [0.10625, 0.0875, 0.1, 0.125, 0.1375, 0.15, 0.175],
+    }
     cfg["evaluation"]["calibration"] = grid
     cfg["retrieval"]["top_m"] = 3
     cache = retrieve.GalleryCache()
@@ -1194,11 +1225,13 @@ def test_replay_rejects_settings_that_change_the_shortlist(tiny_ranker):
     assert torch.equal(unchanged["rankings"], source["rankings"])
 
 
-def test_supplied_offline_grid_matches_training_validation():
-    grid = load_config("configs/proposed.yaml")["evaluation"]["calibration"]
+def test_default_bounded_config_uses_fixed_coefficients():
+    cfg = load_config("configs/proposed.yaml")
     offline = load_config("configs/calibration.yaml")
     _, _, _, offline_grid = calibration._read_settings(offline)
-    assert offline_grid == grid
+    assert cfg["retrieval"]["fine_score_mode"] == "bounded"
+    assert not cfg["evaluation"].get("calibration")
+    assert not any(offline_grid.values())
 
 
 def test_offline_calibration_selects_and_freezes_without_checkpoint_or_caches(

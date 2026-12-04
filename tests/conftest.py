@@ -20,9 +20,15 @@ from tests.helpers import TextBackbone, TinyCache, Tokenizer, WandbRun, _sample
 def _workflow_config():
     cfg = yaml.safe_load(Path("configs/proposed.yaml").read_text(encoding="utf-8"))
     cfg["model"]["text_lora"]["enabled"] = False
-    # Controlled coefficients used by the numerical workflow fixtures.
+    cfg["model"]["context_topk"] = False
+    cfg["loss"].update(context_temperature=0.1, context_rejection_weight=0.5)
+    cfg["train"]["sampling"].update(semantic_redraw=True, rejection_top_m=500)
+    # Preserve the linear protocol for the numerical and legacy artifact fixtures.
     cfg["retrieval"].update(
-        coverage_weight=0.04, context_weight=0.1, fine_coarse_weight=0.15
+        fine_score_mode="linear",
+        coverage_weight=0.04,
+        context_weight=0.1,
+        fine_coarse_weight=0.15,
     )
     cfg["evaluation"]["calibration"] = {"fine_coarse_weights": [0.15, 0.10, 0.20, 0.25]}
     return cfg

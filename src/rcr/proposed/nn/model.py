@@ -147,6 +147,7 @@ class RCRModel(nn.Module):
         fda_k: int = 6,
         shared_binding: bool = False,
         body_head: bool = False,
+        context_topk: bool = False,
         *,
         native_input_dim: int,
     ) -> None:
@@ -154,6 +155,9 @@ class RCRModel(nn.Module):
         input_dim = dim if input_dim is None else input_dim
         person_input_dim = input_dim if person_input_dim is None else person_input_dim
         self.body_head = body_head
+        if type(context_topk) is not bool:
+            raise ValueError("model.context_topk must be a boolean")
+        self.context_topk = context_topk
         if body_head:
             if person_input_dim < 3 or person_input_dim % 2 == 0:
                 raise ValueError("expected packed body, head and head-valid feature")
@@ -201,6 +205,9 @@ class RCRModel(nn.Module):
         self.target_builder = TargetPersonBuilder(dim, mlp_ratio, dropout)
         self.reasoner = FineReasoner(dim, num_heads, mlp_ratio, dropout)
         self.null_person = nn.Parameter(torch.zeros(dim))
+        if self.context_topk:
+            self.context_token_output = nn.Linear(native_input_dim, dim, bias=False)
+            self.context_token_norm = nn.LayerNorm(dim)
 
     @property
     def binding_scale(self) -> Tensor:
@@ -225,13 +232,17 @@ class RCRModel(nn.Module):
         for name in self.matching_base_modules:
             self.get_submodule(name).requires_grad_(False)
 
-    def encode_persons(self, persons: Tensor):
+    def encode_persons(self, persons: Tensor, *, target_context=False):
         """Project body/head once for person semantics and cross-image identity."""
         if not self.body_head:
             semantic = self.person_proj(persons)
             return semantic, self.identity_head(semantic)
         body, head, valid = self._project_views(persons)
-        semantic = torch.where(valid.bool(), (body + head) * 0.5, body)
+        semantic = (
+            torch.cat((head, valid.to(head.dtype)), -1)
+            if target_context and self.context_topk
+            else torch.where(valid.bool(), (body + head) * 0.5, body)
+        )
         return semantic, self._view_identity(body, head, valid)
 
     def _view_identity(self, body, head, valid):
@@ -454,24 +465,31 @@ class RCRModel(nn.Module):
         boxes: Tensor,
         patch_hw: tuple[int, int],
         person_mask: Tensor | None = None,
+        *,
+        fafa_targets: Tensor | NativeTargetBatch | None = None,
     ) -> tuple[Tensor, PersonMatching]:
-        """Score context from pooled person features on the predicted assignment."""
+        """Score context on the predicted assignment."""
         semantic, boxes, matching = self._encode_context_target(
             query, persons, boxes, person_mask
         )
+        body = None
+        if self.context_topk:
+            _, body = self.fafa_evidence(
+                query, fafa_targets, matching, return_body=True
+            )
         return self.score_aligned_context(
-            query, scene, semantic, boxes, matching.indices, patch_hw
+            query, scene, semantic, boxes, matching.indices, patch_hw, body=body
         ), matching
 
     def _encode_context_target(self, query, persons, boxes, person_mask):
         if person_mask is not None:
             persons = persons.masked_fill(~person_mask[..., None], 0)
             boxes = boxes.masked_fill(~person_mask[..., None], 0)
-        semantic, identity = self.encode_persons(persons)
+        semantic, identity = self.encode_persons(persons, target_context=True)
         matching = self.match_target(query, identity, boxes, person_mask)
         return semantic, boxes, matching
 
-    def fafa_evidence(self, query, targets, matching):
+    def fafa_evidence(self, query, targets, matching, *, return_body=False):
         if query.fafa is None:
             raise ValueError("fine retrieval requires native FAFA query features")
         return fafa_binding_scores(
@@ -480,6 +498,7 @@ class RCRModel(nn.Module):
             matching=matching,
             k=self.fda_k,
             return_poolings=True,
+            return_body=return_body,
             missing_penalty=self.fine_matching["missing_penalty"],
         )
 
@@ -511,12 +530,21 @@ class RCRModel(nn.Module):
         patch_hw,
         *,
         layout=None,
+        body=None,
     ):
         """Score a condition on a fixed person assignment."""
         selected = query.subjects[..., None] & (query.membership > 0)
         matched = selected & (indices >= 0)[:, None]
         boxes = gather_matched(boxes, indices)
         semantic = gather_matched(semantic, indices)
+        if self.context_topk:
+            if body is None:
+                raise ValueError("top-k context requires aligned FAFA body evidence")
+            person = self.context_token_norm(self.context_token_output(body))
+            if self.body_head:
+                head, head_valid = semantic[..., :-1], semantic[..., -1:].bool()
+                person = torch.where(head_valid, (person + head) * 0.5, person)
+            semantic = person.masked_fill(~(indices >= 0)[..., None], 0)
         scene = self.visual_proj(scene)
         reference, mask, prior = query.reference, query.mask, query.prior
         if layout is not None:
@@ -587,10 +615,16 @@ class RCRModel(nn.Module):
         semantic, boxes, matching = self._encode_context_target(
             query, persons, boxes, person_mask
         )
-        poolings = self.fafa_evidence(query, fafa_targets, matching)
+        body = None
+        if compute_context and self.context_topk:
+            poolings, body = self.fafa_evidence(
+                query, fafa_targets, matching, return_body=True
+            )
+        else:
+            poolings = self.fafa_evidence(query, fafa_targets, matching)
         context = (
             self.score_aligned_context(
-                query, scene, semantic, boxes, matching.indices, patch_hw
+                query, scene, semantic, boxes, matching.indices, patch_hw, body=body
             )
             if compute_context
             else torch.zeros_like(matching.coverage)

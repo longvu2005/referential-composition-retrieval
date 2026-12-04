@@ -74,6 +74,7 @@ def analyze(folder, split):
         return np.array([float(item[value]) for item in systems[name]])
 
     averages = np.stack([column(k, "full_ap") for k in finalists]).mean(0)
+    average_r1 = np.stack([column(k, "full_r1") for k in finalists]).mean(0)
     estimates, flips = [], []
     for name in [*finalists, "v12_mean_across_seeds"]:
         ap = column(name, "full_ap") if name in systems else averages
@@ -105,6 +106,24 @@ def analyze(folder, split):
                         delta=value,
                         ci_low=low,
                         ci_high=high,
+                    )
+                )
+            if name not in systems and control in (
+                "v11_bounded",
+                "v12_archived",
+                "v12_same_recipe_untrained",
+            ):
+                r1_point, r1_bounds = paired_intervals(
+                    average_r1 - column(control, "full_r1"), case, album, weights
+                )
+                estimates.append(
+                    dict(
+                        system=name,
+                        control=control,
+                        metric="full_r1",
+                        delta=r1_point[0],
+                        ci_low=r1_bounds[0, 0],
+                        ci_high=r1_bounds[1, 0],
                     )
                 )
             if name in systems:

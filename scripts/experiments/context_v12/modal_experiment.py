@@ -1,5 +1,6 @@
 """Run the v12 context experiment on the existing user Modal workspace."""
 
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ PRIOR = Path(
     )
 )
 LOCAL_RESULTS = REPO / "runs/context-v12-l4"
+V11_TUNING = REPO / "runs/context-v11-log-tuning"
 REMOTE = Path("/opt/pilot")
 RUNS = Path("/pilot-runs")
 TARGET_WORKSPACE = "vu181205"
@@ -80,10 +82,16 @@ image = (
         .add_local_file(PRIOR / "train_pilot.py", str(REMOTE / "train_pilot.py"))
         .add_local_file(HERE / "objectives.py", str(REMOTE / "objectives.py"))
         .add_local_file(HERE / "pilot.py", str(REMOTE / "pilot.py"))
+        .add_local_file(HERE / "tune_v11.py", str(REMOTE / "tune_v11.py"))
     )
     if modal.is_local()
     else base
 )
+
+
+def tuning_folder(lock):
+    digest = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()
+    return f"v11-log-tuning-{digest[:12]}"
 
 
 @app.function(
@@ -96,11 +104,21 @@ image = (
     max_containers=1,
     volumes={str(RUNS): runs},
 )
-def fit_on_l4(run_id: str, phase: str):
+def fit_on_l4(run_id: str, phase: str, tuning: dict | None = None):
     sys.path.insert(0, str(REMOTE))
+    root = RUNS / "_pilots" / run_id
+    if phase == "v11-tune":
+        from tune_v11 import fit_v11
+
+        return fit_v11(
+            root / "inputs",
+            root / tuning_folder(tuning) / "results",
+            REMOTE / "legacy",
+            tuning,
+            runs.commit,
+        )
     from pilot import run
 
-    root = RUNS / "_pilots" / run_id
     return run(root / "inputs", root / "results", REMOTE / "legacy", phase, runs.commit)
 
 
@@ -180,11 +198,19 @@ def main(phase: str = "screen", run_id: str = "rcr-v12-context-aligned-20261204"
         "expand",
         "confirm",
         "val",
+        "v11-tune",
         "upload-expand",
         "upload-val",
     ):
         raise ValueError("Unknown experiment phase")
     root = f"/_pilots/{run_id}"
+    if phase == "v11-tune":
+        lock = json.loads((V11_TUNING / "locked_recipes.json").read_text())
+        result = fit_on_l4.remote(run_id, phase, lock)
+        weights = {entry["weight_file"] for entry in result["selected"].values()}
+        sync_results(f"{root}/{tuning_folder(lock)}", V11_TUNING, weights)
+        print(json.dumps(result["runtime"], indent=2), flush=True)
+        return
     if phase.startswith("upload-"):
         upload_inputs(root, phase.removeprefix("upload-"))
         print(f"Inputs are ready in {TARGET_WORKSPACE}/main", flush=True)

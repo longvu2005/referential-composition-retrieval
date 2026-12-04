@@ -13,15 +13,18 @@ from torch import Tensor, nn
 from tqdm import tqdm
 
 from rcr.common.data import inference_samples
-from rcr.common.runtime import evaluating
+from rcr.common.runtime import derived_generator, evaluating
 from rcr.common.tensor_checks import check_tensor, checked, cpu_tensors
 from rcr.proposed.contracts import DEFAULT_TAU_BG, OWNERSHIP_BACKGROUND_LOGIT
 from rcr.proposed.matching import PersonMatching
 from rcr.proposed.scores import (
+    BOUNDED_SCORE_MODE,
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
     FINE_SCORE_MODE,
+    FINE_SCORE_MODES,
     POOLING_MODES,
+    bounded_context,
     combine_scores,
     identity_scores_batched,
     linear_score_components,
@@ -252,6 +255,42 @@ def fuse_fine_coarse_scores(
     return fused
 
 
+def score_shortlist(
+    binding,
+    context,
+    coverage,
+    coarse,
+    binding_scale,
+    fine_score_mode,
+    context_weight,
+    coverage_weight,
+    fine_coarse_weight,
+):
+    """Score the full finite Top-M before any training or ranking selection."""
+    bounded = fine_score_mode == BOUNDED_SCORE_MODE
+    components = fine_score_components(
+        binding,
+        context,
+        coverage,
+        binding_scale,
+        FINE_SCORE_MODE if bounded else fine_score_mode,
+        0.0 if bounded else context_weight,
+        coverage_weight,
+    )
+    if not bounded:
+        return components, fuse_fine_coarse_scores(
+            components["fine_scores"], coarse, fine_coarse_weight
+        )
+    support = coarse.isfinite()
+    fine = normalize_fusion_scores(components["fine_scores"], support)
+    base = fine
+    if fine_coarse_weight:
+        base = base + fine_coarse_weight * normalize_fusion_scores(coarse, support)
+    residual = bounded_context(context, coverage, context_weight)
+    components.update(fine_scores=fine + residual, context_contribution=residual)
+    return components, base + residual
+
+
 def rerank_topm(order: Tensor, top_indices: Tensor, scores: Tensor) -> Tensor:
     """Stable shortlist sort; ties retain Coarse order, tail is unchanged."""
     ranked = top_indices[torch.argsort(scores, descending=True, stable=True)]
@@ -359,7 +398,7 @@ def retrieval_settings(cfg: dict, default_beta: float) -> dict:
         )
     ):
         raise ValueError("retrieval weights must be finite and nonnegative")
-    if settings["fine_score_mode"] != FINE_SCORE_MODE:
+    if settings["fine_score_mode"] not in FINE_SCORE_MODES:
         raise ValueError(f"unknown fine_score_mode: {settings['fine_score_mode']!r}")
     if settings["pooling"] not in POOLING_MODES:
         raise ValueError(f"unknown FAFA pooling: {settings['pooling']!r}")
@@ -538,7 +577,12 @@ def _score_packed_targets(
     packed, boxes, mask = prepared
     positions = packed.positions.to(device, non_blocking=True)
     persons = packed.values.to(device, non_blocking=True).float()
-    semantic, identities = model.encode_persons(persons)
+    topk = compute_context and getattr(model, "context_topk", False)
+    semantic, identities = (
+        model.encode_persons(persons, target_context=True)
+        if topk
+        else model.encode_persons(persons)
+    )
 
     def unpack(values):
         output = values.new_zeros((mask.numel(), values.shape[-1]))
@@ -600,7 +644,14 @@ def _score_packed_targets(
             indices_cpu.index_select(0, rows),
         )
     native = NativeTargetBatch(cache, targets[rows], mask.shape[1])
-    poolings = model.fafa_evidence(chosen, native, chosen_matching)
+    context_options = {}
+    if topk:
+        poolings, body = model.fafa_evidence(
+            chosen, native, chosen_matching, return_body=True
+        )
+        context_options["body"] = body
+    else:
+        poolings = model.fafa_evidence(chosen, native, chosen_matching)
     for mode, values in poolings.items():
         components[f"binding_{mode}"].index_copy_(0, selected, values)
     if compute_context:
@@ -615,6 +666,7 @@ def _score_packed_targets(
             chosen_matching.indices,
             cache.patch_hw,
             layout=state.layout,
+            **context_options,
         )
         components["context"].index_copy_(0, selected, context)
     return components
@@ -647,6 +699,7 @@ def retrieve_rankings(
     gpu_cache_mib: int = 512,
     prefetch_batches: int = 1,
     tau_bg: float = DEFAULT_TAU_BG,
+    compute_context: bool = True,
 ) -> dict[str, Any]:
     """Rank the gallery once for every query.
 
@@ -796,6 +849,7 @@ def retrieve_rankings(
                     pooling,
                     context_weight,
                     coverage_weight,
+                    compute_context=compute_context,
                     prefetch_batches=prefetch_batches,
                     return_cpu=True,
                 )
@@ -806,17 +860,16 @@ def retrieve_rankings(
                     "context": evidence["context"],
                     "coverage": evidence["coverage"],
                 }
-                scored = fine_score_components(
+                scored, fused = score_shortlist(
                     **raw,
+                    coarse=coarse[top],
                     binding_scale=binding_scale,
                     fine_score_mode=fine_score_mode,
                     context_weight=context_weight,
                     coverage_weight=coverage_weight,
+                    fine_coarse_weight=fine_coarse_weight,
                 )
                 fine = rerank_topm(order, top, scored["fine_scores"]).to(torch.int32)
-                fused = fuse_fine_coarse_scores(
-                    scored["fine_scores"], coarse[top], fine_coarse_weight
-                )
                 rows[sample_index] = {
                     **scored,
                     **evidence,
@@ -858,6 +911,75 @@ def retrieve_rankings(
     return output
 
 
+def _bounded_mining_pool(
+    full,
+    semantic,
+    forbidden,
+    natural,
+    partial,
+    names,
+    base,
+    coverage,
+    generator,
+):
+    order = base.argsort(descending=True, stable=True)
+    ranks = order.argsort()
+    positives = [i for i, name in enumerate(names) if name in full]
+    covered = (base.isfinite() & (coverage > 0)).nonzero().flatten().tolist()
+    eligible = [i for i in covered if names[i] in full]
+    if not eligible:
+        return dict(
+            base_scores={},
+            base_ranks={},
+            width=len(names),
+            positive_ranks=[],
+            positives=[],
+            semantic=[],
+            rejection=[],
+            natural=[],
+            guard=[],
+        )
+    margin = (base[:, None] - base[eligible][None]).abs().amin(1)
+
+    def retain(pool, top, close, required=()):
+        head = sorted(pool, key=lambda i: int(ranks[i]))[:top]
+        near = sorted(pool, key=lambda i: float(margin[i]))[:close]
+        kept = set(head + near + list(required))
+        remaining = [i for i in pool if i not in kept]
+        shuffle = torch.randperm(len(remaining), generator=generator)[:10].tolist()
+        return sorted(kept | {remaining[j] for j in shuffle})
+
+    same = [i for i in covered if names[i] in semantic]
+    contrast = [i for i in same if names[i] in natural]
+    wrong = [i for i in covered if names[i] not in forbidden]
+    guard = [i for i in wrong if names[i] in partial or coverage[i] >= 0.8]
+    same = retain(same, 26, 18, contrast)
+    wrong = retain(wrong, 16, 12, sorted(guard, key=lambda i: int(ranks[i]))[:4])
+    used = sorted(eligible + same + wrong)
+    return dict(
+        base_scores={names[i]: float(base[i]) for i in used},
+        base_ranks={names[i]: int(ranks[i]) for i in used},
+        width=len(names),
+        positive_ranks=[int(ranks[i]) for i in positives],
+        positives=[names[i] for i in eligible],
+        semantic=[names[i] for i in same],
+        rejection=[names[i] for i in wrong],
+        natural=[names[i] for i in contrast],
+        guard=[names[i] for i in wrong if i in guard],
+    )
+
+
+def _refresh_bounded_pool(pool, score_targets, gallery_by_id, image_indices, weight):
+    base_scores = pool["base_scores"]
+    if not base_scores:
+        return {**pool, "scores": {}}
+    targets = image_indices[[gallery_by_id[name] for name in base_scores]]
+    evidence = score_targets(targets, compute_context=True)
+    residual = bounded_context(evidence["context"], evidence["coverage"], weight)
+    scores = torch.tensor(list(base_scores.values()), dtype=torch.float32) + residual
+    return {**pool, "scores": dict(zip(base_scores, scores.tolist(), strict=True))}
+
+
 @torch.inference_mode()
 def mine_hard_negatives(
     samples,
@@ -873,6 +995,9 @@ def mine_hard_negatives(
     reviewed_candidates=None,
     query_batch_size=1,
     text_cache=None,
+    previous_pools=None,
+    natural_negatives=None,
+    seed=0,
 ):
     """Score train pairs once and save wrong-ID candidates from the coarse Top-M."""
     from rcr.proposed.nn.encoders import QueryTextCache, encode_query_text
@@ -882,6 +1007,8 @@ def mine_hard_negatives(
     if type(query_batch_size) is not int or query_batch_size < 1:
         raise ValueError("mining_batch_size must be a positive integer")
     settings = retrieval_settings(retrieval, model.coarse_beta)
+    bounded = settings["fine_score_mode"] == BOUNDED_SCORE_MODE
+    include_coarse = previous_pools is None if bounded else bool(rejection_top_m)
     gallery_ids, gallery_by_id, image_indices = _gallery_scope(
         cache, index.gallery, samples, "mining"
     )
@@ -899,7 +1026,7 @@ def mine_hard_negatives(
         evaluating(model, text_encoder),
         tqdm(total=len(samples), desc="prepare train negatives") as progress,
     ):
-        if rejection_top_m:
+        if include_coarse:
             gallery_identity, gallery_state = _encode_gallery(
                 cache,
                 model,
@@ -935,7 +1062,7 @@ def mine_hard_negatives(
                     },
                 )
                 host_coarse = {}
-                if rejection_top_m:
+                if include_coarse:
                     host_coarse["identity"] = _coarse_scores_chunked(
                         queries.identity,
                         queries.logits,
@@ -964,6 +1091,73 @@ def mine_hard_negatives(
                     if reviewed_candidates is not None:
                         reviewed = reviewed_candidates.get(sample_id, ())
                         eligible = [i for i in same_id if i in reviewed]
+                    if bounded:
+                        current_query = queries.select(n)
+
+                        def score_targets(
+                            targets, *, compute_context, query=current_query
+                        ):
+                            return _score_target_components(
+                                query,
+                                cache,
+                                model,
+                                device,
+                                targets,
+                                settings["fine_batch_size"],
+                                settings["pooling"],
+                                settings["context_weight"] if compute_context else 0.0,
+                                settings["coverage_weight"],
+                                compute_context=compute_context,
+                                prefetch_batches=settings["prefetch_batches"],
+                                return_cpu=True,
+                            )
+
+                        if previous_pools is not None:
+                            pool = previous_pools[sample_id]
+                        else:
+                            query_index = gallery_by_id[row["query_image_id"]]
+                            state = host_coarse.get("state")
+                            coarse = combine_scores(
+                                host_coarse["identity"][n],
+                                None if state is None else state[n],
+                                beta=beta,
+                                exclude_index=query_index,
+                            )
+                            top = coarse.argsort(descending=True, stable=True)
+                            top = top[top != query_index][: settings["top_m"]]
+                            evidence = score_targets(
+                                image_indices[top], compute_context=False
+                            )
+                            _, base = score_shortlist(
+                                evidence[f"binding_{settings['pooling']}"],
+                                evidence["context"],
+                                evidence["coverage"],
+                                coarse[top],
+                                binding_scale,
+                                BOUNDED_SCORE_MODE,
+                                0.0,
+                                settings["coverage_weight"],
+                                settings["fine_coarse_weight"],
+                            )
+                            pool = _bounded_mining_pool(
+                                set(positives),
+                                set(eligible),
+                                forbidden.union(same_id),
+                                (natural_negatives or {}).get(sample_id, ()),
+                                index.partial.get(sample_id, {}),
+                                [gallery_ids[i] for i in top.tolist()],
+                                base,
+                                evidence["coverage"],
+                                derived_generator(seed, f"context-pool:{sample_id}"),
+                            )
+                        pools[sample_id] = _refresh_bounded_pool(
+                            pool,
+                            score_targets,
+                            gallery_by_id,
+                            image_indices,
+                            settings["context_weight"],
+                        )
+                        continue
                     scores = {}
                     if positives and eligible:
                         targets = positives + eligible

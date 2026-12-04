@@ -135,6 +135,7 @@ def prepare_visual_batch(
     identity_sampling=None,
     hard_identity_image_ids=None,
     semantic_pairs=None,
+    context_base=None,
     load_weak_grounding: bool = True,
     fafa_pooling: str | None = None,
     defer_native_targets: bool = False,
@@ -432,10 +433,20 @@ def prepare_visual_batch(
             positive_mask[:, :, None]
             & (batch["identity_positive_mask"] & ~positive_mask)[:, None, :]
         )
-        if (pairs & ~valid_pairs).any() or (pairs.sum(2) > 1).any():
+        if (pairs & ~valid_pairs).any():
+            raise ValueError(
+                "semantic pairs require a Full Positive and a same-ID negative"
+            )
+        if context_base is None and (pairs.sum(2) > 1).any():
             raise ValueError("each Full Positive can pair with one same-ID negative")
         batch["semantic_pair_mask"] = pairs
         semantic_rows = pairs.any(1) | pairs.any(2)
+    if context_base is not None:
+        batch["context_base"] = torch.tensor(context_base, dtype=torch.float32)
+        if batch["context_base"].shape != positive_mask.shape:
+            raise ValueError(
+                "frozen shortlist scores must align with sampled candidates"
+            )
     if defer_target_scenes and load_target_context:
         width = (
             torch.where(t_mask, torch.arange(t_mask.shape[1]), -1).amax(1) + 1

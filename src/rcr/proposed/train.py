@@ -42,7 +42,7 @@ from rcr.proposed.calibration import (
     save_selection,
     write_calibration,
 )
-from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS, DEFAULT_TAU_BG
+from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS
 from rcr.proposed.identity import IdentityCropSampler, identity_sampling_settings
 from rcr.proposed.losses import FINE_COUNT_FIELDS, compute_loss, loss_settings
 from rcr.proposed.matching import matching_settings
@@ -77,13 +77,16 @@ from rcr.proposed.resume import (
     verify_resume,
 )
 from rcr.proposed.sampling import (
+    CONTEXT_CANDIDATES,
     CandidateIndex,
     annotation_candidate_pools,
+    natural_condition_negatives,
     reviewed_candidate_pools,
     sample_candidates,
     sampling_settings,
     training_batches,
 )
+from rcr.proposed.scores import BOUNDED_SCORE_MODE
 from rcr.proposed.supervision import TrainSupervision
 
 DEFAULT_TEXT_LORA_LR = 1e-4
@@ -256,9 +259,9 @@ def _evaluate(
 ):
     started = perf_counter()
     base_validation = model.body_head and model.binding_shared
+    retrieval = cfg["retrieval"]
     if base_validation:
-        # Select the base under the original warmup protocol.
-        cfg = {**cfg, "retrieval": {**cfg["retrieval"], "tau_bg": DEFAULT_TAU_BG}}
+        retrieval = {**retrieval, "context_weight": 0.0, "compute_context": False}
     directory = output / "evaluation" / f"epoch_{epoch:03d}"
     directory.mkdir(parents=True, exist_ok=True)
     pending = directory / "pending_validation.pt"
@@ -280,7 +283,7 @@ def _evaluate(
             text_cache=text_cache,
             description=f"val epoch {epoch}",
             state_trained=state_trained,
-            **cfg["retrieval"],
+            **retrieval,
         )
         save_torch(
             {"checkpoint_sha256": checkpoint_sha256, "rankings": rankings}, pending
@@ -493,7 +496,10 @@ def _train(cfg, output, resumed, warmup_base):
     evaluation = cfg.get("evaluation", {"enabled": False})
     sampling = cfg["train"]["sampling"]
     context_enabled = cfg["loss"]["context_weight"] > 0
-    rejection_start = max(warmup_epochs, sampling["warmup_epochs"]) + 1
+    bounded = cfg["retrieval"]["fine_score_mode"] == BOUNDED_SCORE_MODE
+    rejection_start = (
+        warmup_epochs if bounded else max(warmup_epochs, sampling["warmup_epochs"])
+    ) + 1
     rejection_weight = cfg["loss"]["context_rejection_weight"]
     seed = cfg["train"]["seed"]
     deterministic = cfg["runtime"].get("deterministic", True)
@@ -515,6 +521,8 @@ def _train(cfg, output, resumed, warmup_base):
     )
 
     cache = GalleryCache(**gallery_cache_options(cfg))
+    if bounded and context_enabled and not getattr(cache, "body_head", False):
+        raise ValueError("bounded context training requires a frozen body/head base")
     check_cache_config(cache, cfg, current_detections=True)
     cache.validate_gallery(data.gallery_ids)
     if evaluation.get("enabled", False):
@@ -530,12 +538,18 @@ def _train(cfg, output, resumed, warmup_base):
             {sample_id: sorted(ids) for sample_id, ids in reviewed_candidates.items()}
         )
     progress = TrainingProgress()
-    hard_negatives_path = output / "hard_negatives.json"
+
+    def mining_path(epoch):
+        if bounded and epoch > warmup_epochs + 1:
+            return output / "mining" / f"epoch_{epoch:03d}" / "hard_negatives.json"
+        return output / "hard_negatives.json"
+
     hard_pools = None
     if resumed is not None:
         progress = verify_resume(resumed, signature)
         verify_best(output, progress)
         if progress.hard_negatives_sha256 is not None:
+            hard_negatives_path = mining_path(progress.epoch)
             if (
                 not hard_negatives_path.is_file()
                 or sha256_file(hard_negatives_path) != progress.hard_negatives_sha256
@@ -595,6 +609,7 @@ def _train(cfg, output, resumed, warmup_base):
         ),
     )
     excluded = negative_exclusions(train_samples)
+    natural = natural_condition_negatives(train_samples, excluded) if bounded else None
     candidate_index = CandidateIndex(
         train_samples,
         train_gallery,
@@ -840,7 +855,9 @@ def _train(cfg, output, resumed, warmup_base):
                 and epoch_index >= sampling["warmup_epochs"]
             )
             rejection_enabled = bool(epoch_loss["context_rejection_weight"])
-            if epoch_loss["context_weight"] and hard_pools is None:
+            if epoch_loss["context_weight"] and (
+                hard_pools is None or (bounded and not resuming_epoch)
+            ):
                 rejection_top_m = (
                     sampling["rejection_top_m"]
                     if rejection_weight and rejection_start <= epochs
@@ -860,13 +877,21 @@ def _train(cfg, output, resumed, warmup_base):
                     reviewed_candidates=reviewed_candidates,
                     query_batch_size=cfg["train"].get("mining_batch_size", 1),
                     text_cache=text_cache,
+                    previous_pools=hard_pools if bounded else None,
+                    natural_negatives=natural,
+                    seed=seed,
                 )
+                hard_negatives_path = mining_path(epoch)
                 atomic_write_text(
                     hard_negatives_path,
                     json.dumps(
                         {
                             "epoch": epoch,
-                            "rejection_top_m": rejection_top_m,
+                            "rejection_top_m": (
+                                cfg["retrieval"]["top_m"]
+                                if bounded
+                                else rejection_top_m
+                            ),
                             "pools": hard_pools,
                         },
                         separators=(",", ":"),
@@ -884,7 +909,9 @@ def _train(cfg, output, resumed, warmup_base):
             if context_only:
                 candidate_count = min(
                     candidate_count,
-                    2 * sampling["positives_per_query"] + rejection_enabled,
+                    CONTEXT_CANDIDATES
+                    if bounded
+                    else (2 * sampling["positives_per_query"] + rejection_enabled),
                 )
             batches = training_batches(
                 train_samples,
@@ -1015,6 +1042,8 @@ def _train(cfg, output, resumed, warmup_base):
                     semantic_redraw=sampling["semantic_redraw"],
                     rejection_enabled=rejection_enabled,
                     partial_id_quota=sampling["partial_id_quota"],
+                    context_score_weight=cfg["retrieval"]["context_weight"],
+                    context_temperature=cfg["loss"]["context_temperature"],
                 )
                 identity_crops = (
                     active_identity_sampler.sample(
@@ -1033,6 +1062,19 @@ def _train(cfg, output, resumed, warmup_base):
                     identity_crops=identity_crops,
                     hard_identity_image_ids=sampled.hard_identity_ids,
                     semantic_pairs=sampled.semantic_pairs,
+                    context_base=(
+                        [
+                            [
+                                hard_pools[row["sample_id"]]["base_scores"].get(
+                                    image, 0.0
+                                )
+                                for image in images
+                            ]
+                            for row, images in zip(rows, sampled.images, strict=True)
+                        ]
+                        if bounded and hard_pools is not None
+                        else None
+                    ),
                     **visual_options,
                 )
                 if prefetch and "context_layout" in visual:

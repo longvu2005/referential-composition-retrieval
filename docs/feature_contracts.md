@@ -35,7 +35,9 @@ FAFA image format 8 stores pooled body and head features followed by a
 query features bind to the detection cache identity. The image cache preserves
 the detection slot order and head-valid mask. Query features use the same
 reference body slots with the query text. FDA reads native target body tokens.
-Context reads the pooled views of the person assigned by the same identity match.
+With `model.context_topk` enabled, context reads the mean of the same native
+body tokens selected by FDA and the cached pooled head of the assigned person
+when a head is observed. Checkpoints record this flag in the model config.
 
 The pinned CLIP ViT-B/32 pair requires `image_encoder.scene_size` of
 `[224, 224]`, giving 49 scene patches, and a text context of 77 positions.

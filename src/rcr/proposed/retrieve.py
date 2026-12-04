@@ -45,7 +45,7 @@ from rcr.proposed.ranking import (
     retrieval_settings,
     retrieve_rankings,
 )
-from rcr.proposed.scores import FINE_SCORE_MODE
+from rcr.proposed.scores import FINE_SCORE_MODES
 
 
 def retrieve(
@@ -76,7 +76,7 @@ def retrieve(
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     validate_checkpoint_contract(checkpoint)
     train_cfg = checkpoint["config"]
-    if train_cfg.get("retrieval", {}).get("fine_score_mode") != FINE_SCORE_MODE:
+    if train_cfg.get("retrieval", {}).get("fine_score_mode") not in FINE_SCORE_MODES:
         raise ValueError("checkpoint uses an obsolete fine scorer; train a new run")
     # Architecture settings are checkpoint-authoritative for regular retrieval.
     # A retrieval YAML cannot silently change query encoding after val selection.

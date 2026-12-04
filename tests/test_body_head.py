@@ -279,12 +279,22 @@ def body_head_run(tiny_training_run, monkeypatch):
     return cfg, cache
 
 
-@pytest.mark.parametrize("tau_bg", [0.0, -2.0])
+@pytest.mark.parametrize(
+    ("tau_bg", "bounded"), [(0.0, False), (-2.0, False), (-2.0, True)]
+)
 def test_full_model_freezes_base_and_replays_identical_candidates(
-    body_head_run, monkeypatch, tau_bg
+    body_head_run, monkeypatch, tau_bg, bounded
 ):
     cfg, cache = body_head_run
     cfg["retrieval"]["tau_bg"] = tau_bg
+    if bounded:
+        cfg["model"]["context_topk"] = True
+        cfg["retrieval"].update(
+            fine_score_mode="bounded",
+            context_weight=0.16,
+            coverage_weight=0.06,
+            fine_coarse_weight=0.125,
+        )
     snapshots = []
     mining = []
     evaluate = training._evaluate
@@ -302,14 +312,13 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
     monkeypatch.setattr(RCRModel, "from_config", staticmethod(build))
 
     def check_gate(model, *args, **kwargs):
-        expected = 0.0 if model.binding_shared else tau_bg
-        assert kwargs["tau_bg"] == expected
+        assert kwargs["tau_bg"] == tau_bg
         return encode_query(model, *args, **kwargs)
 
     monkeypatch.setattr(RCRModel, "encode_query", check_gate)
 
     def observe_mining(samples, cache, tokenizer, text_encoder, model, *args, **kwargs):
-        assert len(snapshots) == 1 and not model.binding_shared
+        assert snapshots and not model.binding_shared
         assert not any(p.requires_grad for p in model.grounding.parameters())
         assert not any(p.requires_grad for p in text_encoder.parameters())
         mining.append(
@@ -377,8 +386,8 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
         for row in (checkpoint.parent / "history.jsonl").read_text().splitlines()
     ]
     assert [row["phase"] for row in history] == ["warmup", "context", "context"]
-    assert len(mining) == 1
-    evidence_base = snapshots[1][1] if tau_bg else snapshots[0][1]
+    assert len(mining) == (2 if bounded else 1)
+    evidence_base = snapshots[0][1]
     for base, ranking, _ in snapshots[1:]:
         torch.testing.assert_close(base, snapshots[0][0], rtol=0, atol=0)
         for key in ("coarse_topm", "coarse_topm_scores"):
@@ -401,6 +410,10 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
     )
     fresh = retrieve.retrieve(selected)
     off = replay_rankings(saved, context_weight=0)
+    assert torch.equal(replay_rankings(saved)["rankings"], fresh["rankings"])
+    if bounded:
+        assert not snapshots[0][1]["context"].count_nonzero()
+        assert torch.equal(off["rankings"], snapshots[0][1]["rankings"])
     assert off["score_config"]["context_weight"] == 0
     for key in (
         "coarse_topm",
@@ -413,17 +426,21 @@ def test_full_model_freezes_base_and_replays_identical_candidates(
         torch.testing.assert_close(off[key], saved[key], rtol=0, atol=0)
 
 
+@pytest.mark.parametrize("bounded", [False, True])
 def test_resumed_context_uses_exact_frozen_base_and_reasoner(
-    body_head_run, monkeypatch
+    body_head_run, monkeypatch, bounded
 ):
     cfg, _ = body_head_run
+    if bounded:
+        cfg["model"]["context_topk"] = True
+        cfg["retrieval"].update(fine_score_mode="bounded", context_weight=0.16)
     reference = training.train(cfg)
     cfg["output"]["dir"] += "-interrupted"
     evaluate = training._evaluate
 
     def stop_during_context(*args, **kwargs):
         model = args[6]
-        if not model.binding_shared:
+        if not model.binding_shared and (not bounded or args[9] == 3):
             raise RuntimeError("interrupt after context optimizer step")
         return evaluate(*args, **kwargs)
 
@@ -442,6 +459,11 @@ def test_resumed_context_uses_exact_frozen_base_and_reasoner(
     assert (reference.parent / "history.jsonl").read_text() == (
         resumed.parent / "history.jsonl"
     ).read_text()
+    if bounded:
+        pool = "mining/epoch_003/hard_negatives.json"
+        assert (reference.parent / pool).read_bytes() == (
+            resumed.parent / pool
+        ).read_bytes()
 
 
 def test_warmup_base_import_skips_warmup_and_resumes_without_source(

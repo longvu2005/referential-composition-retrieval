@@ -1,6 +1,7 @@
 """Train grounding, crop identity, coarse identity, context and global state."""
 
 import math
+from contextlib import nullcontext
 
 import torch
 import torch.nn.functional as F
@@ -17,6 +18,7 @@ from rcr.proposed.nn.model import RCRModel
 from rcr.proposed.scores import (
     DEFAULT_CONTEXT_WEIGHT,
     DEFAULT_COVERAGE_WEIGHT,
+    bounded_context,
     identity_scores_paired,
     linear_score_components,
 )
@@ -162,15 +164,16 @@ def retrieval_loss(
     return _pairwise_loss(scores, valid, _ranking_pairs(positive.bool(), valid))
 
 
-def _pairwise_loss(scores, valid, pairs):
+def _pairwise_loss(scores, valid, pairs, weights=None):
     scores = scores.float().masked_fill(~valid, 0)
     check_tensor(
         torch.isfinite(scores).all(), "ranking loss requires finite eligible scores"
     )
     difference = scores[:, None, :] - scores[:, :, None]
     pair_loss = F.softplus(difference).masked_fill(~pairs, 0)
-    counts = pairs.sum((1, 2))
-    per_query = pair_loss.sum((1, 2)) / counts.clamp_min(1)
+    counts = pairs.sum((1, 2)) if weights is None else (weights * pairs).sum((1, 2))
+    total = pair_loss if weights is None else pair_loss * weights
+    per_query = total.sum((1, 2)) / counts.clamp_min(1)
     return per_query.sum() / (counts > 0).sum().clamp_min(1)
 
 
@@ -252,9 +255,15 @@ def _context_scores(
             else torch.zeros(pairs, dtype=torch.long)
         )
 
-    def score_pairs(indices, scene, semantic, boxes, assignment):
+    def score_pairs(indices, scene, semantic, boxes, assignment, body):
         return model.score_aligned_context(
-            query.index_select(indices), scene, semantic, boxes, assignment, patch_hw
+            query.index_select(indices),
+            scene,
+            semantic,
+            boxes,
+            assignment,
+            patch_hw,
+            body=body,
         )
 
     context, coverage, binding = [], [], []
@@ -278,12 +287,21 @@ def _context_scores(
             native_chunk = native[:, :width].index_select(0, index)
         indices = rows // candidates
         selected = query.index_select(indices)
-        semantic, target_identity = model.encode_persons(
-            persons.masked_fill(~mask[..., None], 0)
-        )
+        bounded = "context_base" in batch
+        with torch.autocast(device.type, enabled=False) if bounded else nullcontext():
+            projected = persons.float() if bounded else persons
+            semantic, target_identity = model.encode_persons(
+                projected.masked_fill(~mask[..., None], 0), target_context=True
+            )
         matching = model.match_target(selected, target_identity, boxes, mask)
-        poolings = model.fafa_evidence(selected, native_chunk, matching)
-        inputs = (indices, scene, semantic, boxes, matching.indices)
+        body = None
+        if model.context_topk:
+            poolings, body = model.fafa_evidence(
+                selected, native_chunk, matching, return_body=True
+            )
+        else:
+            poolings = model.fafa_evidence(selected, native_chunk, matching)
+        inputs = (indices, scene, semantic, boxes, matching.indices, body)
         if len(positions_cpu) > batch_size and torch.is_grad_enabled():
             values = checkpoint(score_pairs, *inputs, use_reentrant=False)
         else:
@@ -349,23 +367,29 @@ def compute_loss(
             "build it with fafa_pooling"
         )
     if context_weight:
-        query = model.encode_query(
-            batch["query_scene"],
-            batch["query_persons"],
-            batch["query_boxes"],
-            batch["selections"],
-            batch["change"],
-            batch["subject_pos"],
-            patch_hw,
-            selection_mask=batch.get("selection_mask"),
-            change_mask=batch.get("change_mask"),
-            query_person_mask=batch.get("query_person_mask"),
-            subject_mask=batch.get("subject_mask"),
-            subject_token_mask=batch.get("subject_token_mask"),
-            subject_ids=batch.get("subject_ids"),
-            fafa_query=batch["fafa_query"],
-            tau_bg=tau_bg,
+        precision = (
+            torch.autocast(batch["query_persons"].device.type, enabled=False)
+            if "context_base" in batch
+            else nullcontext()
         )
+        with precision:
+            query = model.encode_query(
+                batch["query_scene"],
+                batch["query_persons"],
+                batch["query_boxes"],
+                batch["selections"],
+                batch["change"],
+                batch["subject_pos"],
+                patch_hw,
+                selection_mask=batch.get("selection_mask"),
+                change_mask=batch.get("change_mask"),
+                query_person_mask=batch.get("query_person_mask"),
+                subject_mask=batch.get("subject_mask"),
+                subject_token_mask=batch.get("subject_token_mask"),
+                subject_ids=batch.get("subject_ids"),
+                fafa_query=batch["fafa_query"],
+                tau_bg=tau_bg,
+            )
         logits, query_identity = query.logits, query.identity
     else:
         # Reuse the coarse query path; warmup needs no composition or fine matching.
@@ -541,23 +565,28 @@ def compute_loss(
                 else None
             ),
         )
-        binding_scale = model.binding_scale
-        scores = linear_score_components(
-            binding,
-            raw_context,
-            coverage,
-            binding_scale,
-            context_score_weight,
-            coverage_score_weight,
-        )
+        bounded = "context_base" in batch
+        if bounded:
+            base = batch["context_base"]
+            residual = bounded_context(raw_context, coverage, context_score_weight)
+        else:
+            scores = linear_score_components(
+                binding,
+                raw_context,
+                coverage,
+                model.binding_scale,
+                context_score_weight,
+                coverage_score_weight,
+            )
+            base = (
+                model.binding_scale.float() * binding.float() + scores["coverage_bonus"]
+            )
+            residual = scores["context_contribution"]
         valid = identity_positive & (coverage > 0)
         pairs = _ranking_pairs(positive.bool(), valid)
         if semantic_pairs is not None:
             pairs = pairs & semantic_pairs
-        # Train H against the predicted binding and coverage margin.
-        with torch.no_grad():
-            base = binding_scale.float() * binding.float() + scores["coverage_bonus"]
-        semantic_scores = (base + scores["context_contribution"]) / context_temperature
+        semantic_scores = (base.detach() + residual) / context_temperature
         semantic = _pairwise_loss(semantic_scores, valid, pairs)
         fda_error = _fda_pair_error(binding, pairs)
         counts = pairs.sum((1, 2))
@@ -572,19 +601,27 @@ def compute_loss(
                 "rejection negatives must lack required identities",
             )
             rejection_valid = (positive | hard) & (coverage > 0)
-            rejection = rejection_hinge_loss(
-                base,
-                scores["context_contribution"],
-                positive,
-                rejection_valid,
-                context_temperature,
-            )
+            if bounded:
+                wrong_id_pairs = _ranking_pairs(positive.bool(), rejection_valid)
+                rejection = _pairwise_loss(
+                    semantic_scores, rejection_valid, wrong_id_pairs
+                )
+                context = _pairwise_loss(
+                    semantic_scores,
+                    valid | rejection_valid,
+                    pairs | wrong_id_pairs,
+                    weights=1 + (context_rejection_weight - 1) * wrong_id_pairs.float(),
+                )
+            else:
+                rejection = rejection_hinge_loss(
+                    base, residual, positive, rejection_valid, context_temperature
+                )
+                context = semantic + context_rejection_weight * rejection
             rejection_active = (
                 ((positive & rejection_valid).any(1) & (hard & rejection_valid).any(1))
                 .float()
                 .mean()
             )
-            context = semantic + context_rejection_weight * rejection
 
     if state_weight:
         text_state = model.encode_text_state(batch["change_global"])

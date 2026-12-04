@@ -17,11 +17,10 @@ from rcr.proposed.contracts import (
 from rcr.proposed.ranking import (
     SCORE_EPS,
     SCORE_SCHEMA_VERSION,
-    fine_score_components,
-    fuse_fine_coarse_scores,
     rerank_topm,
+    score_shortlist,
 )
-from rcr.proposed.scores import FINE_SCORE_MODE, POOLING_MODES
+from rcr.proposed.scores import FINE_SCORE_MODES, POOLING_MODES
 
 BINDING_KEYS = tuple(f"binding_{mode}" for mode in POOLING_MODES)
 # Schema-4 exports already contain the same linear Subject-pooling evidence. Keep
@@ -44,7 +43,7 @@ def _validate_settings(config: dict) -> None:
         value = config.get(key)
         if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
             raise ValueError(f"{key} must be finite and nonnegative")
-    if config.get("fine_score_mode") != FINE_SCORE_MODE:
+    if config.get("fine_score_mode") not in FINE_SCORE_MODES:
         raise ValueError("unknown fine_score_mode")
     tau_bg = config.get("tau_bg", DEFAULT_TAU_BG)
     if type(tau_bg) not in (int, float) or not math.isfinite(tau_bg):
@@ -235,18 +234,23 @@ def replay_rankings(
     _validate_settings(config)
     binding = output[f"binding_{config['pooling']}"]
     order, top = output["coarse_rankings"], output["coarse_topm"]
-    scored = [
-        fine_score_components(
-            binding[i],
-            output["context"][i],
-            output["coverage"][i],
-            output["binding_scale"],
-            config["fine_score_mode"],
-            config["context_weight"],
-            config["coverage_weight"],
-        )
-        for i in range(len(top))
-    ]
+    scored, fused = zip(
+        *[
+            score_shortlist(
+                binding[i],
+                output["context"][i],
+                output["coverage"][i],
+                output["coarse_topm_scores"][i],
+                output["binding_scale"],
+                config["fine_score_mode"],
+                config["context_weight"],
+                config["coverage_weight"],
+                config["fine_coarse_weight"],
+            )
+            for i in range(len(top))
+        ],
+        strict=True,
+    )
     fine_rankings = torch.stack(
         [
             rerank_topm(o, t, row["fine_scores"])
@@ -276,12 +280,6 @@ def replay_rankings(
             "selected_ownership_background_logit",
         ):
             metadata["config"].pop(key, None)
-    fused = [
-        fuse_fine_coarse_scores(
-            row["fine_scores"], coarse, config["fine_coarse_weight"]
-        )
-        for row, coarse in zip(scored, output["coarse_topm_scores"], strict=True)
-    ]
     return {
         **output,
         **{key: torch.stack([row[key] for row in scored]) for key in scored[0]},

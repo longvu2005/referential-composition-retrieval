@@ -2576,11 +2576,11 @@ def test_training_lock_rejects_another_writer_and_releases_after_failure(tmp_pat
     ],
 )
 def test_resume_survives_a_new_process_and_hash_seed(tmp_path, device):
-    from rcr.common.config import load_config
+    from tests.conftest import _workflow_config
 
     root = Path(__file__).resolve().parents[1]
     base = tmp_path / "base.json"
-    base.write_text(json.dumps(load_config(root / "configs/proposed.yaml")))
+    base.write_text(json.dumps(_workflow_config()))
     worker = """
 import copy
 import json

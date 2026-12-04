@@ -23,6 +23,15 @@ POOLING_MODES = ("subject_mean",)
 DEFAULT_CONTEXT_WEIGHT = 0.1
 DEFAULT_COVERAGE_WEIGHT = 0.04
 FINE_SCORE_MODE = "linear"
+BOUNDED_SCORE_MODE = "bounded"
+FINE_SCORE_MODES = (FINE_SCORE_MODE, BOUNDED_SCORE_MODE)
+CONTEXT_CENTER = 0.013627292588353157
+CONTEXT_STD = 4.114328861236572
+
+
+def bounded_context(context: Tensor, coverage: Tensor, weight: float) -> Tensor:
+    residual = weight * ((context.float() - CONTEXT_CENTER) / CONTEXT_STD).tanh()
+    return residual.masked_fill(coverage <= 0, 0)
 
 
 @checked
@@ -251,9 +260,10 @@ def fafa_binding_scores(
     missing_penalty: float = 1.1,
     pooling: str = "subject_mean",
     return_poolings: bool = False,
+    return_body: bool = False,
     aligned_targets: Tensor | None = None,
-) -> Tensor | dict[str, Tensor]:
-    """Score native top-k body tokens for FDA on the predicted assignment."""
+):
+    """Pool the same query-selected body tokens for FDA and optional context."""
     from rcr.proposed.cache.native import load_context_tokens
 
     if pooling not in POOLING_MODES:
@@ -293,4 +303,5 @@ def fafa_binding_scores(
         # Keep the vector magnitude: q dot mean(u) equals mean of the top-k cosines.
         fda = (q * body).sum(-1)
         scores = pool_fafa_scores(fda[:, None], matching, missing_penalty)
-        return scores if return_poolings else scores[pooling]
+        binding = scores if return_poolings else scores[pooling]
+        return (binding, body) if return_body else binding

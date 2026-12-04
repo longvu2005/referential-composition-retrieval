@@ -47,6 +47,7 @@ model:
   dropout: 0.1
   identity_dim: 128
   fda_k: 6
+  context_topk: true
   state_dim: 512
   coarse_beta: 0.4
   num_heads: 6
@@ -76,9 +77,7 @@ train:
     positives_per_query: 2
     identity_fraction: 0.45  # Same-ID fraction for warmup and joint objectives.
     partial_id_quota: 6  # Annotation-only sampling before context starts.
-    semantic_redraw: true  # Use false for the uniform same-ID ablation.
-    rejection_top_m: 500
-    warmup_epochs: 10  # Rejection and hard identity-crop sampling start at epoch 11.
+    warmup_epochs: 10  # Hard identity-crop sampling schedule for the base losses.
 optimizer:
   lr: 0.0001
   text_lr: 1.0e-05
@@ -92,17 +91,17 @@ loss:
   coarse_weight: 1.0
   coarse_temperature: 0.1
   context_weight: 1.0
-  context_temperature: 0.1
-  context_rejection_weight: 0.5
+  context_temperature: 0.12
+  context_rejection_weight: 1.0
   state_weight: 1.0
   state_temperature: 0.1
 retrieval:
   tau_bg: -2.0  # Crop acceptance gate; ownership weights use background 0.
   pooling: subject_mean
-  fine_score_mode: linear
+  fine_score_mode: bounded
   coverage_weight: 0.06
-  context_weight: 0.05
-  fine_coarse_weight: 0.11
+  context_weight: 0.16
+  fine_coarse_weight: 0.125
   coarse_beta: 1.16
   top_m: 500
   fine_batch_size: 64
@@ -116,11 +115,6 @@ candidate_ks:
 evaluation:
   enabled: true
   every_epochs: 2
-  calibration:
-    # Grid order breaks ties; selection never changes training/mining weights.
-    coverage_weights: [0.045, 0.0, 0.02, 0.04, 0.06, 0.08, 0.09, 0.12]
-    context_weights: [0.02375, 0.0, 0.0025, 0.005, 0.01, 0.0125, 0.015, 0.02, 0.04, 0.1]
-    fine_coarse_weights: [0.10625, 0.0875, 0.1, 0.125, 0.1375, 0.15, 0.175]
 wandb:
   enabled: true
   project: referential-composition-retrieval

@@ -3,6 +3,7 @@
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from itertools import combinations
 
 import torch
 
@@ -10,6 +11,35 @@ from rcr.common.data import required_identity_ids
 from rcr.common.io import index_unique, iter_jsonl
 from rcr.dataset.positives import check_positive_context, validate_positive_set
 from rcr.proposed.supervision import head_identity
+
+CONTEXT_POSITIVES = 3
+CONTEXT_SEMANTIC = 9
+CONTEXT_REJECTION = 4
+CONTEXT_CANDIDATES = CONTEXT_POSITIVES + CONTEXT_SEMANTIC + CONTEXT_REJECTION
+
+
+def natural_condition_negatives(samples, excluded):
+    """Find reciprocal, reviewed condition changes on the same reference people."""
+    groups = defaultdict(list)
+    for row in samples:
+        subjects = tuple(
+            (s["subject_id"], tuple(sorted(map(str, s["identity_ids"]))))
+            for s in row["subjects"]
+        )
+        groups[row["query_image_id"], row["case_type"], subjects].append(row)
+    result = defaultdict(set)
+    for rows in groups.values():
+        for a, b in combinations(rows, 2):
+            if a["final_change"].casefold() == b["final_change"].casefold():
+                continue
+            aid, bid = a["sample_id"], b["sample_id"]
+            apos, bpos = set(a["positive_image_ids"]), set(b["positive_image_ids"])
+            aneg = bpos - apos - excluded.get(aid, set())
+            bneg = apos - bpos - excluded.get(bid, set())
+            if aneg and bneg:
+                result[aid].update(aneg)
+                result[bid].update(bneg)
+    return result
 
 
 def training_batches(samples, batch_size, generator, *, case_balanced=True):
@@ -292,6 +322,80 @@ def _draw_one(pool, generator):
     return pool[int(torch.randint(len(pool), (), generator=generator))]
 
 
+def _targeted_negatives(pool, positives, negatives, weight, temperature):
+    """Prioritize large AP swaps at margins the context residual can change."""
+    if not negatives:
+        return []
+    base, ranks = pool["base_scores"], pool["base_ranks"]
+    current = pool["scores"]
+    gap = (
+        torch.tensor([base[k] for k in negatives])[None]
+        - torch.tensor([base[k] for k in positives])[:, None]
+    )
+    margin = (
+        torch.tensor([current[k] for k in negatives])[None]
+        - torch.tensor([current[k] for k in positives])[:, None]
+    )
+    rp = torch.tensor([ranks[k] for k in positives])[:, None]
+    rn = torch.tensor([ranks[k] for k in negatives])[None]
+    first, last = torch.minimum(rp, rn), torch.maximum(rp, rn)
+    hits = torch.zeros(pool["width"])
+    hits[pool["positive_ranks"]] = 1
+    precision = (hits / torch.arange(1, len(hits) + 1)).cumsum(0)
+    hits = hits.cumsum(0)
+    gain = (
+        (hits[first] + (rn < rp)) / (first + 1)
+        - hits[last] / (last + 1)
+        + precision[last - 1]
+        - precision[first]
+    ).clamp_min(0)
+    # Full AP's positive count is constant within a query and cancels in ordering.
+    attainable = (-((gap.abs() - 2 * weight).clamp_min(0) / 0.35)).exp()
+    priority = gain.sqrt() * (1 + margin / temperature).sigmoid() * attainable
+    order = priority.amax(0).argsort(descending=True, stable=True).tolist()
+    return [negatives[i] for i in order]
+
+
+def _sample_targeted(pool, count, generator, rejection_enabled, weight, temperature):
+    positives = _draw(pool["positives"], min(CONTEXT_POSITIVES, count - 1), generator)
+    if not positives:
+        return [], [], []
+    budget = count - len(positives)
+    rejection = pool["rejection"] if rejection_enabled else []
+    reject_quota = min(CONTEXT_REJECTION, len(rejection), max(1, budget // 3))
+    semantic = _targeted_negatives(
+        pool, positives, pool["semantic"], weight, temperature
+    )
+    sem_quota = min(CONTEXT_SEMANTIC, budget - reject_quota)
+    if sem_quota and semantic:
+        natural = set(pool["natural"])
+        forced = [k for k in semantic if k in natural][: min(3, sem_quota)]
+        other = [k for k in semantic if k not in forced]
+        hard = other[: max(0, sem_quota - 2 - len(forced))]
+        semantic = (
+            forced
+            + hard
+            + _draw(other[len(hard) :], sem_quota - len(hard) - len(forced), generator)
+        )
+    else:
+        semantic = []
+    rejected = []
+    if reject_quota:
+        ranked = _targeted_negatives(pool, positives, rejection, weight, temperature)
+        guard = set(pool["guard"])
+        reserved = [k for k in ranked if k in guard][:1]
+        other = [k for k in ranked if k not in reserved]
+        hard = other[: max(0, reject_quota - 1 - len(reserved))]
+        rejected = (
+            reserved
+            + hard
+            + _draw(
+                other[len(hard) :], reject_quota - len(hard) - len(reserved), generator
+            )
+        )
+    return positives, semantic, rejected
+
+
 @dataclass
 class SampledCandidates:
     images: list[list[str]]
@@ -313,6 +417,8 @@ def sample_candidates(
     semantic_redraw=True,
     rejection_enabled=False,
     partial_id_quota=0,
+    context_score_weight=0.16,
+    context_temperature=0.12,
 ):
     """Draw one base-conditioned negative per positive when mining is active."""
     if type(num_candidates) is not int or num_candidates < 2:
@@ -325,6 +431,36 @@ def sample_candidates(
         sample_id = sample["sample_id"]
         positives, base_forbidden, identity_pool = index.rows[sample_id]
         pools = hard_pools[sample_id] if hard_pools is not None else None
+        if pools is not None and "base_scores" in pools:
+            selected, semantic, rejected = _sample_targeted(
+                pools,
+                num_candidates,
+                generator,
+                rejection_enabled,
+                context_score_weight,
+                context_temperature,
+            )
+            row = selected + semantic + rejected
+            pairs = [(p, n) for p in selected for n in semantic]
+            semantic_base_violations += sum(
+                pools["base_scores"][n] >= pools["base_scores"][p] for p, n in pairs
+            )
+            if not row:
+                row = _draw(
+                    positives, min(len(positives), num_candidates - 1), generator
+                )
+            # Filler preserves batch shape and cannot enter any bounded ranking pair.
+            forbidden = base_forbidden.union(row)
+            row.extend(
+                _random_negatives(
+                    index.gallery, forbidden, num_candidates - len(row), generator
+                )
+            )
+            permutation = torch.randperm(len(row), generator=generator).tolist()
+            rows.append([row[i] for i in permutation])
+            hard_identity_ids.append(set(rejected))
+            pairs_by_query.append(pairs)
+            continue
         rejection_pool = pools["rejection"] if rejection_enabled else ()
         positive_limit = num_candidates - 1
         row_generator = generator

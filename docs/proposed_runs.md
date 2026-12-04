@@ -2,22 +2,23 @@
 
 ## Training schedule
 
-The proposed model uses native FAFA person tokens, per-crop categorical Subject ownership,
-partial one-to-one Hungarian assignment, `subject_mean` FDA pooling and linear
-B/C/H scoring. The same body/head identity metric serves coarse retrieval and
+The proposed model uses native FAFA person tokens, per-crop categorical Subject
+ownership, partial one-to-one Hungarian assignment, `subject_mean` FDA pooling
+and a bounded context correction. The same body/head identity metric serves coarse retrieval and
 fine assignment. The CLIP base weights are frozen. Configure its text adapters
 with `model.text_lora`. See the [method guide](proposed_method.md#features).
 
 `train.epochs` sets the run length. With context enabled, the
 `train.context_warmup_epochs` warmup trains grounding, identity, coarse ranking
 and state with text adaptation. Warmup validation selects the matching base
-with the context coefficient and crop acceptance threshold set to zero to
-reproduce the warmup selection protocol. The first context epoch restores
+with the context contribution disabled and the configured crop acceptance
+threshold in effect. The first context epoch restores
 that base when available, copies its binding for target-side reasoning and
 freezes the matching and text modules. The remaining epochs train composition
 and context. Validation selects the final checkpoint among those context epochs.
-Context training, fine mining, and retrieval apply `retrieval.tau_bg` as the
-crop acceptance threshold. The main config uses −2. Ownership weights use
+Warmup validation, context training, fine mining and retrieval apply
+`retrieval.tau_bg` as the crop acceptance threshold. The main config uses −2
+throughout the run. Ownership weights use
 the zero-background softmax from training.
 
 `optimizer.text_lora_lr` sets the adapter learning rate and `optimizer.text_lr`
@@ -82,10 +83,10 @@ See the [cache guide](detection_cache.md) for independent builds.
 
 Training writes directly to `output.dir`. Use a fresh output directory for a
 new run. Validation runs every `evaluation.every_epochs`, at the end of warmup
-and at the final epoch. It uses the coverage, context and fine/coarse grids in
-`evaluation.calibration`, with the context coefficient set to zero during
-warmup. The first candidate in grid order serves as the logged reference and
-wins ties. Calibration publishes the selected coefficients for test in
+and at the final epoch. The bounded score uses the configured coefficients for
+training, mining and validation. During warmup, validation uses the same score
+with the context coefficient set to zero. Selection publishes the checkpoint
+and its coefficients for test in
 `selected.yaml`. See the [benchmark protocol](benchmark_protocol.md#split-and-leakage-policy).
 
 For a run with `evaluation.enabled` disabled, the saved `config.yaml` points
@@ -139,29 +140,25 @@ checkpoints can still be retrieved.
 Warmup samples Full Positives, random same-ID candidates up to
 `train.sampling.identity_fraction`, annotated partial-ID candidates up to
 `train.sampling.partial_id_quota`, and random remaining images. When the
-context phase starts, the miner scores the eligible train images once with the
-matching base. The canonical export's Full Positive review covers the same-ID
+context phase starts, the miner computes the frozen score on each complete
+coarse Top-500 and retains covered positives and eligible negatives from that
+shortlist. The canonical export's Full Positive review covers the same-ID
 gallery of each query. Set `data.positive_catalog` when the review covered a
 restricted candidate set. Training matches those catalog tasks to the final
 queries and intersects their candidates with the same-ID pool.
 
-`train.sampling.positives_per_query` caps the number of positives. During
-context training the sampler draws one same-ID negative per positive with
-coverage, allowing one redraw when the base ranks the initial negative below
-that positive. Set `train.sampling.semantic_redraw=false` for the matched
-uniform ablation. Both settings draw the same positives and rejection images
-with the same seed. The context-only phase caps each row at two images per
-configured positive and one extra image when rejection is active, bounded by
-`train.candidates`. A negative drawn for multiple positives appears once in
-the row. Random fillers give rows in the same batch a common width.
+The bounded context phase samples up to three positives, nine same-ID
+negatives and four wrong-ID negatives per query. It favors negatives near
+positive margins with a large effect on AP and reserves draws for diversity,
+reviewed reciprocal condition changes and wrong-ID candidates with partial
+identities or high predicted coverage. Random fillers give rows a common width.
+The miner refreshes the retained candidates' context scores each epoch.
+`train.mining_batch_size` controls how many queries it encodes at once.
 
-When `loss.context_rejection_weight` is positive, rejection starts during the
-context phase after `train.sampling.warmup_epochs`. The sampler draws one
-wrong-ID image per query from the saved coarse `train.sampling.rejection_top_m`
-shortlist. `train.mining_batch_size` controls how many queries the miner
-encodes at once. The sampler reuses `hard_negatives.json` throughout the
-context phase. Keep this file with `last.pt` for resume. Its SHA-256 and the
-consumed generator state are recorded in the checkpoint.
+The first context pool is saved as `hard_negatives.json`. Later pools use
+`mining/epoch_NNN/hard_negatives.json`. Keep these files with `last.pt` for
+resume. The active pool's SHA-256 and the consumed generator state are
+recorded in the checkpoint.
 
 | Counter in `history.jsonl` | Meaning |
 | --- | --- |
@@ -197,8 +194,9 @@ Export saved metrics by passing the corresponding split and result directory.
 ```
 
 Set `rankings` in the calibration YAML to complete validation artifacts from
-one checkpoint. Configure the coefficient grids, `selection_metric` and a
-separate `output_dir` for the calibration results. In the commands below,
+one checkpoint. Configure `selection_metric` and a separate `output_dir` for
+the selection results. The bounded scorer uses the artifact's coefficients.
+Historical linear artifacts also accept coefficient grids. In the commands below,
 `CALIBRATION_DIR` is that `output_dir`.
 `configs/calibration.yaml` is a template for this step.
 

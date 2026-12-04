@@ -34,7 +34,7 @@ from rcr.proposed.contracts import (
 )
 from rcr.proposed.ranking import normalize_fusion_rows
 from rcr.proposed.replay import replay_rankings, validate_artifact
-from rcr.proposed.scores import linear_score_components
+from rcr.proposed.scores import BOUNDED_SCORE_MODE, linear_score_components
 
 SETTINGS = {"rankings", "output_dir", "selection_metric", *CALIBRATION_PARAMETERS}
 SELECTION_METRICS = ("checkpoint_score", "full_map", "macro_full_map")
@@ -99,28 +99,37 @@ def calibrate_rankings(
         else [output["score_config"][parameter]]
         for key, parameter in CALIBRATION_PARAMETERS.items()
     }
+    bounded = output["score_config"]["fine_score_mode"] == BOUNDED_SCORE_MODE
+    if bounded:
+        grid = {key: [output["score_config"][key]] for key in grid}
     validate_artifact(output)
     reference = evaluate_retrieval_output(
         data, samples, output, candidate_cutoffs(cfg), split="val"
     )
     evaluator = TopMSelectionEvaluator(samples, output)
     support = torch.isfinite(output["coarse_topm_scores"])
-    coarse_z = normalize_fusion_rows(output["coarse_topm_scores"], support)
+    fixed = replay_rankings(output) if bounded else None
+    if not bounded:
+        coarse_z = normalize_fusion_rows(output["coarse_topm_scores"], support)
     fingerprint = split_fingerprint(data, "val")
     rows = []
     best = None
     for coverage, context in product(grid["coverage_weight"], grid["context_weight"]):
-        fine = linear_score_components(
-            output["fafa_binding"],
-            output["context"],
-            output["coverage"],
-            output["binding_scale"],
-            context_weight=context,
-            coverage_weight=coverage,
-        )["fine_scores"]
-        fine_z = normalize_fusion_rows(fine, support)
+        if not bounded:
+            fine = linear_score_components(
+                output["fafa_binding"],
+                output["context"],
+                output["coverage"],
+                output["binding_scale"],
+                context_weight=context,
+                coverage_weight=coverage,
+            )["fine_scores"]
+            fine_z = normalize_fusion_rows(fine, support)
         for weight in grid["fine_coarse_weight"]:
-            fused = fine if weight == 0 else fine_z + weight * coarse_z
+            if fixed is not None:
+                fused = fixed["fused_topm_scores"]
+            else:
+                fused = fine if weight == 0 else fine_z + weight * coarse_z
             if not torch.isfinite(fused[support]).all():
                 raise ValueError("fine/coarse fusion overflowed float32")
             order = torch.argsort(fused, dim=1, descending=True, stable=True)
@@ -150,8 +159,12 @@ def calibrate_rankings(
             rows.append(row)
             if best is None or row[metric] > best[metric]:
                 best = row
-    best_output = replay_rankings(
-        output, **{key: best[key] for key in CALIBRATED_RETRIEVAL_KEYS}
+    best_output = (
+        fixed
+        if fixed is not None
+        else replay_rankings(
+            output, **{key: best[key] for key in CALIBRATED_RETRIEVAL_KEYS}
+        )
     )
     best_metrics = evaluate_retrieval_output(
         data, samples, best_output, candidate_cutoffs(cfg), split="val"
