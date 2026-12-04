@@ -1,0 +1,35 @@
+{
+  "model": "gemini-3.8-flash",
+  "smoke": true,
+  "pairs": 12,
+  "by_split": {
+    "train": 4,
+    "val": 4,
+    "test": 4
+  },
+  "input_usd_per_million": 0.375,
+  "output_usd_per_million": 1.875,
+  "estimated_input_tokens": 39912,
+  "max_output_tokens": 12288,
+  "max_output_tokens_per_pair": 1024,
+  "estimated_upper_usd": 0.038007,
+  "response_format": "negative_sentence_v1",
+  "pair_ids": [
+    "d3eb7780a08808a16959cb1b3031c94079090d9bf23ad9ecffabbb57f1705789",
+    "c6310a40d35efa930e3dda6f614e4a12f58b9f87213166875c881b3aee99e995",
+    "9c4a447d42d42a3b959c4c5d8355a802f6e7cce0030278b0eb13512533122d7b",
+    "b44fd79e61dcd991b322e0b4c64bc03197cbcf203cf4e1baa465700892779cd0",
+    "c526a1428c0382c6e6bea0d75c540297960ea29742567ccda334df3eb439141c",
+    "0b304c9992e5f16d8227d6b25509662dd0ef130cb01717b579e2a5cf5259581c",
+    "ed8bd00caa88c5345b98cac6e9c96957f7b729d3ee4932bb832312dceaf56d22",
+    "0b669ab695edc3aef938c646e6910649de42e12446cd20de7247eeedccb92a26",
+    "10b1613ef86bf9e13ade3a804a3998b66714663f257b8ca44bd17dffff8c02d7",
+    "b91c16492a40b161fd726ed0a0ec23e9ef2434947d8e5d53bff77e559e99bcca",
+    "96a5491156ba3c5293fb190f59610fe96424b979cd1572064fd5044dbc3a7ffe",
+    "6dc6767791c1b2e7995fd7438b3eb3f178e7fe36ad1d584e9306e82fa8cb26a7"
+  ],
+  "request_sha256": "f47aa7866024da2d55674e8792cc82d49533d465923252c57923cd4127e82a37",
+  "prompt_sha256": "b72cba30c116aa25952fed88d1dfbf72d41b069cbdd0653d953976eb9121e4dc",
+  "display_name": "rcr-context-f47aa7866024da2d55674e87",
+  "job_name": "batches/e3r6d81zaaouu5d8iyhnn64qv91s7hfzaf1j"
+}

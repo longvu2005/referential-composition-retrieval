@@ -39,7 +39,7 @@ Optional `--clip-rerank` during preparation orders new tasks using CLIP. See the
 After Gemini `collect`, start the review UI from the repository root.
 
 ```bash
-python -m labelstudio.context_pairs.app
+.venv-dataset/bin/python -m labelstudio.context_pairs.app
 ```
 
 Open `http://127.0.0.1:8092`. The UI shows the target image with fixed S1/S2
@@ -51,7 +51,7 @@ records an unusable pair. Both actions save immediately. Skips and generation
 errors are outside the review queue.
 
 Stop the app when review is complete and run
-`python -m tools.data.gemini_context_pairs publish`. Accepted edits are kept
+`.venv-dataset/bin/python -m tools.data.gemini_context_pairs publish`. Accepted edits are kept
 in `reviewed.jsonl` and published to `final/context_pairs.jsonl`. The original
 condition and Gemini candidate files remain separate.
 

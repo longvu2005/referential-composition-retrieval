@@ -143,7 +143,7 @@ function setMessage(text = "", error = false) {
 
 async function request(path, options) {
   const response = await fetch(path, options);
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
@@ -229,8 +229,10 @@ function showTarget(task) {
     state.imageReady = true;
     updateControls();
   }, {once: true});
-  image.addEventListener("error", () => {
-    if (state.current === task) pending.textContent = "Target image unavailable. Check the image root and reload.";
+  image.addEventListener("error", async () => {
+    let detail = "the file could not be decoded";
+    try { await request(url); } catch (error) { detail = error.message; }
+    if (state.current === task) pending.textContent = `Target image unavailable: ${detail}. Decisions stay disabled until the target loads.`;
   }, {once: true});
   image.src = url;
 }

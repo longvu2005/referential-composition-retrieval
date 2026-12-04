@@ -126,3 +126,18 @@ def test_review_preserves_decisions_and_requires_current_valid_candidate(queue):
     pairs[0]["target"]["path"] = Path("../target.jpg")
     with pytest.raises(ValueError, match="unsafe target image path"):
         ReviewState(pairs, work, work).image_path("edit")
+
+
+def test_review_serves_targets_through_symlinked_split_folders(queue, tmp_path_factory):
+    pairs, _, work = queue
+    shared = tmp_path_factory.mktemp("pipa") / "train"
+    shared.mkdir()
+    (shared / "target.jpg").write_bytes(b"jpeg")
+    image_root = work / "images"
+    image_root.mkdir()
+    (image_root / "train").symlink_to(shared, target_is_directory=True)
+    pairs[0]["target"]["path"] = "train/target.jpg"
+
+    path = ReviewState(pairs, work, image_root).image_path("edit")
+    assert path == image_root / "train" / "target.jpg"
+    assert path.read_bytes() == b"jpeg"

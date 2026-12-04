@@ -25,7 +25,7 @@ HTML = Path(__file__).with_name("app.html")
 
 class ReviewState:
     def __init__(self, pairs, work_dir: Path, image_root: Path) -> None:
-        self.image_root = image_root.resolve()
+        self.image_root = image_root
         self.output = work_dir / "reviewed.jsonl"
         self.lock = Lock()
         self.pairs = {row["pair_id"]: row for row in pairs}
@@ -88,10 +88,12 @@ class ReviewState:
     def image_path(self, pair_id: str) -> Path:
         if pair_id not in self.candidates:
             raise KeyError(pair_id)
-        path = (self.image_root / self.pairs[pair_id]["target"]["path"]).resolve()
-        if not path.is_relative_to(self.image_root):
+        # Split folders under the image root may be symlinks to a shared PIPA
+        # copy, so validate the catalog path instead of its resolved location.
+        relative = Path(self.pairs[pair_id]["target"]["path"])
+        if not relative.parts or relative.is_absolute() or ".." in relative.parts:
             raise ValueError("unsafe target image path")
-        return path
+        return self.image_root / relative
 
     def save(self, payload: dict) -> dict:
         pair_id = payload.get("pair_id")
@@ -173,6 +175,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
             )
         except ValueError as error:
             self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+        except OSError as error:
+            self._json(
+                {"error": f"Could not read target image: {error}"},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
 
     def do_POST(self) -> None:  # noqa: N802
         if urlsplit(self.path).path != "/api/review":

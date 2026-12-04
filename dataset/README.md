@@ -140,7 +140,7 @@ separately from skips. Each request has up to 1,024 output tokens including
 thinking.
 
 Review candidates for **train, val and test** with
-`python -m labelstudio.context_pairs.app`. The [review UI](../labelstudio/README.md#context-pair-review)
+`.venv-dataset/bin/python -m labelstudio.context_pairs.app`. The [review UI](../labelstudio/README.md#context-pair-review)
 shows the target and original condition, and allows corrections to the proposed
 condition before acceptance. Each decision is saved in
 `dataset/data/work/context_pairs/reviewed.jsonl` with `pair_id`,
@@ -150,7 +150,7 @@ false on the same target. Only accepted candidates are published as `verified`
 negatives. The original condition still comes from `samples.jsonl`.
 
 For a fresh run after a completed batch, use
-`python -m tools.data.gemini_context_pairs reset`. This removes the local
+`.venv-dataset/bin/python -m tools.data.gemini_context_pairs reset`. This removes the local
 batch metadata, replies, candidates and review decisions and resets the
 context-pair catalog to pending. The original benchmark data is preserved.
 The default reset includes prior `smoke/` and `v2/` outputs. With

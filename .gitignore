@@ -15,8 +15,8 @@ htmlcov/
 /dist/
 *.egg-info/
 
-# Generated working files; already tracked annotation snapshots remain versioned.
-dataset/data/work/*
+# Generated working files are versioned, except those over GitHub's 100 MB push limit.
+dataset/data/work/positives/positive_set_input.jsonl
 
 # Virtual environments and secrets
 .venv/
