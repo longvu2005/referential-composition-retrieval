@@ -406,31 +406,31 @@ class NativeFAFACache:
             raise ValueError(
                 "native assignments must be CPU int64 [images,query_people]"
             )
-        rows = {}
-        for n, i in enumerate(image_indices.tolist()):
-            if (assignments[n] >= 0).any():
-                rows.setdefault(i, []).append(n)
+        width = assignments.shape[1]
+        rows, slots = (assignments >= 0).nonzero(as_tuple=True)
+        crops = assignments[rows, slots]
+        images = image_indices.cpu()[rows]
+        if (crops >= self.gallery.mask[images].sum(1)).any():
+            raise ValueError("native assignment exceeds the image person count")
+        by_image = {}
+        positions = rows * width + slots
+        for image, pos, crop in zip(
+            images.tolist(), positions.tolist(), crops.tolist(), strict=True
+        ):
+            by_image.setdefault(image, []).append((pos, crop))
         values, locations = [], []
-        for i, positions in rows.items():
-            count = int(self.gallery.mask[i].sum())
-            features = (prepared or {}).get(i)
+        for image, selections in by_image.items():
+            features = (prepared or {}).get(image)
             if features is None:
-                features = self.target_row(i)
-            positions = torch.tensor(positions)
-            chosen = assignments[positions]
-            valid = chosen >= 0
-            if (chosen[valid] >= count).any():
-                raise ValueError("native assignment exceeds the image person count")
-            values.append(features[chosen[valid]])
-            flat = positions[:, None] * assignments.shape[1] + torch.arange(
-                assignments.shape[1]
-            )
-            locations.append(flat[valid])
+                features = self.target_row(image)
+            for pos, crop in selections:
+                values.append(features[crop])
+                locations.append(pos)
         return MatchedTargetTokens(
-            torch.cat(values)
+            torch.stack(values)
             if values
             else self.gallery.persons.new_empty((0, self.tokens, self.dim)),
-            torch.cat(locations) if locations else torch.empty(0, dtype=torch.long),
+            torch.tensor(locations, dtype=torch.long),
             tuple(assignments.shape),
         )
 

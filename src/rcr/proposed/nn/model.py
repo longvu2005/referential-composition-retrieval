@@ -531,6 +531,7 @@ class RCRModel(nn.Module):
         *,
         layout=None,
         body=None,
+        scene_projected=False,
     ):
         """Score a condition on a fixed person assignment."""
         selected = query.subjects[..., None] & (query.membership > 0)
@@ -545,7 +546,8 @@ class RCRModel(nn.Module):
                 head, head_valid = semantic[..., :-1], semantic[..., -1:].bool()
                 person = torch.where(head_valid, (person + head) * 0.5, person)
             semantic = person.masked_fill(~(indices >= 0)[..., None], 0)
-        scene = self.visual_proj(scene)
+        if not scene_projected:
+            scene = self.visual_proj(scene)
         reference, mask, prior = query.reference, query.mask, query.prior
         if layout is not None:
             reference = reference.index_select(1, layout.reference_indices)

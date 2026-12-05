@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -85,6 +86,14 @@ def _coarse_scores_chunked(
     return scores[0] if single else scores
 
 
+def _available_cache_bytes(device):
+    free, _ = torch.cuda.mem_get_info(device)
+    reusable = max(
+        0, torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
+    )
+    return (free + reusable) // 2
+
+
 def _gallery_output_device(
     cache, model, device, batch_size, image_indices, state, budget_mib
 ):
@@ -98,14 +107,9 @@ def _gallery_output_device(
         size += len(part) * columns * (4 * model.identity_width + 1)
     if state:
         size += len(image_indices) * model.state_image_proj.out_features * 4
-    free, _ = torch.cuda.mem_get_info(device)
-    reusable = max(
-        0, torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
-    )
-    available = free + reusable
     return (
         device
-        if size <= min(budget_mib * 1024**2, available // 2)
+        if size <= min(budget_mib * 1024**2, _available_cache_bytes(device))
         else torch.device("cpu")
     )
 
@@ -433,6 +437,83 @@ def _gallery_scope(cache, gallery_ids, samples, label):
     return gallery_ids, local, indices
 
 
+class _ProjectedScenes:
+    """Retrieval-local FP32 scene projections in a fixed number of device slots."""
+
+    def __init__(self, values):
+        self.values = values
+        self.slots = OrderedDict()
+
+    @classmethod
+    def for_retrieval(cls, cache, model, device, budget_mib, gallery, state, count):
+        from rcr.proposed.nn.model import RCRModel
+
+        if (
+            device.type != "cuda"
+            or not budget_mib
+            or torch.is_autocast_enabled("cuda")
+            or not isinstance(model, RCRModel)
+            or not isinstance(model.visual_proj, nn.Linear)
+            or not hasattr(cache, "load_scenes")
+        ):
+            return None
+        resident = sum(
+            value.nbytes for pair in gallery for value in pair if value.is_cuda
+        )
+        if state is not None and state.is_cuda:
+            resident += state.nbytes
+        remaining = budget_mib * 1024**2 - resident
+        available = min(remaining, _available_cache_bytes(device))
+        patches, dim = math.prod(cache.patch_hw), model.visual_proj.out_features
+        capacity = min(count, available // (patches * dim * 4))
+        if capacity <= 0:
+            return None
+        try:
+            values = torch.empty(
+                capacity, patches, dim, device=device, dtype=torch.float32
+            )
+        except torch.OutOfMemoryError:
+            return None
+        return cls(values)
+
+    def load(self, images, cache, project):
+        device = self.values.device
+        ids = images.tolist()
+        unique = dict.fromkeys(ids)
+        if len(unique) > len(self.values):
+            return project(
+                cache.load_scenes(images).to(device, non_blocking=True).float()
+            )
+
+        # Protect every hit in this batch before assigning slots to the misses.
+        missing = []
+        for image in unique:
+            if image in self.slots:
+                self.slots.move_to_end(image)
+            else:
+                missing.append(image)
+        if missing:
+            patches = cache.load_scenes(torch.tensor(missing))
+            projected = project(patches.to(device, non_blocking=True).float())
+            destinations = []
+            for image in missing:
+                slot = (
+                    self.slots.popitem(last=False)[1]
+                    if len(self.slots) == len(self.values)
+                    else len(self.slots)
+                )
+                self.slots[image] = slot
+                destinations.append(slot)
+            indices = torch.tensor(destinations).to(device, non_blocking=True)
+            self.values.index_copy_(0, indices, projected)
+            if len(missing) == len(ids):
+                return projected
+        indices = torch.tensor([self.slots[i] for i in ids]).to(
+            device, non_blocking=True
+        )
+        return self.values.index_select(0, indices)
+
+
 @dataclass
 class _FineQueryState:
     layout: Any = None
@@ -455,6 +536,7 @@ def _score_target_components(
     compute_context=True,
     prefetch_batches=1,
     return_cpu=False,
+    scene_cache=None,
 ):
     """Collect pairwise evidence without changing its scoring population."""
     from rcr.proposed.cache.native import NativeTargetBatch
@@ -513,6 +595,7 @@ def _score_target_components(
                     prepared,
                     compute_context,
                     state,
+                    scene_cache,
                 )
             else:
                 # Keep the public reader/scorer API for legacy and third-party caches.
@@ -583,6 +666,7 @@ def _score_packed_targets(
     prepared,
     compute_context,
     state,
+    scene_cache=None,
 ):
     """Match actual detections, then load/score evidence only where H can be nonzero."""
     from rcr.proposed.cache.native import NativeTargetBatch
@@ -672,7 +756,13 @@ def _score_packed_targets(
     if compute_context:
         if not model.training and state.layout is None:
             state.layout = _reasoning_layout(query, state.flags_cpu)
-        scene = cache.load_scenes(targets[rows]).to(device, non_blocking=True).float()
+        if scene_cache is None:
+            scene = (
+                cache.load_scenes(targets[rows]).to(device, non_blocking=True).float()
+            )
+        else:
+            scene = scene_cache.load(targets[rows], cache, model.visual_proj)
+            context_options["scene_projected"] = True
         context = model.score_aligned_context(
             chosen,
             scene,
@@ -780,6 +870,19 @@ def retrieve_rankings(
             state=need_state,
             budget_mib=gpu_cache_mib,
         )
+        scene_cache = (
+            _ProjectedScenes.for_retrieval(
+                cache,
+                model,
+                device,
+                gpu_cache_mib,
+                gallery_batches,
+                gallery_state,
+                len(gallery_ids),
+            )
+            if compute_context
+            else None
+        )
         timings["gallery_encoding"] += perf_counter() - stage
         subject_groups = {}
         for index, sample in enumerate(samples):
@@ -881,6 +984,7 @@ def retrieve_rankings(
                     compute_context=compute_context,
                     prefetch_batches=prefetch_batches,
                     return_cpu=True,
+                    scene_cache=scene_cache,
                 )
                 timings["fine_scoring"] += perf_counter() - stage
                 stage = perf_counter()

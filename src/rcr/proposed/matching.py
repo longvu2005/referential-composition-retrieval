@@ -245,11 +245,23 @@ def partial_identity_matching(
                 duplicate_iou,
             )
         assigned = np.full((b, q), -1, dtype=np.int64)
-        for n in range(b):
+        counts = selected_cpu.sum(1)
+        singles = np.flatnonzero((counts == 1) & valid_cpu.any(1))
+        if len(singles):
+            # One selected crop has no competing assignments. Use the same FP32
+            # utility and column order as the one-row solver (including ties).
+            row = selected_cpu[singles].argmax(1)
+            pair = similarity_cpu[singles, row]
+            valid = valid_cpu[singles]
+            if not np.isfinite(pair[valid]).all():
+                raise ValueError("non-finite identity evidence in fine matching")
+            allowed = valid & (pair > identity_threshold)
+            utility = priority_cpu[singles, row, None] * (pair - identity_threshold)
+            column = np.where(allowed, utility, -np.inf).argmax(1)
+            assigned[singles, row] = np.where(allowed.any(1), column, -1)
+        for n in np.flatnonzero((counts > 1) & valid_cpu.any(1)):
             rows = np.flatnonzero(selected_cpu[n])
             columns = np.flatnonzero(valid_cpu[n])
-            if not len(rows) or not len(columns):
-                continue
             pair = similarity_cpu[n][np.ix_(rows, columns)]
             if not np.isfinite(pair).all():
                 raise ValueError("non-finite identity evidence in fine matching")

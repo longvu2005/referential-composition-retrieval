@@ -1225,6 +1225,34 @@ def test_replay_rejects_settings_that_change_the_shortlist(tiny_ranker):
     assert torch.equal(unchanged["rankings"], source["rankings"])
 
 
+@pytest.mark.parametrize("stale_branch", [False, True])
+def test_bounded_calibration_reuses_only_identical_reports(
+    saved_pipeline, monkeypatch, stale_branch
+):
+    cfg, data, _ = saved_pipeline
+    source = retrieve.retrieve(cfg)
+    source["score_config"]["fine_score_mode"] = "bounded"
+    source = replay_rankings(source)
+    expected = evaluate_retrieval_output(
+        data, [data.samples_by_id["val"]], source, cfg["candidate_ks"], split="val"
+    )
+    if stale_branch:
+        source["fine_rankings"] = source["fine_rankings"].flip(1)
+    calls = []
+
+    def evaluate(*args, **kwargs):
+        calls.append(True)
+        return evaluate_retrieval_output(*args, **kwargs)
+
+    monkeypatch.setattr(calibration, "evaluate_retrieval_output", evaluate)
+    result = calibration.calibrate_rankings(
+        source, data, [data.samples_by_id["val"]], cfg
+    )
+    assert len(calls) == (2 if stale_branch else 1)
+    expected["overall"].update(selection_metrics(expected))
+    assert result.metrics == expected
+
+
 def test_default_bounded_config_uses_fixed_coefficients():
     cfg = load_config("configs/proposed.yaml")
     offline = load_config("configs/calibration.yaml")

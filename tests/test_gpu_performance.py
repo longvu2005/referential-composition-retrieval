@@ -316,6 +316,7 @@ def test_packed_native_transfer_matches_dense_fda_and_skips_null_images(
         assignments.fill_(-1)
     packed = native.load_matched_targets(images, assignments)
     assert reads == ([] if all_null else [1, 2])
+    assert packed.positions.tolist() == ([] if all_null else [0, 2, 9, 4, 5, 7])
     assert len(packed.values) == int((assignments >= 0).sum())
     assert packed.values.numel() < 4 * 8 * 5 * 3
     member = torch.tensor([[[1.0, 0.7, 0, 0], [0, 0, 0.8, 1]]]).expand(4, -1, -1)
@@ -702,6 +703,34 @@ def test_box_suppression_has_no_per_box_tensor_scalar_reads():
     assert not counts.calls["aten._local_scalar_dense.default"]
 
 
+def test_single_member_matches_solver_ties_and_threshold_in_mixed_batch(monkeypatch):
+    from scipy import optimize
+
+    calls = []
+    solve = optimize.linear_sum_assignment
+
+    def counted(cost, **kwargs):
+        calls.append(cost.shape)
+        return solve(cost, **kwargs)
+
+    monkeypatch.setattr(optimize, "linear_sum_assignment", counted)
+    query = torch.eye(2).expand(4, 2, 2)
+    target = torch.tensor([[float("nan"), 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0]])
+    member = torch.tensor([[[0.0, 0.4]], [[0.7, 0.4]], [[0.0, 0.4]], [[0.0, 0.0]]])
+    valid = torch.tensor([[False, True, True, True]]).expand(4, 4).clone()
+    valid[2, 1:3] = False  # Remaining real edge ties the null threshold.
+    result = partial_identity_matching(
+        query,
+        target.expand(4, 4, 2),
+        member,
+        torch.ones(4, 1, dtype=torch.bool),
+        valid,
+        identity_threshold=0.0,
+    )
+    assert result.indices.tolist() == [[-1, 1], [3, 1], [-1, -1], [-1, -1]]
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("device", DEVICES)
 def test_matching_preserves_private_nulls_duplicates_and_masked_nan(device):
     query = torch.tensor([[[1.0, 0], [0, 1], [torch.nan, torch.nan]]], device=device)
@@ -982,6 +1011,61 @@ def test_retrieval_query_batching_preserves_order_and_evidence(tiny_ranker):
     for key, value in expected.items():
         if isinstance(value, torch.Tensor):
             torch.testing.assert_close(actual[key], value)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_projected_scene_cache_preserves_order_across_evictions(device):
+    torch.manual_seed(56)
+    features = torch.randn(8, 9, 12, dtype=torch.float16)
+    projection = torch.nn.Linear(12, 16).to(device)
+    reads = []
+
+    def load(images):
+        reads.append(images.tolist())
+        return features[images]
+
+    cache = SimpleNamespace(load_scenes=load)
+    scenes = ranking._ProjectedScenes(torch.empty(3, 9, 16, device=device))
+    with torch.inference_mode():
+        for ids in ([2, 1, 4], [0, 2, 0], [2, 0], [1, 4, 0, 6], [1, 0, 4]):
+            images = torch.tensor(ids)
+            expected = projection(features[images].to(device).float())
+            actual = scenes.load(images, cache, projection)
+            torch.testing.assert_close(actual, expected)
+            assert len(scenes.slots) <= 3
+    assert reads == [[2, 1, 4], [0], [1, 4, 0, 6], [1]]
+
+
+def test_retrieval_reuses_only_target_scene_projection(tiny_ranker, monkeypatch):
+    cache, model, _, _, _ = tiny_ranker
+    model.visual_proj = torch.nn.Linear(8, 8)
+    model.fine_matching["identity_threshold"] = -1.0
+    reads = []
+
+    def load(images):
+        reads.extend(images.tolist())
+        return cache.scenes[images]
+
+    monkeypatch.setattr(cache, "load_scenes", load, raising=False)
+    settings = dict(
+        fine_score_mode="bounded", top_m=len(cache.image_ids), tau_bg=-100.0
+    )
+    expected = _rank(tiny_ranker, **settings)
+    original_reads = list(reads)
+    reads.clear()
+    monkeypatch.setattr(
+        ranking._ProjectedScenes,
+        "for_retrieval",
+        lambda *args: ranking._ProjectedScenes(torch.empty(len(cache.image_ids), 4, 8)),
+    )
+    actual = _rank(tiny_ranker, **settings)
+    assert len(reads) == len(set(original_reads)) < len(original_reads)
+    for key, value in expected.items():
+        if isinstance(value, torch.Tensor):
+            torch.testing.assert_close(actual[key], value)
+    reads.clear()
+    _rank(tiny_ranker, **settings, compute_context=False, context_weight=0.0)
+    assert not reads
 
 
 @pytest.mark.parametrize("prefetch", [0, 1])

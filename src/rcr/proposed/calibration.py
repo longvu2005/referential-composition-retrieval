@@ -101,15 +101,17 @@ def calibrate_rankings(
         for key, parameter in CALIBRATION_PARAMETERS.items()
     }
     bounded = output["score_config"]["fine_score_mode"] == BOUNDED_SCORE_MODE
+    fixed = None
     if bounded:
         grid = {key: [output["score_config"][key]] for key in grid}
-    validate_artifact(output)
+        fixed = replay_rankings(output)  # Replay also validates the source artifact.
+    else:
+        validate_artifact(output)
     reference = evaluate_retrieval_output(
         data, samples, output, candidate_cutoffs(cfg), split="val"
     )
     evaluator = TopMSelectionEvaluator(samples, output)
     support = torch.isfinite(output["coarse_topm_scores"])
-    fixed = replay_rankings(output) if bounded else None
     if not bounded:
         coarse_z = normalize_fusion_rows(output["coarse_topm_scores"], support)
     fingerprint = split_fingerprint(data, "val")
@@ -167,8 +169,18 @@ def calibrate_rankings(
             output, **{key: best[key] for key in CALIBRATED_RETRIEVAL_KEYS}
         )
     )
-    best_metrics = evaluate_retrieval_output(
-        data, samples, best_output, candidate_cutoffs(cfg), split="val"
+    # Bounded retrieval has one fixed candidate. Its official report already
+    # covers every branch when replay reproduces the submitted permutations.
+    same_rankings = bounded and all(
+        key in output and torch.equal(output[key], best_output[key])
+        for key in ("rankings", "fine_rankings", "fafa_rankings")
+    )
+    best_metrics = (
+        reference
+        if same_rankings
+        else evaluate_retrieval_output(
+            data, samples, best_output, candidate_cutoffs(cfg), split="val"
+        )
     )
     selected_metrics = selection_metrics(best_metrics)
     if any(best[key] != value for key, value in selected_metrics.items()):

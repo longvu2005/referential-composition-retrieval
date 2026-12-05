@@ -760,6 +760,12 @@ def test_fafa_and_queries_are_independent_of_scene_but_bind_exact_detections(
         return read_geometry(index)
 
     monkeypatch.setattr(gallery.detections, "load_geometry", count_geometry)
+    with monkeypatch.context() as scenes_only:
+        scenes_only.setattr(
+            gallery, "person_row", lambda *_: pytest.fail("person read")
+        )
+        gallery.load_scenes(torch.tensor([0, 0, 1]))
+        assert not geometry_reads
     gallery.load_person_geometry(torch.tensor([0, 1]))
     patches, people, boxes, mask = gallery.load(torch.tensor([0, 1]))
     gallery.load_person_geometry(torch.tensor([1, 0]))

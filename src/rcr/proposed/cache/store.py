@@ -386,7 +386,7 @@ class GalleryCache:
     def load_scenes(self, indices: Tensor) -> Tensor:
         """Retain frozen storage precision until patches reach the compute device."""
         rows = indices.tolist()
-        items = {i: self._get_item(i)["scene"] for i in dict.fromkeys(rows)}
+        items = {i: self._get_scene(i) for i in dict.fromkeys(rows)}
         if not rows:
             return torch.empty(0, self.patch_hw[0] * self.patch_hw[1], self.scene_dim)
         return torch.stack([items[i] for i in rows])
@@ -424,13 +424,20 @@ class GalleryCache:
                 raise ValueError("cache person box count differs from index.pt")
         return item
 
+    def _get_scene(self, index: int) -> Tensor:
+        if self.detections is None:
+            return self._get_item(index)["scene"]
+        if self._scene_cache is None:
+            raise ValueError("loading scene features requires data.scene_cache")
+        return self._cached(index, lambda: self._scene_cache._load_item(index)["scene"])
+
     def _load_item(self, index: int) -> dict:
         if self.detections is not None:
-            if self._scene_cache is None:
-                raise ValueError("loading scene features requires data.scene_cache")
-            item = self._scene_cache._load_item(index)
-            item["boxes_scene"] = self._scene_boxes(index)
-            item["persons"] = self.person_row(index).clone()
+            item = {
+                "scene": self._get_scene(index),
+                "boxes_scene": self._scene_boxes(index),
+                "persons": self.person_row(index),
+            }
         elif self._scene_cache is not None:
             # The published person index is authoritative. Clone rows so an LRU
             # item does not retain the entire memory-mapped tensor storage.
@@ -452,6 +459,10 @@ class GalleryCache:
         return item
 
     def _get_item(self, index: int) -> dict:
+        if self.detections is not None:
+            # The scene and geometry have independent entries. Persons are views
+            # of the packed index and are copied by the batch collator.
+            return self._load_item(index)
         return self._cached(index, lambda: self._load_item(index))
 
     def _cached(self, key, load):
