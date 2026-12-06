@@ -43,7 +43,11 @@ class Views:
         crops, owners = [], []
         for row, views in items:
             for v, box in enumerate(views):
-                crops.append(rgb.crop(tuple(box)))
+                crop = rgb.crop(tuple(box[:4]))
+                if len(box) > 4 and box[4]:
+                    # A fifth box element asks for the horizontal mirror of the view.
+                    crop = crop.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                crops.append(crop)
                 owners.append((row, v))
         pixels = self.processor(crops, return_tensors="pt")["pixel_values"]
         return pixels, torch.tensor(owners)

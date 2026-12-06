@@ -23,14 +23,19 @@ class PersonBank:
         self.body = F.normalize(crops().body.float(), dim=-1)
 
 
-def person_columns(cohort, bank):
+def production_prompts(public):
+    parsed = condition(public)
+    return parsed.prompts if parsed is not None and any(parsed.prompts) else None
+
+
+def person_columns(cohort, bank, prompt_fn=production_prompts):
     out = cohort.output
     x = torch.zeros((*out["base_scores"].shape, 2, len(NAMES)))
     prompts = {}
     for i, public in enumerate(cohort.public):
-        parsed = condition(public)
-        if parsed is not None and any(parsed.prompts):
-            prompts[i] = parsed.prompts
+        pair = prompt_fn(public)
+        if pair is not None and any(pair):
+            prompts[i] = pair
     vectors = encode_texts({p for pair in prompts.values() for p in pair if p})
     for i, pair in prompts.items():
         ids = cohort.context[i].nonzero().flatten()
@@ -58,6 +63,6 @@ def person_columns(cohort, bank):
     return x
 
 
-def person_z(cohort, bank):
+def person_z(cohort, bank, prompt_fn=production_prompts):
     """Standardize within each query's support with bound-order statistics."""
-    return standardize(person_columns(cohort, bank), cohort.context)
+    return standardize(person_columns(cohort, bank, prompt_fn), cohort.context)
