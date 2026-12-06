@@ -1,147 +1,47 @@
-"""Small cached inputs and frozen text doubles for CPU workflow tests."""
+"""Small synthetic features with the production D + A4 cache formats."""
 
+import json
 import re
-from types import SimpleNamespace
+from pathlib import Path
 
 import torch
-from torch import nn
 
-from rcr.proposed import ranking
-from rcr.proposed import train as training
+from rcr.common import detection
+from rcr.common.config import load_config
+from rcr.common.io import sha256_file
+from rcr.proposed.cache.crops import CROP_LAYOUT, CROP_POLICY
+from rcr.proposed.cache.scene import PATCH_HW, ROI_HW, SCENE_HW, SCENE_LAYOUT
+from rcr.proposed.calibration import album_bucket
+from rcr.proposed.conditions import query_prompts, selectors
+from rcr.proposed.contracts import tensor_digest
+from rcr.proposed.nn.encoders import (
+    NATIVE_TEXT_POLICY,
+    TEXT_POLICY,
+    QueryTextCache,
+    _text_key,
+)
+from rcr.proposed.nn.grounding import DEFAULT_GROUNDING_CONFIG, SubjectGrounding
 
-
-class Tokenizer:
-    padding_side = "right"
-    pad_token_id = 0
-    eos_token_id = 6
-
-    def __len__(self):
-        return 7
-
-    def __call__(self, texts, padding=True, return_tensors=None, **kwargs):
-        texts = [texts] if isinstance(texts, str) else texts
-        rows, offsets = [], []
-        for text in texts:
-            matches = list(re.finditer(r"\w+|[^\w\s]", text))
-            rows.append(
-                [
-                    5,
-                    *[
-                        {"subject": 1, "1": 2, "2": 3}.get(m.group().lower(), 4)
-                        for m in matches
-                    ],
-                    6,
-                ]
-            )
-            offsets.append([(0, 0), *[m.span() for m in matches], (0, 0)])
-        if kwargs.get("return_offsets_mapping"):
-            return {"input_ids": rows, "offset_mapping": offsets}
-        length = max(map(len, rows))
-        ids = torch.zeros(len(rows), length, dtype=torch.long)
-        mask = torch.zeros_like(ids)
-        for n, row in enumerate(rows):
-            ids[n, : len(row)] = torch.tensor(row)
-            mask[n, : len(row)] = 1
-        return {"input_ids": ids, "attention_mask": mask}
-
-    def save_pretrained(self, path):
-        path.mkdir(parents=True)
-
-
-class TextBackbone(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.config = SimpleNamespace(
-            hidden_size=8, projection_dim=8, max_position_embeddings=77, eos_token_id=2
-        )
-        self.embedding = nn.Embedding.from_pretrained(
-            torch.randn(7, 8, generator=torch.Generator().manual_seed(41))
-        )
-        self.text_projection = nn.Identity()
-
-    def forward(self, input_ids, attention_mask):
-        del attention_mask
-        return SimpleNamespace(last_hidden_state=self.embedding(input_ids))
-
-
-class TinyCache:
-    def __init__(self):
-        self.image_ids = ["q", "a", "n", "vq", "va", "vn"]
-        self.by_id = {image_id: n for n, image_id in enumerate(self.image_ids)}
-        generator = torch.Generator().manual_seed(7)
-        self.scenes = torch.randn(6, 4, 8, generator=generator)
-        self.persons = torch.randn(6, 1, 8, generator=generator)
-        self.mask = torch.ones(6, 1, dtype=torch.bool)
-        self.boxes = torch.tensor([0.0, 0.0, 1.0, 1.0]).expand(6, 1, 4)
-        self.patch_hw = (2, 2)
-        self.scene_dim = self.person_dim = self.global_dim = 8
-        self.cache_id = "tiny"
-        self.scene_cache_id = "tiny-scene"
-        self.detection_cache_id = "tiny-detections"
-        self.encoder_metadata = {
-            "image_encoder": None,
-            "person_encoder": None,
-            "detector": None,
-        }
-        self.native = SimpleNamespace(dim=5, metadata={"version": "tiny", "dim": 5})
-
-    def validate_gallery(self, _ids):
-        pass
-
-    def validate_samples(self, _samples):
-        pass
-
-    def load(self, indices):
-        return (
-            self.scenes[indices],
-            self.persons[indices],
-            self.boxes[indices],
-            self.mask[indices],
-        )
-
-    def load_groups(self, *groups):
-        return tuple(self.load(indices) for indices in groups)
-
-    def load_persons(self, indices):
-        return self.persons[indices], self.mask[indices]
-
-    def load_person_geometry(self, indices):
-        return self.persons[indices], self.boxes[indices], self.mask[indices]
-
-    def person_row(self, index):
-        return self.persons[index, self.mask[index]]
-
-    def load_global_features(self, indices):
-        return self.scenes[indices].mean(1)
-
-    def load_geometry(self, index):
-        return {
-            "boxes_pixel": self.boxes[index],
-            "boxes_scene": self.boxes[index],
-        }
-
-    def native_queries(self, samples, max_people):
-        return torch.ones(len(samples), len(samples[0]["subjects"]), max_people, 5)
-
-    def native_targets(self, indices, max_people):
-        return torch.ones(len(indices), max_people, 3, 5)
-
-
-class WandbRun:
-    def __init__(self):
-        self.metrics = []
-        self.logs = []
-        self.summary = {}
-        self.finished = False
-
-    def define_metric(self, *args, **kwargs):
-        self.metrics.append((args, kwargs))
-
-    def log(self, values):
-        self.logs.append(values)
-
-    def finish(self):
-        self.finished = True
+SELECT = (
+    "Identify Subject 1 as the person on the left and "
+    "Subject 2 as the person on the right"
+)
+CHANGE = (
+    "then retrieve target images where Subject 1 is wearing a red hat "
+    "while Subject 2 is sitting"
+)
+BODY = torch.tensor([[5.0, 8.0, 45.0, 95.0], [55.0, 8.0, 96.0, 95.0]])
+HEAD = torch.tensor([[10.0, 10.0, 22.0, 22.0], [60.0, 10.0, 72.0, 22.0]])
+LAYOUTS = {
+    "query": ("p1", "p2"),
+    "positive": ("p1", "p2"),
+    "swapped": ("p2", "p1"),
+    "partial": ("p1", "o1"),
+    "other": ("o1", "o2"),
+    "pair": ("p1", "p2"),
+    "mirror": ("p2", "p1"),
+    "empty": (),
+}
 
 
 def _sample(sample_id, query, target):
@@ -158,64 +58,264 @@ def _sample(sample_id, query, target):
     }
 
 
-def _only_loss(name):
-    settings = training.loss_settings({})
-    for key in settings:
-        if key.endswith("weight"):
-            settings[key] = float(key == f"{name}_weight")
-    return settings
+def _albums():
+    """Album names in and outside the TRAIN calibration hash bucket."""
+    inside = [f"album{i}" for i in range(200) if album_bucket(f"album{i}", 5)]
+    outside = [f"album{i}" for i in range(200) if not album_bucket(f"album{i}", 5)]
+    return inside, outside
 
 
-def _has_gradient(module):
-    return any(
-        p.grad is not None and p.grad.abs().sum() > 0 for p in module.parameters()
-    )
-
-
-def _rank(tiny_ranker, **overrides):
-    cache, model, text, samples, settings = tiny_ranker
-    return ranking.retrieve_rankings(
-        samples,
-        cache,
-        Tokenizer(),
-        text,
-        model,
-        torch.device("cpu"),
-        gallery_ids=cache.image_ids,
-        **{**settings, **overrides},
-    )
-
-
-def _add_gallery_image(cache, data, image_id, split):
-    cache.by_id[image_id] = len(cache.image_ids)
-    cache.image_ids.append(image_id)
-    for name in ("scenes", "persons", "boxes", "mask"):
-        value = getattr(cache, name)
-        setattr(cache, name, torch.cat((value, value[:1])))
-    data.images_by_id[image_id] = {
-        "image_id": image_id,
-        "path": f"{split}/{image_id}.jpg",
+def write_text_features(root, samples):
+    generator = torch.Generator().manual_seed(417)
+    features = root / "features"
+    features.mkdir(parents=True)
+    signature = {
+        "policy": TEXT_POLICY,
+        "dtype": "float16",
+        "dim": 768,
+        "cache_id": "fixture-text",
     }
-    data.gt_head_boxes_by_image[image_id] = [
-        {"identity_id": "p1", "x": 0.2, "y": 0.1, "width": 0.2, "height": 0.2}
-    ]
-
-
-def _fusion_example(source, context):
-    """Keep a real artifact contract while controlling a three-candidate tradeoff."""
-    from rcr.proposed.replay import replay_rankings
-
-    source = dict(source)
-    order = torch.tensor(
-        [[source["gallery_ids"].index(image) for image in ("va", "vn", "vx")]],
-        dtype=torch.int32,
+    texts = sorted({text for row in samples for text in QueryTextCache._texts(row)})
+    for text in texts:
+        offsets = [match.span() for match in re.finditer(r"\w+", text)] + [(0, 0)]
+        key = _text_key(text)
+        tokens = torch.randn(len(offsets), 768, generator=generator).half()
+        torch.save(
+            {
+                "key": key,
+                "signature": signature,
+                "tokens": tokens,
+                "offsets": torch.tensor(offsets),
+            },
+            features / f"{key}.pt",
+        )
+    torch.save(
+        {**signature, "keys": [_text_key(text) for text in texts]}, root / "index.pt"
     )
-    source["coarse_rankings"] = source["coarse_topm"] = order
-    source["rankings"] = order
-    source["coarse_topm_scores"] = torch.tensor([[2.0, 1.0, 0.0]])
-    for mode in ("subject_mean",):
-        source[f"binding_{mode}"] = torch.zeros(1, 3)
-    source["fafa_binding"] = source[f"binding_{source['score_config']['pooling']}"]
-    source["coverage"] = torch.ones(1, 3)
-    source["context"] = torch.tensor([context])
-    return replay_rankings(source)
+
+
+def write_native_text(root, samples, extra=()):
+    generator = torch.Generator().manual_seed(911)
+    texts = [text for row in samples for text in query_prompts(row)]
+    for row in samples:
+        parsed = selectors(row)
+        if parsed is not None:
+            texts.extend(p for prompts, _ in parsed for p in prompts)
+    texts = list(dict.fromkeys([*texts, *extra]))
+    vectors = torch.nn.functional.normalize(
+        torch.randn(len(texts), 768, generator=generator)
+    )
+    root.mkdir(parents=True)
+    torch.save(
+        {
+            "policy": NATIVE_TEXT_POLICY,
+            "cache_id": "fixture-native",
+            "runtime": {"device": "cpu"},
+            "texts": texts,
+            "vectors": vectors,
+        },
+        root / "index.pt",
+    )
+
+
+def prepared_workflow(root: Path, *, train_queries=4):
+    """TRAIN/VAL/TEST with two-person RELATIONAL queries and shared slot order."""
+    cfg = load_config("configs/proposed.yaml")
+    final, det, crops, scenes, texts, native = (
+        root / name
+        for name in ("final", "detections", "crops", "scene", "text", "native")
+    )
+    (final / "splits").mkdir(parents=True)
+    det.mkdir()
+    crops.mkdir()
+    (scenes / "features").mkdir(parents=True)
+    inside, outside = _albums()
+    samples, images, heads, identities = [], [], [], []
+    counter = 0
+    for split in ("train", "val", "test"):
+        ids = {}
+        for role, layout in LAYOUTS.items():
+            pool = inside if role in ("positive",) else outside
+            name = f"{pool[counter % len(pool)]}_{split}{role}"
+            counter += 1
+            ids[role] = name
+            images.append({"image_id": name, "path": f"{split}/{name}.jpg"})
+            identities.append(layout)
+            for slot, identity in enumerate(layout):
+                x1, y1, x2, y2 = HEAD[slot].tolist()
+                heads.append(
+                    {
+                        "image_id": name,
+                        "identity_id": identity,
+                        "x": x1,
+                        "y": y1,
+                        "width": x2 - x1,
+                        "height": y2 - y1,
+                    }
+                )
+        query_roles = ["query", "positive", "pair", "mirror"][
+            : train_queries if split == "train" else 1
+        ]
+        split_ids = []
+        for n, role in enumerate(query_roles):
+            left, right = LAYOUTS[role]
+            positives = [
+                ids[r]
+                for r, layout in LAYOUTS.items()
+                if layout == (left, right) and r != role
+            ]
+            sample = {
+                **_sample(f"{split}-sample-{n}", ids[role], positives[0]),
+                "case_type": "RELATIONAL",
+                "positive_image_ids": positives,
+                "final_desc": SELECT,
+                "final_change": CHANGE,
+                "subjects": [
+                    {"subject_id": 1, "identity_ids": [left]},
+                    {"subject_id": 2, "identity_ids": [right]},
+                ],
+            }
+            samples.append(sample)
+            split_ids.append(sample["sample_id"])
+        (final / "splits" / f"{split}.txt").write_text(
+            "".join(f"{sample_id}\n" for sample_id in split_ids)
+        )
+
+    def jsonl(name, rows):
+        (final / name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    jsonl("samples.jsonl", samples)
+    jsonl("images.jsonl", images)
+    jsonl("gallery.jsonl", [{"image_id": row["image_id"]} for row in images])
+    jsonl("head_boxes.jsonl", heads)
+    jsonl("context_pairs.jsonl", [])
+    (final / "manifest.json").write_text('{"version":"synthetic"}')
+    names = [row["image_id"] for row in images]
+    counts = torch.tensor([len(layout) for layout in identities])
+    offsets = torch.cat((torch.zeros(1, dtype=torch.long), counts.cumsum(0)))
+    total = int(offsets[-1])
+    index = {
+        "layout": detection.HEAD_LAYOUT,
+        "source": detection._source(),
+        "detector": cfg["detector"],
+        "prompt": "person",
+        "image_ids": names,
+        "image_sizes": torch.full((len(names), 2), 100),
+        "offsets": offsets,
+        "boxes_pixel": BODY.repeat(total // 2, 1),
+        "head_boxes_pixel": HEAD.repeat(total // 2, 1),
+        "head_valid": torch.ones(total, dtype=torch.bool),
+    }
+    index["cache_id"] = detection._cache_id(index)
+    torch.save(index, det / "index.pt")
+
+    generator = torch.Generator().manual_seed(837)
+    base = {
+        name: (
+            torch.randn(768, generator=generator),
+            torch.randn(768, generator=generator),
+        )
+        for name in ("p1", "p2", "o1", "o2")
+    }
+    body = torch.zeros(total, 768)
+    head = torch.zeros(total, 768)
+    slot = 0
+    for layout in identities:
+        for identity in layout:
+            body[slot] = base[identity][0] + 0.3 * torch.randn(768, generator=generator)
+            head[slot] = base[identity][1] + 0.3 * torch.randn(768, generator=generator)
+            slot += 1
+    content = {
+        "image_ids": names,
+        "offsets": offsets,
+        "head_valid": index["head_valid"],
+        "covered": torch.ones(len(names), dtype=torch.bool),
+        "body": body.half(),
+        "head": head.half(),
+        "encoder": cfg["image_encoder"],
+        "preprocessing": CROP_POLICY,
+        "detection_cache_id": index["cache_id"],
+    }
+    torch.save(
+        {
+            "layout": CROP_LAYOUT,
+            "format_version": 1,
+            "cache_id": tensor_digest(content),
+            **content,
+            "sources": [{"kind": "synthetic"}],
+        },
+        crops / "index.pt",
+    )
+    references = {row["query_image_id"] for row in samples}
+    roi = torch.tensor([name in references for name in names])
+    for i, (name, count) in enumerate(zip(names, counts.tolist(), strict=True)):
+        if not roi[i]:
+            continue
+        torch.save(
+            {
+                "cache_id": "fixture-scene",
+                "image_id": name,
+                "global": torch.randn(768, generator=generator),
+                "scene": torch.randn(64, 768, generator=generator).half(),
+                "scene_mask": torch.ones(64, dtype=torch.bool),
+                "roi": torch.randn(count, 6, 768, generator=generator).half(),
+                "roi_mask": torch.ones(count, 6, dtype=torch.bool),
+                "boxes": BODY[:count] / 100,
+                "heads": HEAD[:count] / 100,
+                "head_valid": torch.ones(count, dtype=torch.bool),
+            },
+            scenes / "features" / f"{i}.pt",
+        )
+    torch.save(
+        {
+            "layout": SCENE_LAYOUT,
+            "format_version": 5,
+            "available": torch.ones(len(names), dtype=torch.bool),
+            "roi_available": roi,
+            "cache_id": "fixture-scene",
+            "detection_cache_id": index["cache_id"],
+            "counts": counts,
+            "image_ids": names,
+            "scene_dim": 768,
+            "global_dim": 768,
+            "raw_patch_hw": PATCH_HW,
+            "patch_hw": SCENE_HW,
+            "roi_hw": ROI_HW,
+            "image_encoder": cfg["image_encoder"],
+            "storage_dtype": "float16",
+            "global_features": torch.randn(len(names), 768, generator=generator),
+        },
+        scenes / "index.pt",
+    )
+    write_text_features(texts, samples)
+    write_native_text(native, samples)
+    torch.manual_seed(5)
+    grounding = SubjectGrounding(**DEFAULT_GROUNDING_CONFIG)
+    grounding_path = root / "grounding.pt"
+    torch.save(
+        {
+            "architecture_version": "siglip2-subject-aligned",
+            "model": {f"grounding.{k}": v for k, v in grounding.state_dict().items()},
+        },
+        grounding_path,
+    )
+    cfg["data"].update(
+        final_dir=str(final),
+        image_root=str(root / "images"),
+        detection_cache=str(det),
+        crop_cache=str(crops),
+        scene_cache=str(scenes),
+        text_cache=str(texts),
+        native_text_cache=str(native),
+    )
+    cfg["cache"]["supervision_cache"] = str(root / "supervision.json")
+    cfg["model"]["grounding_checkpoint"] = str(grounding_path)
+    cfg["model"]["grounding_checkpoint_sha256"] = sha256_file(grounding_path)
+    cfg["runtime"]["device"] = "cpu"
+    cfg["recipe"]["seeds"]["0"]["identity_threshold"] = -1.0
+    cfg["train"]["identity"].update(steps=12, identities=4, crops_per_identity=2)
+    cfg["train"]["selector"].update(epochs=3, batch_size=2)
+    cfg["retrieval"].update(query_batch_size=2, selector_batch_size=2)
+    cfg["output"]["dir"] = str(root / "run")
+    cfg["checkpoint"] = str(root / "run" / "best.pt")
+    return cfg

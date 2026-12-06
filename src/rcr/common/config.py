@@ -1,12 +1,9 @@
 """Plain YAML loading and explicit dotted overrides; no config inheritance."""
 
-import math
 from copy import deepcopy
 from pathlib import Path
 
 import yaml
-
-from rcr.proposed.contracts import CALIBRATION_PARAMETERS
 
 
 def load_config(path: str | Path) -> dict:
@@ -56,39 +53,6 @@ def parse_overrides(items: list[str]) -> dict:
     return overrides
 
 
-def calibration_settings(settings: dict) -> dict:
-    """Validate coefficient grids without importing model code."""
-    if not isinstance(settings, dict):
-        raise ValueError("evaluation.calibration must be a mapping")
-    if unknown := settings.keys() - CALIBRATION_PARAMETERS.keys():
-        raise ValueError(f"unknown calibration settings: {', '.join(sorted(unknown))}")
-    result = {}
-    for key in CALIBRATION_PARAMETERS:
-        weights = settings.get(key)
-        if weights is not None and (
-            not isinstance(weights, list)
-            or not weights
-            or any(
-                type(value) not in (int, float) or not math.isfinite(value) or value < 0
-                for value in weights
-            )
-            or len(set(weights)) != len(weights)
-        ):
-            raise ValueError(f"{key} must be distinct finite nonnegative weights")
-        result[key] = None if weights is None else list(weights)
-    return result
-
-
-def checkpoint_settings(settings: dict) -> dict:
-    """Validate checkpoint cadence independently of the numerical experiment."""
-    if not isinstance(settings, dict) or settings.keys() - {"every_steps"}:
-        raise ValueError("checkpointing accepts only every_steps")
-    value = settings.get("every_steps", 50)
-    if type(value) is not int or value < 1:
-        raise ValueError("checkpointing.every_steps must be a positive integer")
-    return {"every_steps": value}
-
-
 def supervision_settings(settings: dict) -> dict:
     """Resolve the GT head match threshold and its unmatched score offset."""
     if not isinstance(settings, dict) or settings.keys() - {"head_iou", "match_offset"}:
@@ -102,57 +66,59 @@ def supervision_settings(settings: dict) -> dict:
     return {"head_iou": float(head_iou), "match_offset": float(offset)}
 
 
+def seed_recipe(cfg: dict, seed: int | None = None) -> dict:
+    """The locked score recipe for one seed: shared coefficients and seed values."""
+    recipe = cfg["recipe"]
+    seed = cfg["train"]["seed"] if seed is None else seed
+    values = recipe.get("seeds", {}).get(str(seed))
+    if values is None:
+        raise ValueError(f"recipe.seeds has no locked values for seed {seed}")
+    return {
+        "top_m": recipe["top_m"],
+        "coarse_weights": recipe["coarse_weights"],
+        "fine_weights": values["fine_weights"],
+        "identity_threshold": values["identity_threshold"],
+        "identity_weight": recipe["identity_weight"],
+        "context_weight": recipe["context_weight"],
+    }
+
+
 def validate_training_schedule(cfg: dict) -> None:
-    """Reject no-op training, bad seeds and invalid intervals before any writes."""
-    obsolete = (
-        ("train", ("matching_epochs", "matching_margin", "stage")),
-        ("optimizer", ("matching_lr",)),
-        (None, ("matching_initialization",)),
-    )
-    for section, keys in obsolete:
+    """Reject obsolete settings, invalid seeds and missing recipes before writes."""
+    obsolete = {
+        "train": (
+            "epochs",
+            "context_warmup_epochs",
+            "candidates",
+            "identity_sampling",
+            "sampling",
+            "context_batch_size",
+        ),
+        "data": ("fafa_image_cache", "fafa_query_cache", "positive_catalog"),
+        None: ("person_encoder", "loss", "optimizer"),
+    }
+    for section, keys in obsolete.items():
         settings = cfg if section is None else cfg.get(section, {})
         for key in keys:
             if key in settings:
                 label = key if section is None else f"{section}.{key}"
-                raise ValueError(f"{label} is obsolete. Use configs/proposed.yaml.")
-    for key in ("epochs", "batch_size"):
-        value = cfg["train"][key]
-        if type(value) is not int or value < 1:
-            raise ValueError(f"train.{key} must be a positive integer")
+                raise ValueError(
+                    f"{label} belongs to the archived siglip2-subject-aligned "
+                    "architecture. Use configs/proposed.yaml."
+                )
     seed = cfg["train"].get("seed")
-    if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("train.seed must be an integer in [0, 2**64)")
+    if type(seed) is not int or not 0 <= seed < 2**63:
+        raise ValueError("train.seed must be a nonnegative integer")
     deterministic = cfg.get("runtime", {}).get("deterministic", True)
     if type(deterministic) is not bool:
         raise ValueError("runtime.deterministic must be true or false")
-    context_batch_size = cfg["train"].get("context_batch_size", 64)
-    if type(context_batch_size) is not int or context_batch_size < 1:
-        raise ValueError("train.context_batch_size must be a positive integer")
-    prefetch = cfg["train"].get("prefetch_batches", 0)
-    if type(prefetch) is not int or prefetch not in (0, 1):
-        raise ValueError("train.prefetch_batches must be 0 or 1")
-    candidates = cfg["train"].get("candidates", 2)
-    if type(candidates) is not int or candidates < 2:
-        raise ValueError("train.candidates must be an integer >= 2")
-    mining_batch_size = cfg["train"].get("mining_batch_size", 1)
-    if type(mining_batch_size) is not int or mining_batch_size < 1:
-        raise ValueError("train.mining_batch_size must be a positive integer")
-    catalog = cfg.get("data", {}).get("positive_catalog")
-    if catalog is not None and (not isinstance(catalog, str) or not catalog.strip()):
-        raise ValueError("data.positive_catalog must be a path or null")
-    warmup = cfg["train"].get("context_warmup_epochs", 0)
-    if type(warmup) is not int or not 0 <= warmup < cfg["train"]["epochs"]:
-        raise ValueError(
-            "train.context_warmup_epochs must be an integer >= 0 and < train.epochs"
-        )
-    minimum = cfg.get("optimizer", {}).get("min_lr_ratio", 0.1)
-    if type(minimum) not in (int, float) or not 0 <= minimum < 1:
-        raise ValueError("optimizer.min_lr_ratio must be in [0, 1)")
-    evaluation = cfg.get("evaluation", {})
     supervision_settings(cfg.get("supervision", {}))
-    checkpoint_settings(cfg.get("checkpointing", {}))
-    calibration_settings(evaluation.get("calibration", {}))
-    if evaluation.get("enabled", False):
-        value = evaluation["every_epochs"]
-        if type(value) is not int or value < 1:
-            raise ValueError("evaluation.every_epochs must be a positive integer")
+    from rcr.proposed.calibration import calibration_training_settings
+    from rcr.proposed.contracts import recipe_values
+    from rcr.proposed.identity import identity_training_settings
+    from rcr.proposed.selector_training import selector_training_settings
+
+    identity_training_settings(cfg["train"]["identity"])
+    selector_training_settings(cfg["train"]["selector"])
+    calibration_training_settings(cfg["train"]["calibration"])
+    recipe_values(seed_recipe(cfg, seed))

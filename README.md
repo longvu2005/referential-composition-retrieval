@@ -5,12 +5,13 @@ A query combines a reference image, Subject descriptions and a requested change.
 The method retrieves images that preserve the referenced identities and satisfy
 that change.
 
-The proposed RCR model injects aligned target evidence into individual person
-tokens and reasons jointly with ordered Subject-pair tokens. A CLS readout
-provides the context score. Native FAFA binding and identity coverage complete
-the fine score. FDA selects native target body tokens. For context, each matched
-person uses pooled body and observed-head features to read the composed query,
-then the full target scene with a box-relative geometry bias. See the
+The proposed method is one architecture, **SigLIP 2 D + A4**. BPJDet-S finds
+body/head slots. Frozen SigLIP 2 encodes each crop, the image and the public
+text. A residual selector (with a frozen grounding fallback) assigns reference
+detections to Subjects. Two learned 768→256 crop projections (identity D) build
+a full-gallery coarse ranking with the native caption cosine. Inside the
+Top-500 one partial Hungarian assignment feeds coverage, matched identity,
+identity confidence and the Bound Hybrid Context (A4). See
 [method and formulas](docs/proposed_method.md).
 
 ```text
@@ -25,14 +26,13 @@ Run setup from the repository root with a supported Python interpreter
 
 ```bash
 bash scripts/setup.bash proposed
-bash scripts/setup.bash person-encoder
 ```
 
 Prepare the data using the [dataset guide](dataset/README.md). Set local data,
 cache and output paths in [configs/proposed.yaml](configs/proposed.yaml).
-Frozen encoder assets are configured in
-[configs/person_encoder.yaml](configs/person_encoder.yaml).
 Raw images and pretrained assets are stored separately from the repository.
+The archived FAFA-based architecture lives in
+[archive/siglip2-subject-aligned](archive/siglip2-subject-aligned/README.md).
 
 ## Run
 
@@ -45,15 +45,14 @@ bash scripts/methods/proposed.bash val
 bash scripts/methods/proposed.bash test
 ```
 
-Training warms up grounding, identity retrieval and state, then enables context
-supervision in the same run. SigLIP 2 Base/16-256 supplies scene and global
-image features. LoRA adapts the matching SigLIP 2 text tower
-according to `model.text_lora`. One identity head serves coarse retrieval and
-the partial Hungarian assignment shared by FAFA binding, coverage and context.
+Training uses TRAIN only: supervised contrastive identity projections, the
+residual selector, then identity-confidence, fallback-margin and A4-scale
+calibration on TRAIN shortlists. Validation evaluates the locked recipe and
+binds the checkpoint in `selected.yaml`. `train --import-locked` imports the
+verified pilot artifacts as an official checkpoint.
 
-`output.dir` holds `best.pt`, `selected.yaml` and the resumable `last.pt`.
-Use the Python CLI for a custom YAML or to resume with the saved training
-configuration. See the [run guide](docs/proposed_runs.md) and
+`output.dir` holds `best.pt`, `selected.yaml`, `stages/` and `selected/val/`.
+See the [run guide](docs/proposed_runs.md) and
 [feature contracts](docs/feature_contracts.md).
 
 ## Documentation

@@ -1,6 +1,5 @@
 """Case-free person selection and one shared partial identity assignment."""
 
-import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -8,32 +7,12 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from rcr.proposed.contracts import DEFAULT_TAU_BG, OWNERSHIP_BACKGROUND_LOGIT
+from rcr.proposed.contracts import (
+    DUPLICATE_IOU,
+    GROUNDING_TAU_BG,
+    OWNERSHIP_BACKGROUND_LOGIT,
+)
 from rcr.proposed.identity import identity_similarity
-
-
-def matching_settings(config: dict | None = None) -> dict[str, float]:
-    """Resolve architecture settings, shared by training and inference."""
-    defaults = {
-        "identity_threshold": 0.2,
-        "missing_penalty": 1.1,
-        "duplicate_iou": 0.9,
-    }
-    config = {} if config is None else config
-    unknown = set(config) - defaults.keys()
-    if unknown:
-        raise ValueError(f"unknown fine_matching settings: {sorted(unknown)}")
-    settings = {key: float(config.get(key, value)) for key, value in defaults.items()}
-    if not all(math.isfinite(value) for value in settings.values()):
-        raise ValueError("fine_matching settings must be finite")
-    if not -1 <= settings["identity_threshold"] <= 1:
-        raise ValueError("identity_threshold must be in [-1, 1]")
-    # Native FDA is a mean of normalized dot products in [-1, 1].
-    if settings["missing_penalty"] <= 1:
-        raise ValueError("missing_penalty must exceed 1 for normalized FDA scores")
-    if not 0 < settings["duplicate_iou"] <= 1:
-        raise ValueError("duplicate_iou must be in (0, 1]; 1 disables deduplication")
-    return settings
 
 
 def _unique_boxes(coords, valid, threshold, priority=None):
@@ -127,8 +106,8 @@ def exclusive_membership(
     person_mask: Tensor | None = None,
     boxes: Tensor | None = None,
     *,
-    duplicate_iou: float = 0.9,
-    tau_bg: float = DEFAULT_TAU_BG,
+    duplicate_iou: float = DUPLICATE_IOU,
+    tau_bg: float = GROUNDING_TAU_BG,
 ) -> Tensor:
     """Gate crops at tau_bg and weight them with the zero-background posterior."""
     scores = _ownership_logits(logits, subjects, person_mask, tau_bg)
@@ -158,7 +137,6 @@ class PersonMatching:
     subject_coverage: Tensor  # [B,S], missing query Subject also has coverage zero
     coverage: Tensor  # [B], mean coverage over active Subjects
     indices_cpu: Tensor | None = None  # Reuse the assignment workspace for CPU gathers.
-    context_flags_cpu: Tensor | None = None
 
     @property
     def matched(self) -> Tensor:
@@ -175,9 +153,9 @@ def partial_identity_matching(
     target_boxes: Tensor | None = None,
     *,
     identity_threshold: float = 0.2,
-    duplicate_iou: float = 0.9,
+    duplicate_iou: float = DUPLICATE_IOU,
     body_head: bool = False,
-    context_flags: Tensor | None = None,
+    similarity: Tensor | None = None,
 ) -> PersonMatching:
     """Globally maximize confidence-weighted identity utility with private nulls.
 
@@ -185,6 +163,8 @@ def partial_identity_matching(
     member has its own dummy column, so any number of members can be unmatched.
     Identity-threshold ties choose null. No semantic term enters this assignment.
     GPU tensors are transferred as batches, not once per candidate/person.
+    ``similarity`` [B,Kq,Kt] supplies precomputed FP32 identity cosines, e.g. one
+    table shared with coverage, identity score, confidence and context.
     """
     from scipy.optimize import linear_sum_assignment
 
@@ -197,50 +177,43 @@ def partial_identity_matching(
     weights = weights * F.one_hot(owner, s).permute(0, 2, 1)
     per_subject = weights / weights.sum(-1, keepdim=True).clamp_min(1e-6)
     importance = per_subject.sum(1)
-    if context_flags is not None and (
-        context_flags.ndim != 2 or len(context_flags) != b
-    ):
-        raise ValueError("context flags must be a [batch,tokens] matrix")
-    context_flags_cpu = None
     valid = (
         torch.ones(b, t, device=membership.device, dtype=torch.bool)
         if target_mask is None
         else target_mask.bool()
     )
     if q and t:
-        # Mask before normalization/einsum: NaN/Inf padding is not valid evidence.
-        query = (
-            query_identity.detach().float().masked_fill(~(confidence > 0)[..., None], 0)
-        )
-        target = target_identity.detach().float().masked_fill(~valid[..., None], 0)
-        # Rounding an FP32 cosine back to AMP precision can flip match/null.
-        with torch.autocast(query.device.type, enabled=False):
-            similarity = identity_similarity(
-                "bqd,btd->bqt", query, target, body_head=body_head, normalize=True
+        if similarity is None:
+            # Mask before normalization/einsum: NaN/Inf padding is not evidence.
+            query = (
+                query_identity.detach()
+                .float()
+                .masked_fill(~(confidence > 0)[..., None], 0)
             )
+            target = target_identity.detach().float().masked_fill(~valid[..., None], 0)
+            # Rounding an FP32 cosine back to AMP precision can flip match/null.
+            with torch.autocast(query.device.type, enabled=False):
+                similarity = identity_similarity(
+                    "bqd,btd->bqt", query, target, body_head=body_head, normalize=True
+                )
+        elif similarity.shape != (b, q, t):
+            raise ValueError("precomputed similarity must have shape [B,Kq,Kt]")
         # Assignment and box suppression share one device-to-host transfer.
         parts = [similarity.float().flatten(1), importance, confidence, valid.float()]
         deduplicate = target_boxes is not None and duplicate_iou != 1 and t > 1
         if deduplicate:
             parts.append(target_boxes.detach().float().flatten(1))
-        if context_flags is not None:
-            parts.append(context_flags.detach().float())
         packed = torch.cat(parts, dim=1).cpu().numpy()
         boundaries = np.cumsum([q * t, q, q, t])
         similarity_cpu, priority_cpu, confidence_cpu, valid_cpu, auxiliary_cpu = (
             np.split(packed, boundaries, axis=1)
         )
-        geometry_width = 4 * t if deduplicate else 0
-        if context_flags is not None:
-            context_flags_cpu = torch.from_numpy(
-                auxiliary_cpu[:, geometry_width:]
-            ).bool()
         similarity_cpu = similarity_cpu.reshape(b, q, t)
         selected_cpu = confidence_cpu > 0
         valid_cpu = valid_cpu.astype(bool)
         if deduplicate:
             valid_cpu = _unique_boxes(
-                auxiliary_cpu[:, :geometry_width].reshape(b, t, 4),
+                auxiliary_cpu.reshape(b, t, 4),
                 valid_cpu,
                 duplicate_iou,
             )
@@ -292,17 +265,4 @@ def partial_identity_matching(
         subject_coverage,
         coverage,
         indices_cpu,
-        context_flags_cpu,
     )
-
-
-def gather_matched(values: Tensor, indices: Tensor) -> Tensor:
-    """Gather [B,Kt,D] into [B,Kq,D], with exact zero for null rows."""
-    b, q = indices.shape
-    if values.shape[1] == 0:
-        # Keep a zero autograd connection for batches with no target people.
-        return values.sum(1, keepdim=True).expand(b, q, values.shape[-1]) * 0
-    result = values.gather(
-        1, indices.clamp_min(0)[..., None].expand(-1, -1, values.shape[-1])
-    )
-    return result.masked_fill((indices < 0)[..., None], 0)

@@ -1,0 +1,21 @@
+{
+  "motivating_failures": "On the previously opened VAL 325 replay, one correctly grounded DUAL query with an explicit shared third person lost about 66 points of AP on both seeds. A relational query with a low selector posterior lost 66.7 points in one seed. Direct horizontal relations remained positive on both seeds.",
+  "hypotheses": [
+    "A TRAIN-calibrated selector confidence gate can suppress harmful context when the reference ownership is ambiguous.",
+    "Grounding the third person mentioned by an explicit left/right condition can repair errors from treating those sentences as unary appearance.",
+    "A negative-only visual residual may preserve top ranks when generic appearance support is noisy."
+  ],
+  "base": "Round 1 locked score before context, same ordered gallery, Top-500 and matching. Reuse the locked learned_pure weights and round-1 context scores.",
+  "arms": ["confidence", "confidence_penalty", "anchor", "confidence_anchor", "confidence_abstain"],
+  "strengths": [0.75, 1.0, 1.25],
+  "anchor": {
+    "scene_clause_share": 0.25,
+    "position_softness": 0.035,
+    "cosine_temperature": 0.035,
+    "head_weight": 0.15,
+    "unknown_cosine": 0.10,
+    "path": "Read external person descriptions on other target crops. Reuse one latent candidate for an explicit same-person reference. Allow an unknown anchor and exclude both matched Subject slots."
+  },
+  "confidence": "Use the TRAIN median posterior of wrong and exact reference owners as the lower and upper endpoints of a linear confidence ramp, separately by seed.",
+  "selection": "On DEV choose the highest mean FAFA checkpoint score among round-2 arms with positive context-on gain at both seeds and mean ID-R@1 loss of at most 0.5 pp. Keep the round-1 lock as a fixed comparison. Replay the new lock on the previously opened CONFIRM and VAL subsets for diagnosis. If DEV has no third-person anchor queries, lock only the confidence arms and replay the anchor and abstention rules as separate fixed diagnostics."
+}

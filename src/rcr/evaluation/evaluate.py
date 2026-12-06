@@ -176,38 +176,32 @@ def evaluate_retrieval_output(
     )
     # Proposed outputs retain a full coarse order as well as the shortlist.
     # Reuse the exact same protocol so coarse/fine mAP have the same denominator.
-    for field, prefix in (
-        ("coarse_rankings", "coarse"),
-        ("fine_rankings", "fine"),
-        ("fafa_rankings", "fafa"),
-    ):
-        if field not in output:
-            continue
-        branch_result = evaluate_rankings(
-            samples,
-            gallery_ids,
-            identities_by_image,
-            coarse if field == "coarse_rankings" else decode(output[field], field),
-            candidate_ks=(),
+    if "coarse_rankings" in output:
+        branch = evaluate_rankings(
+            samples, gallery_ids, identities_by_image, coarse, candidate_ks=()
         )
-        for key, value in branch_result["overall"].items():
-            if key != "num_queries":
-                result["overall"][f"{prefix}_{key}"] = value
-        for case, metrics in branch_result["by_case"].items():
+        result["overall"].update(
+            {
+                f"coarse_{key}": value
+                for key, value in branch["overall"].items()
+                if key != "num_queries"
+            }
+        )
+        for case, metrics in branch["by_case"].items():
             result["by_case"][case].update(
                 {
-                    f"{prefix}_{key}": value
+                    f"coarse_{key}": value
                     for key, value in metrics.items()
                     if key != "num_queries"
                 }
             )
-        for row, branch_row in zip(
-            result["per_query"], branch_result["per_query"], strict=True
+        for row, coarse_row in zip(
+            result["per_query"], branch["per_query"], strict=True
         ):
             row.update(
                 {
-                    f"{prefix}_{key}": value
-                    for key, value in branch_row.items()
+                    f"coarse_{key}": value
+                    for key, value in coarse_row.items()
                     if key.startswith(("id_", "full_"))
                 }
             )

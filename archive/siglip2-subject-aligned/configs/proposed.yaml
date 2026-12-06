@@ -1,0 +1,115 @@
+method: proposed
+split: val
+data:
+  final_dir: dataset/data/final
+  positive_catalog: null  # Optional catalog for exports with a restricted review scope.
+  image_root: dataset/data/raw/images
+  detection_cache: cache/detections
+  fafa_image_cache: cache/person-images
+  fafa_query_cache: cache/person-queries
+  scene_cache: cache/scene-siglip2-roi
+  text_cache: cache/text-siglip2
+detector:
+  model: BPJDet-S-CrowdHuman-head
+  image_size: 1536
+  body_threshold: 0.30
+  head_threshold: 0.10
+  body_iou: 0.60
+  head_iou: 0.30
+  head_inside: 0.60
+image_encoder:
+  model: google/siglip2-base-patch16-256
+  revision: 3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab
+  scene_size: [256, 256]
+person_encoder:
+  python: .venv-person-encoder/bin/python
+  fafa_config: configs/person_encoder.yaml
+  batch_size: 4
+cache:
+  storage_dtype: float16
+  scene_batch_size: 16
+  lru_mib: 1024
+  native_lru_mib: 256
+  supervision_cache: cache/train-supervision.json
+  mmap_shards: false
+  text_lru_mib: 256
+supervision:
+  head_iou: 0.30
+  match_offset: 0.30
+model:
+  text_model: google/siglip2-base-patch16-256
+  dim: 256
+  num_heads: 4
+  context_blocks: 2
+  dropout: 0.1
+  identity_dim: 128
+  identity_hidden_dim: 384  # Preserve the original FAFA identity projection.
+  mlp_ratio: 2
+  fine_matching:
+    identity_threshold: 0.2
+    duplicate_iou: 1.0  # BPJDet slots are already deduplicated.
+train:
+  epochs: 25
+  context_warmup_epochs: 6
+  batch_size: 24
+  candidates: 32
+  context_batch_size: 48
+  prefetch_batches: 1
+  case_balanced: true
+  seed: 0
+  amp: true
+  calibration_queries: 256
+  calibration:
+    coverage_weights: [0.0, 0.06, 0.12, 0.24, 0.48]
+    context_weights: [0.0, 0.06, 0.12, 0.24, 0.48]
+  identity_sampling:
+    max_crops: 128
+    crops_per_identity: 2
+    random_identities: 8
+    hard_negative_fraction: 0.2
+  sampling:
+    positives_per_query: 2
+    identity_fraction: 0.45
+    partial_id_quota: 6
+    warmup_epochs: 3  # Number of Stage A epochs before hard identity-crop sampling.
+optimizer:
+  lr: 0.0001
+  min_lr_ratio: 0.1
+  weight_decay: 0.001
+loss:
+  grounding_weight: 1.0
+  identity_weight: 0.1
+  identity_temperature: 0.1
+  context_weight: 1.0
+  context_temperature: 0.12
+retrieval:
+  tau_bg: -2.0  # Initial acceptance gate, refit using TRAIN grounding labels.
+  coverage_weight: 0.06
+  context_weight: 0.12
+  context_center: 0.0
+  context_scale: 1.0
+  fda_k: 6
+  top_m: 500
+  fine_batch_size: 64
+  identity_batch_size: 512
+  coarse_batch_size: 128
+  query_batch_size: 16
+  gpu_cache_mib: 512
+candidate_ks: [500]
+evaluation:
+  enabled: true
+  every_epochs: 2
+checkpointing:
+  every_steps: 50
+wandb:
+  enabled: true
+  project: referential-composition-retrieval
+  name: proposed
+  mode: online
+  log_every_steps: 20
+runtime:
+  device: cuda
+  deterministic: true
+checkpoint: runs/proposed/best.pt
+output:
+  dir: runs/proposed

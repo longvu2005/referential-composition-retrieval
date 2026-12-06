@@ -1,20 +1,18 @@
-"""GT alignment for training or diagnostics, separate from visual caches."""
+"""TRAIN head-ID alignment to BPJDet slots, separate from visual caches."""
 
 import hashlib
 import json
-from collections import defaultdict
 from pathlib import Path
 
 import torch
 from torch import Tensor
-from tqdm import tqdm
 
 from rcr.common.config import supervision_settings
-from rcr.common.data import load_rcr_data, split_image_ids, split_samples
+from rcr.common.data import load_rcr_data, split_image_ids
 from rcr.common.detection import DetectionCache
 from rcr.common.io import atomic_write_text
 
-ALIGNMENT_VERSION = "train-head-alignment-v6"
+ALIGNMENT_VERSION = "train-head-alignment-v7"
 
 
 def _head_boxes(heads):
@@ -195,209 +193,91 @@ def supplemental_identities(item, heads, labels):
     ]
 
 
-class TrainSupervision:
-    """Train-only alignment, optionally reused across runs with identical inputs."""
+class TrainIdentityLabels:
+    """Canonical TRAIN head identities per detection slot, cached by input digest."""
 
-    def __init__(self, data, cache, *, cache_file=None, settings=None):
-        self.cache = cache
-        self.settings = supervision_settings({} if settings is None else settings)
-        allowed = split_image_ids(data, "train")
-        self.heads = {i: data.gt_head_boxes_by_image.get(i, []) for i in allowed}
-        self._ids = {}
-        self._supplemental_ids = {}
-        self._disjoint_heads = {}
-        self._saved_count = (0, 0)
-        self._prepared = False
-        self.cache_file = Path(cache_file) if cache_file is not None else None
-        if self.cache_file is None:
-            return
-        detection_id = (
-            cache.cache_id
-            if isinstance(cache, DetectionCache)
-            else cache.detection_cache_id
-        )
-        if not detection_id:
-            raise ValueError("persistent supervision requires a detection cache ID")
+    def __init__(self, data, detections, *, settings, cache_file=None):
+        self.data = data
+        self.detections = detections
+        self.settings = supervision_settings(settings)
+        self.allowed = set(split_image_ids(data, "train"))
+        self.heads = {
+            image: data.gt_head_boxes_by_image.get(image, []) for image in self.allowed
+        }
+        self.cache_file = None if cache_file is None else Path(cache_file)
         signature = {
             "version": ALIGNMENT_VERSION,
             "settings": self.settings,
-            "detection_cache_id": detection_id,
-            "images": [
-                [i, data.images_by_id[i]["path"], self.heads[i]] for i in allowed
-            ],
+            "detection_cache_id": detections.cache_id,
+            "images": sorted(
+                [image, data.images_by_id[image]["path"], self.heads[image]]
+                for image in self.allowed
+            ),
         }
         self.key = hashlib.sha256(
             json.dumps(signature, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-        if self.cache_file.is_file():
+        self._labels = {}
+        if self.cache_file is not None and self.cache_file.is_file():
             stored = json.loads(self.cache_file.read_text(encoding="utf-8"))
             if stored.get("key") == self.key:
-                self._ids = stored["identities"]
-                self._supplemental_ids = stored.get("supplemental_identities", {})
-                if (
-                    not (self._ids.keys() | self._supplemental_ids.keys())
-                    <= self.heads.keys()
-                ):
-                    raise ValueError("supervision cache contains non-train images")
-                self._saved_count = (len(self._ids), len(self._supplemental_ids))
+                self._labels = stored["identities"]
+        self._saved = len(self._labels)
+
+    def __call__(self, image_index):
+        """Identity strings (or None) for every slot of one TRAIN image."""
+        image = self.detections.image_ids[image_index]
+        if image not in self.allowed:
+            raise ValueError("identity supervision is restricted to TRAIN images")
+        if image not in self._labels:
+            self._labels[image] = align_identities(
+                self.detections.load_geometry(image_index),
+                self.heads[image],
+                settings=self.settings,
+            )
+        return self._labels[image]
 
     def save(self):
-        """Publish completed train alignments atomically."""
-        counts = (len(self._ids), len(self._supplemental_ids))
-        if self.cache_file is None or counts == self._saved_count:
+        if self.cache_file is None or len(self._labels) == self._saved:
             return
         atomic_write_text(
             self.cache_file,
             json.dumps(
-                {
-                    "key": self.key,
-                    "identities": self._ids,
-                    "supplemental_identities": self._supplemental_ids,
-                },
-                separators=(",", ":"),
+                {"key": self.key, "identities": self._labels}, separators=(",", ":")
             )
             + "\n",
         )
-        self._saved_count = counts
+        self._saved = len(self._labels)
 
-    def _load_image_ids(self, image_id, *, supplemental=False):
-        if image_id not in self.heads:
-            raise ValueError(
-                f"train supervision cannot read non-train image {image_id}"
-            )
-        missing = image_id not in self._ids
-        if missing or (supplemental and image_id not in self._supplemental_ids):
-            if self._prepared:
-                raise RuntimeError(f"train labels were not prepared for {image_id}")
-            item = self.cache.load_geometry(self.cache.by_id[image_id])
-            if missing:
-                self._ids[image_id] = align_identities(
-                    item, self.heads[image_id], settings=self.settings
-                )
-            if supplemental:
-                self._supplemental_ids[image_id] = supplemental_identities(
-                    item, self.heads[image_id], self._ids[image_id]
-                )
-        return (self._supplemental_ids if supplemental else self._ids)[image_id]
 
-    def prepare(
-        self,
-        samples,
-        *,
-        all_train=False,
-        supplemental=False,
-    ):
-        """Prepare canonical IDs and conservative labels for requested images."""
-        required, supplemental_images = set(), set()
-        for sample in samples:
-            image_id = sample["query_image_id"]
-            required.add(image_id)
-            required.update(sample["positive_image_ids"])
-        if not required <= self.heads.keys():
-            raise ValueError("train supervision cannot prepare non-train images")
-        if all_train:
-            required = set(self.heads)
-        if supplemental:
-            supplemental_images = required
-        missing = [
-            i
-            for i in self.heads
-            if i in required
-            and (
-                i not in self._ids
-                or (i in supplemental_images and i not in self._supplemental_ids)
-            )
-        ]
-        self._prepared = False
-        print(
-            f"Train supervision: {len(required) - len(missing)}/{len(required)} "
-            f"images cached; preparing {len(missing)} before epoch 1",
-            flush=True,
-        )
-        try:
-            for image_id in tqdm(missing, desc="prepare train supervision"):
-                self._load_image_ids(
-                    image_id, supplemental=image_id in supplemental_images
-                )
-        finally:
-            self.save()
-        self._prepared = True
-
-    def identity_crops(self):
-        if not self._prepared or not self.heads.keys() <= self._ids.keys():
-            raise RuntimeError(
-                "prepare the full train gallery before identity sampling"
-            )
-        crops = defaultdict(list)
-        for image_id in self.heads:
-            for person, identity in enumerate(self._ids[image_id]):
-                if identity is not None:
-                    crops[str(identity)].append((image_id, person))
-        return dict(crops)
-
-    def load_ids(self, image_ids, max_people=None, *, supplemental=False):
-        """Read prepared train IDs, optionally padding to a visual batch width."""
-        result = []
-        for image_id in image_ids:
-            ids = self._load_image_ids(image_id, supplemental=supplemental)
-            if max_people is not None and len(ids) > max_people:
-                raise ValueError(
-                    "supervision crop order/count differs from visual batch"
-                )
-            padding = 0 if max_people is None else max_people - len(ids)
-            result.append([*ids, *([None] * padding)])
-        return result
-
-    def disjoint_head_mask(self, samples, targets):
-        """Observed reference heads disjoint from every annotated head of a Subject."""
-        mask = torch.zeros_like(targets, dtype=torch.bool)
-        for n, sample in enumerate(samples):
-            image_id = sample["query_image_id"]
-            if image_id not in self._disjoint_heads:
-                heads = self.heads[image_id]
-                item = self.cache.load_geometry(self.cache.by_id[image_id])
-                disjoint = (
-                    head_box_iou(item["head_boxes_pixel"], _head_boxes(heads)) == 0
-                )
-                by_id = {}
-                for j, head in enumerate(heads):
-                    identity = head_identity(head)
-                    if identity is not None:
-                        by_id[identity] = (
-                            by_id.get(identity, item["head_valid"]) & disjoint[:, j]
-                        )
-                self._disjoint_heads[image_id] = by_id
-            by_id = self._disjoint_heads[image_id]
-            for s, subject in enumerate(sample["subjects"]):
-                required = set(map(str, subject["identity_ids"]))
-                if required and required <= by_id.keys():
-                    row = torch.stack([by_id[i] for i in sorted(required)]).all(0)
-                    mask[n, s, : len(row)] = row
-        return mask
+def identity_codes(data):
+    """Positive integer codes for every annotated identity; 0 means unknown."""
+    identities = sorted(
+        {
+            str(box["identity_id"])
+            for boxes in data.gt_head_boxes_by_image.values()
+            for box in boxes
+            if box.get("identity_id") is not None
+        }
+    )
+    return {identity: i + 1 for i, identity in enumerate(identities)}
 
 
 def prepare_train_supervision(cfg):
-    """Prepare reusable train labels without loading encoders or query features."""
-    from rcr.proposed.cache.build import cache_paths
-
-    cache_paths(cfg)
+    """Align TRAIN head IDs to detection slots without loading encoders."""
     data_cfg = cfg["data"]
     cache_file = cfg.get("cache", {}).get("supervision_cache")
     if cache_file is None:
         raise ValueError("prepare-supervision requires cache.supervision_cache")
     data = load_rcr_data(data_cfg["final_dir"], data_cfg["image_root"])
-    cache = DetectionCache(data_cfg["detection_cache"])
-    cache.check_config(cfg["detector"], current=True)
-    cache.validate_gallery(data.gallery_ids)
-    supervision = TrainSupervision(
-        data,
-        cache,
-        cache_file=cache_file,
-        settings=cfg.get("supervision", {}),
+    detections = DetectionCache(data_cfg["detection_cache"])
+    detections.check_config(cfg["detector"], current=True)
+    detections.validate_gallery(data.gallery_ids)
+    labels = TrainIdentityLabels(
+        data, detections, settings=cfg.get("supervision", {}), cache_file=cache_file
     )
-    supervision.prepare(
-        split_samples(data, "train"),
-        all_train=True,
-        supplemental=True,
-    )
-    return supervision.cache_file
+    for image in split_image_ids(data, "train"):
+        labels(detections.by_id[image])
+    labels.save()
+    print(f"Saved TRAIN identity alignment: {cache_file}", flush=True)
+    return Path(cache_file)

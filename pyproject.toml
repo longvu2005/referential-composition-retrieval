@@ -20,8 +20,8 @@ dependencies = [
 
 [project.optional-dependencies]
 proposed = [
-    "torch>=2.6,<3",  # Includes support for archived CLIP weights.
-    "scipy>=1.11,<2",  # Fine partial one-to-one identity assignment.
+    "torch>=2.6,<3",
+    "scipy>=1.11,<2",  # Partial Hungarian assignment and calibration.
     "transformers>=4.56,<5",
     "torchvision>=0.17,<1",
     # Imports used by the pinned BPJDet YOLO modules.
@@ -32,35 +32,6 @@ proposed = [
     "setuptools>=69,<81",
     "huggingface-hub>=0.34,<1",
     "wandb>=0.18,<1",
-    "ftfy>=6.1,<7",  # Archived CLIP text normalization.
-]
-# Frozen person extraction requires the pinned official FAFA runtime.
-person-encoder = [
-    "torch==2.5.1",
-    "torchvision==0.20.1",
-    "transformers==4.39.3",
-    "clip @ git+https://github.com/openai/CLIP.git@a1d071733d7111c9c014f024669f959182114e33",
-    "scipy>=1.11,<2",
-    "gdown>=5.2,<7",
-    "pandas>=2,<3",
-    "omegaconf>=2.3,<3",
-    "iopath>=0.1.10,<0.2",
-    "timm>=0.9,<1",
-    # Same `decord` import API; fixes the upstream Linux wheel's incorrect cp36 tag.
-    "eva-decord==0.6.1",
-    "opencv-python>=4.8,<4.12",
-    "fairscale>=0.4.13,<0.5",
-    "einops>=0.6,<1",
-    "scikit-image>=0.22,<1",
-    "spacy>=3.7,<3.8",
-    "prettytable>=3,<4",
-    "webdataset>=0.2,<1",
-    "pycocoevalcap>=1.2,<2",
-    "pycocotools>=2,<3",
-    "requests>=2.31,<3",
-    # Used by download_fafa.py to resume Kaggle notebook-output downloads.
-    "kaggle>=1.7,<2",
-    "huggingface-hub>=0.20,<1",
 ]
 dataset = [
     "torch>=2.2,<3",
@@ -72,8 +43,9 @@ evaluation = [
 ]
 dev = [
     "torch>=2.2,<3",  # CPU training and AMP workflows.
+    "torchvision>=0.17,<1",  # Real CPU RoIAlign in cache tests.
     "pytest>=8.0",
-    "transformers>=4.56,<5",  # Tiny native encoder models; no pretrained downloads.
+    "transformers>=4.56,<5",  # Tiny native encoder models for cache tests.
     "scipy>=1.11,<2",  # CPU matching and cache workflows.
     "ruff>=0.6",
 ]

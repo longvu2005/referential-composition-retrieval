@@ -1,0 +1,33 @@
+{
+  "revision": 1,
+  "hypotheses": [
+    "Independently encoded body crops improve person evidence over 4x4 ROI from the scene",
+    "Subject-bound action and directed-relation compatibility improve retrieval and verified binding over a CLS readout",
+    "Verified binding contrasts improve role discrimination when combined with same-ID image contrasts",
+    "Bound evidence adds information beyond a strong frozen native global cosine",
+    "The architecture can provide marginal gain on the archived FAFA plus Assigned FDA baseline"
+  ],
+  "arms": {
+    "E0": ["none", "off"],
+    "E1": ["roi4", "v12-cls"],
+    "E2": ["crop4", "v12-cls"],
+    "E3": ["roi4", "subject-bound"],
+    "E4": ["crop4", "subject-bound"],
+    "history-roi2x3": ["roi2x3", "schema7"]
+  },
+  "baseline": "Latest locked D recipe with calibration on 480 TRAIN queries. D used two supervised-contrastive crop projections, separate from canonical Stage A. Match on frozen grounding, with the same native caption cosine in coarse and fine. Use exact archive seed-specific parameters.",
+  "seeds": [0, 21],
+  "cohorts": {"training": "TRAIN 480", "selection": "DEV 128", "diagnostic_replay": ["previous CONFIRM 188", "previous additional VAL 325"]},
+  "model": {"dim": 256, "num_heads": 4, "dropout": 0.1},
+  "optimizer": {"epochs": 4, "batch_size": 24, "context_batch_size": 48, "lr": 0.0001, "min_lr_ratio": 0.1, "weight_decay": 0.001, "amp": "bfloat16", "deterministic": true},
+  "loss": {"temperature": 0.12, "beta": 1.0, "image": "softplus on raw H", "binding": "softplus on raw H with independently verified wrong text"},
+  "calibration": {"fit": "covered TRAIN logit mean and population standard deviation floored at 0.05", "factorial_shared_lambda": 0.12, "deployment_lambda_grid": [0, 0.06, 0.12, 0.24, 0.48], "rule": "S_base + lambda * coverage * tanh((H - train_mean) / train_std)"},
+  "selection": {
+    "checkpoint": "fixed epoch 4 for every arm",
+    "criteria": "Maximum mean DEV official checkpoint score. Compare fixed lambda factorial across architectures. For deployment jointly select arm and lambda on DEV including E0, resolve ties with smaller lambda and then fewer parameters. Record Same-ID AP, pure swap, DUAL and RELATIONAL. Reject promotion if mean ID-R@1 drops over 1 percentage point.",
+    "loss_gate": "Run loss ablation only if E4 at the shared lambda improves mean DEV checkpoint score and Same-ID AP over E0, has nonnegative checkpoint gain in each seed, and improves strict pure-swap accuracy over E2.",
+    "fafa_transfer": "Use the strongest previously locked Assigned FDA recipe with the seed-specific checkpoint and coefficients. Use the better of E3/E4 as diagnostic when neither passes deployment selection. Keep FAFA off/on frozen and document any independent negative result."
+  },
+  "bootstrap": {"samples": 8000, "seed": 381, "clusters": "connected album components across reference, seed target and all reviewed positives, matching the archived identity pilot"},
+  "dataset_policy": "Fit TRAIN only, select DEV only, then lock parameters/checkpoint/lambda before replaying either opened VAL cohort. No TEST and no independent confirmation claim."
+}

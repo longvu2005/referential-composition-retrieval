@@ -14,7 +14,6 @@ from subprocess import DEVNULL, PIPE, Popen
 
 from rcr.common.data import split_fingerprint
 from rcr.dataset.cases import CASE_TYPES
-from rcr.proposed.contracts import CALIBRATED_RETRIEVAL_KEYS
 
 PROTOCOL = "rcr-id-full-v1"
 BENCHMARK_FIELDS = (
@@ -83,62 +82,30 @@ def retrieval_metadata(
     checkpoint_sha256: str,
     device,
     elapsed_seconds: float,
+    caches: dict | None = None,
 ) -> dict:
-    """Describe rankings from training validation or a loaded checkpoint alike."""
-    settings = cfg["retrieval"]
-    train_cfg = checkpoint["config"]
+    """Describe rankings from a validated checkpoint and its frozen inputs."""
     return {
         "method": "proposed",
-        "config": {
-            **cfg,
-            "model": {
-                **cfg["model"],
-                "fine_matching": output["fine_matching"],
-            },
-        },
-        "retrieval": settings,
+        "config": cfg,
+        "retrieval": cfg.get("retrieval", {}),
         "score_schema_version": output["score_schema_version"],
         "schema_version": output["schema_version"],
         "score_config": output["score_config"],
-        "text_stats": output.get("text_stats", output.get("clip_text_stats")),
-        **{
-            key: settings[key]
-            for key in (
-                "fine_score_mode",
-                "context_weight",
-                "coverage_weight",
-                "fine_coarse_weight",
-            )
-        },
+        "recipe": checkpoint["recipe"],
+        "calibration": checkpoint["calibration"],
         "checkpoint": str(cfg["checkpoint"]),
         "checkpoint_sha256": checkpoint_sha256,
+        "checkpoint_fingerprint": checkpoint["fingerprint"],
+        "checkpoint_mode": checkpoint["training"].get("mode"),
+        "checkpoint_seed": checkpoint["seed"],
+        "architecture_version": checkpoint["architecture_version"],
+        "checkpoint_provenance": checkpoint["provenance"],
         "validation_sha256": split_fingerprint(data, "val"),
         **benchmark_metadata(data, cfg["split"], output),
         **runtime_metadata(device),
-        "architecture_version": checkpoint["architecture_version"],
-        "representation": checkpoint.get("representation", "shared_person"),
-        "binding_scale": output["binding_scale"],
-        "fine_matching": output["fine_matching"],
-        "encoder_metadata": checkpoint.get("encoder_metadata"),
-        "checkpoint_epoch": checkpoint.get("epoch"),
-        "checkpoint_seed": train_cfg.get("train", {}).get("seed"),
-        "best_epoch": checkpoint.get("best_epoch"),
-        "best_val_full_map": checkpoint.get("best_full_map"),
-        "best_val_macro_full_map": checkpoint.get("best_macro_full_map"),
-        "best_val_checkpoint_score": checkpoint.get("best_score"),
-        **{
-            f"best_{key}": checkpoint.get(f"best_{key}")
-            for key in CALIBRATED_RETRIEVAL_KEYS
-        },
-        **{
-            key: checkpoint.get(key)
-            for key in (
-                "cache_id",
-                "scene_cache_id",
-                "detection_cache_id",
-                "native_cache",
-            )
-        },
+        "caches": caches or {},
+        "routes": dict(Counter(output.get("routes", []))),
         "query_subset": len(output["sample_ids"]) != len(data.splits[cfg["split"]]),
         "elapsed_seconds": elapsed_seconds,
         "timings_seconds": output.get("timings_seconds", {}),

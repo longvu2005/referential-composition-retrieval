@@ -33,8 +33,10 @@ jobs:
         include:
           - python: '3.11'
             torch: '2.2.2'
+            torchvision: '0.17.2'
           - python: '3.12'
             torch: '2.5.1'
+            torchvision: '0.20.1'
     env:
       OMP_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
@@ -46,7 +48,7 @@ jobs:
           cache: pip
       - name: Install CPU test dependencies
         run: |
-          python -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install torch==${{ matrix.torch }} torchvision==${{ matrix.torchvision }} --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r requirements/dev.txt
       - name: Lint
         run: |

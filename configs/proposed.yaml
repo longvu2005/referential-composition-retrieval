@@ -2,12 +2,12 @@ method: proposed
 split: val
 data:
   final_dir: dataset/data/final
-  positive_catalog: null  # Optional catalog for exports with a restricted review scope.
   image_root: dataset/data/raw/images
   detection_cache: cache/detections
-  fafa_image_cache: cache/person-images
-  fafa_query_cache: cache/person-queries
-  scene_cache: cache/scene-siglip2
+  crop_cache: cache/crops-siglip2
+  scene_cache: cache/scene-siglip2-roi
+  text_cache: cache/text-siglip2
+  native_text_cache: cache/native-text-siglip2
 detector:
   model: BPJDet-S-CrowdHuman-head
   image_size: 1536
@@ -19,112 +19,81 @@ detector:
 image_encoder:
   model: google/siglip2-base-patch16-256
   revision: 3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab
-  scene_size:
-  - 256
-  - 256
-person_encoder:
-  python: .venv-person-encoder/bin/python
-  fafa_config: configs/person_encoder.yaml
-  batch_size: 4
+  scene_size: [256, 256]
+text_encoder:
+  model: google/siglip2-base-patch16-256
+  revision: 3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab
 cache:
   storage_dtype: float16
-  lru_mib: 1024
-  native_lru_mib: 256
+  splits: [train, val, test]  # Galleries covered by crop/scene caches.
+  crop_batch_size: 48
+  scene_batch_size: 16
+  text_batch_size: 48
+  crop_sources: []  # Compatible crop caches: [{index: DIR, detections: DIR}].
   supervision_cache: cache/train-supervision.json
+  lru_mib: 256
+  text_lru_mib: 256
   mmap_shards: false
-  text_lru_mib: 768
-supervision:
-  head_iou: 0.30
+supervision:  # TRAIN head-ID alignment used by the locked recipe.
+  head_iou: 0.50
   match_offset: 0.30
 model:
-  text_model: google/siglip2-base-patch16-256
-  text_lora:
-    enabled: true
-    last_layers: 2
-    rank: 8
-    alpha: 16
-  dim: 384
-  dropout: 0.1
-  identity_dim: 128
-  fda_k: 6
-  context_topk: true
-  coarse_beta: 0.4
-  num_heads: 6
-  mlp_ratio: 2
-  geo_dim: 32
-  fine_matching:
-    identity_threshold: 0.2
-    missing_penalty: 1.1
-    duplicate_iou: 1.0  # Slots are already deduplicated using body and head evidence.
-train:
-  epochs: 25
-  context_warmup_epochs: 6  # Number of epochs before context training starts.
-  fit_context_scale: true
-  batch_size: 24
-  candidates: 32
-  context_batch_size: 64
-  prefetch_batches: 1
-  case_balanced: true
-  seed: 0
-  amp: true
-  mining_batch_size: 8
-  identity_sampling:
-    max_crops: 128
-    crops_per_identity: 2
-    random_identities: 8
-    hard_negative_fraction: 0.2
-  sampling:
-    positives_per_query: 2
-    identity_fraction: 0.45  # Same-ID fraction for warmup and joint objectives.
-    partial_id_quota: 6  # Annotation-only sampling before context starts.
-    warmup_epochs: 10  # Hard identity-crop sampling schedule for the base losses.
-optimizer:
-  lr: 0.0001
-  text_lr: 1.0e-05
-  text_lora_lr: 0.0001
-  min_lr_ratio: 0.1
-  weight_decay: 0.001
-loss:
-  grounding_weight: 1.0
-  identity_weight: 0.1
-  identity_temperature: 0.1
-  coarse_weight: 1.0
-  coarse_temperature: 0.1
-  context_weight: 1.0
-  context_temperature: 0.12
-  context_rejection_weight: 0.5
-  context_reciprocal_weight: 0.25
-  context_range_weight: 0.04
-  state_weight: 1.0
-  state_temperature: 0.1
-retrieval:
-  tau_bg: -2.0  # Crop acceptance gate; ownership weights use background 0.
-  pooling: subject_mean
-  fine_score_mode: bounded
-  coverage_weight: 0.06
-  context_weight: 0.12
-  context_center: 0.0
-  context_scale: 1.0
-  fine_coarse_weight: 0.125
-  coarse_beta: 1.16
+  # Frozen SigLIP 2 SubjectGrounding for queries outside the selector route.
+  grounding_checkpoint: checkpoints/grounding/siglip2-subject-grounding-seed0.pt
+  grounding_checkpoint_sha256: 398fa3ca10994ce6fdef911a28a691d0b527ddde492a94a499f016c87150ee26
+  grounding: {input_dim: 768, text_input_dim: 768, dim: 256, num_heads: 4, dropout: 0.1}
+recipe:  # Locked D + A4 coefficients (expanded D lock and synchronized DEV lock).
   top_m: 500
-  fine_batch_size: 64
-  identity_batch_size: 512
-  coarse_batch_size: 512
-  query_batch_size: 8
-  gpu_cache_mib: 512
-  prefetch_batches: 1
-candidate_ks:
-- 500
+  coarse_weights: [0.25, 0.75]  # identity coarse, caption
+  identity_weight: 0.48
+  context_weight: 1.44
+  seeds:
+    "0":
+      identity_threshold: 0.28028127551078796
+      fine_weights: [0.3839549720287323, 1.3221935033798218, 0.3250270485877991, 0.7490763664245605]
+    "21":
+      identity_threshold: 0.2777097225189209
+      fine_weights: [0.3825848698616028, 1.3399953842163086, 0.3273046016693115, 0.7555996179580688]
+train:
+  seed: 0
+  identity:  # Per-view supervised contrastive projections, round 3.
+    steps: 450
+    lr: 0.001
+    temperature: 0.14
+    weight_decay: 0.02
+    identities: 32
+    crops_per_identity: 4
+  selector:
+    epochs: 14
+    batch_size: 64
+    lr: 0.001
+    weight_decay: 0.025
+    null_offsets: [-1.0, -0.5, 0.0, 0.5, 1.0]
+    holdout_album_modulus: 5
+  calibration:
+    confidence_l2: 0.03
+    diagnostic_album_modulus: 5
+    margin_floor: 0.02
+    scale_floor: 0.20
+    scale_min_candidates: 4
+locked:  # Verified pilot artifacts for train --import-locked.
+  identity_lock: runs/rcr-siglip2-identity-pilot-20261205/expanded-results/lock.json
+  projections: runs/rcr-siglip2-identity-pilot-20261205/results/projections.pt
+  selectors: runs/rcr-grounded-context-20261206/selectors.pt
+  selector_fit: runs/rcr-grounded-context-20261206/selector-fit.json
+  confidence_lock: runs/rcr-grounded-context-20261206/round3/selection-lock.json
+  margin_lock: runs/rcr-grounded-context-20261206/round1/selection-lock.json
+  synchronized_lock: runs/rcr-synchronized-arms-20261206/selection-lock.json
+  grounding_checkpoints:
+    "0": runs/rcr-siglip2-pilot-20261205/current-seed0/best.pt
+    "21": runs/rcr-siglip2-pilot-20261205/gate0-seed21/best.pt
+retrieval:
+  query_batch_size: 16
+  selector_batch_size: 128
+  coarse_batch_size: 64
+  fine_batch_size: 500
 evaluation:
   enabled: true
-  every_epochs: 2
-wandb:
-  enabled: true
-  project: referential-composition-retrieval
-  name: proposed
-  mode: online
-  log_every_steps: 20
 runtime:
   device: cuda
   deterministic: true

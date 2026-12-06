@@ -14,9 +14,6 @@ from rcr.common.io import atomic_write_text
 from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.provenance import BENCHMARK_FIELDS, PROTOCOL, digest_json
 from rcr.proposed.contracts import (
-    BASELINE_ARCHITECTURE_VERSION,
-    CONTEXT_SCALE_DEFAULTS,
-    DEFAULT_TAU_BG,
     SELECTED_RETRIEVAL_KEYS,
 )
 
@@ -120,23 +117,9 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
     nq = _integer(run.get("num_queries"), f"{label}: num_queries", 1)
     _integer(run.get("num_gallery"), f"{label}: num_gallery", 2)
     if split == "test":
-        # Preserve historical missing-field semantics only for legacy reports.
-        # Current exports must carry their complete selected scoring contract.
-        legacy_pooling = (
-            {"pooling": "penalized"}
-            if run.get("architecture_version") == BASELINE_ARCHITECTURE_VERSION
-            or run.get("score_schema_version") == 4
-            else {}
-        )
-        legacy_scale = (
-            CONTEXT_SCALE_DEFAULTS if (run.get("score_schema_version") or 0) < 6 else {}
-        )
-        defaults = {"tau_bg": DEFAULT_TAU_BG, **legacy_pooling, **legacy_scale}
         selected_checkpoint = config.get("selected_checkpoint_sha256")
         selected_validation = config.get("selected_validation_sha256")
         selected_retrieval = config.get("selected_retrieval")
-        if isinstance(selected_retrieval, dict):
-            selected_retrieval = {**defaults, **selected_retrieval}
         if (
             selected_checkpoint != run.get("checkpoint_sha256")
             or selected_validation != run.get("validation_sha256")
@@ -146,18 +129,11 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
             raise ReportError(
                 f"{label}: proposed test requires validation-selected configuration"
             )
-        retrieval = run.get("retrieval", config.get("retrieval", {}))
-        retrieval = {**defaults, **retrieval}
-        if any(
-            retrieval.get(key) != value for key, value in selected_retrieval.items()
-        ):
+        recipe = run.get("recipe", {})
+        if any(recipe.get(key) != value for key, value in selected_retrieval.items()):
             raise ReportError(
-                f"{label}: proposed retrieval settings differ from validation selection"
+                f"{label}: proposed recipe differs from validation selection"
             )
-        gate = selected_retrieval["tau_bg"]
-        background = run.get("score_config", {}).get("ownership_background_logit", gate)
-        if config.get("selected_ownership_background_logit", gate) != background:
-            raise ReportError(f"{label}: ownership weights differ from validation")
     provenance = metrics.get("provenance")
     if not isinstance(provenance, dict):
         raise ReportError(

@@ -11,17 +11,16 @@ choose one explicitly.
 
 ```bash
 bash scripts/setup.bash proposed
-bash scripts/setup.bash person-encoder
 ```
 
 Setup creates `.venv-<name>` and installs its requirements. Other environments
 include `dataset`, `dataset-clip`, `evaluation` and `dev`. Rerun setup to complete
 an interrupted installation.
 
-The proposed and person-encoder environments use separate PyTorch and
-Transformers versions. Configure `person_encoder.python` for extraction.
-Compatible completed caches support training and retrieval in the proposed
-environment. Set `PYTHON` to select another interpreter for a workflow.
+The proposed environment runs every stage: BPJDet-S, the frozen SigLIP 2
+towers, training, retrieval and evaluation. FAFA, FDA and CLIP are not
+dependencies of the proposed method. Set `PYTHON` to select another
+interpreter for a workflow.
 
 ## Dataset workflows
 
@@ -48,14 +47,14 @@ custom configurations.
 
 | `python -m tools.run` command | Purpose |
 | --- | --- |
-| `prepare` | Prepare frozen encoder assets |
-| `build-cache` | Build or resume feature extraction |
-| `prepare-supervision` | Prepare train annotation alignment |
-| `train` | Train and select a model. Pass `--resume` to continue a run. |
+| `prepare` | Fetch BPJDet-S and the pinned SigLIP 2 towers |
+| `build-cache` | Build or reuse detections, crops, scene and text caches |
+| `prepare-supervision` | Align TRAIN head identities to detection slots |
+| `train` | Train D + A4 on TRAIN; `--resume` reuses completed stages, `--import-locked` imports the locked pilot artifacts |
 | `retrieve` | Generate rankings |
 | `evaluate` | Evaluate saved rankings |
 | `run` | Retrieve and evaluate a split |
-| `calibrate` | Select coefficients from saved validation scores |
+| `calibrate` | Refit TRAIN calibration for `checkpoint` into `output.dir` |
 
 Each command takes `--config`. Pass `--set key=value` to override a key present
 in that YAML.

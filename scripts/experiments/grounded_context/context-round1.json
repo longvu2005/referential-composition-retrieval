@@ -1,0 +1,22 @@
+{
+  "grounding_arm": "residual",
+  "selector_selection": "Best TRAIN calibration quality for both seeds and best aggregate DEV correctly-complete support on D and FAFA. Original membership remains an explicit comparator.",
+  "fixed_arms": ["native", "spatial", "contrast", "hybrid"],
+  "learned_arms": ["learned_pure", "learned_all"],
+  "fit": {
+    "batch_size": 32,
+    "epochs": 24,
+    "lr": 0.003,
+    "weight_decay": 0.04,
+    "temperature": 0.35,
+    "regularization": 0.08,
+    "album_modulus": 5
+  },
+  "recall_control": "Full original rankings and score baseline. Stable reranking of the frozen Top-500 with the frozen gallery tail.",
+  "calibration": "Median per-query TRAIN IQR across valid candidates, with a floor of 0.20. Use each query's candidate median and the frozen scale for local scores. Score direct geometry around zero.",
+  "rerank_windows": [20, 500],
+  "gate_modes": ["complete", "identity"],
+  "identity_gate": "Piecewise-linear weight based on the minimum matched identity similarity above the archived threshold. Fit the saturation point at the median distance on correctly complete TRAIN candidates.",
+  "selection": "Maximize mean DEV checkpoint_score on FAFA within a mean ID-R@1 drop of 0.005 and positive Full mAP on both seeds. Freeze a common recipe for both seeds. Run D as a backbone transfer control.",
+  "ablation": ["base", "archived grounding", "gate-only", "binding removed with the same scale and support", "bound spatial and appearance"]
+}

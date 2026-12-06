@@ -35,17 +35,11 @@ DUAL and RELATIONAL; absent cases are left blank.
 
 ## Split and leakage policy
 
-Train annotations supervise learning and sampling. Validation selects checkpoints
-and retrieval coefficients. Test provides the final evaluation with the selected
-model and settings frozen.
-
-Scheduled validation takes its coverage, context and fusion grids from
-`evaluation.calibration`. It selects the checkpoint by `checkpoint_score`,
-the mean of overall and macro-case Full-mAP. Calibration holds the identity
-assignment, pooling and `retrieval.top_m` shortlist fixed within each artifact.
-Offline calibration can compare saved validation shortlists using its
-`selection_metric`. `selected.yaml` binds the winning settings to the
-checkpoint and validation fingerprints.
+TRAIN annotations supervise learning, mining, sampling and score calibration.
+Validation selects the checkpoint by `checkpoint_score`, the mean of overall
+and macro-case Full-mAP with fixed calibration. Test evaluates the selected
+model and scoring settings. `selected.yaml` binds them to the checkpoint and
+validation fingerprints.
 
 ## Reproducibility and saved runs
 

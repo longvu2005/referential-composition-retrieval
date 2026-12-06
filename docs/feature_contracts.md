@@ -1,83 +1,50 @@
 # Feature and checkpoint contracts
 
-The proposed method uses frozen visual features and a pinned SigLIP 2 text tower
-with a trainable token projection and late-block LoRA adapters. Configuration
-and cache metadata identify the encoders and preprocessing used by each run.
-
-## Encoder features
-
-| Source | Features |
+| Store | Contents |
 | --- | --- |
-| SigLIP 2 image encoder | Scene patches and global image embeddings |
-| SigLIP 2 text encoder with LoRA | Token and global text embeddings |
-| FAFA image encoder | Pooled body and observed-head features, plus native body target tokens |
-| FAFA multimodal encoder | Text-conditioned query person features |
+| Detection cache | Packed BPJDet-S body/head boxes in original pixels, original image sizes, observed-head masks and immutable slot order |
+| Crop cache `siglip2-person-crops-v1` | FP16 native 768-d `pooler_output` per body and head crop in detection slot order, a per-image coverage mask, the encoder, the crop preprocessing policy and source provenance |
+| Scene cache format 5 | 768-d native image globals for covered images; 2×3 ROI tokens, 64 pooled scene tokens, masks and geometry only for reference images |
+| Token text cache | Frozen 768-d token features and offsets of Subject selection descriptions (fallback grounding input) |
+| Native text cache | L2-normalized 768-d pooled vectors keyed by text: selector prompts, D captions and A4 role prompts |
 
-Scene geometry and person boxes must use compatible image transforms. SigLIP 2 and
-FAFA keep their own text policies, recorded with the extracted features.
-The experiment YAML defines the SigLIP 2 checkpoint and points to the FAFA
-assets and preprocessing through `person_encoder.fafa_config`. See
-[configs/proposed.yaml](../configs/proposed.yaml) and
-[configs/person_encoder.yaml](../configs/person_encoder.yaml).
+Crop and scene indexes bind their rows to the detection cache ID, image IDs,
+offsets and head mask. The crop policy (`bpjdet-pixel-crops-v1`) crops the
+original RGB pixels at the BPJDet boxes, letterboxes with BICUBIC to 256×256
+and uses the slow SigLIP 2 processor with `do_resize=False`. The verified
+pilot crop index (`crops.py pack/encode`) follows this policy and is accepted
+as a legacy layout covering every image of its detection cache. Builds reuse
+compatible crops image by image when the image ID, boxes, head boxes, head mask
+and slot order match, and record the source in `sources`. Scene format 4
+(every image with ROIs) remains readable.
 
-## Independent caches
+Native text follows the archive pooling: 63 content tokens and EOS per 64-token
+block, `pooler_output` per block, length-weighted sum including EOS, L2
+normalization; an empty text is zero.
 
-Detection, scene, person-image and person-query caches have distinct directories
-and identities. Readers check image order, encoder provenance, preprocessing and
-feature compatibility before joining them.
+## Checkpoint
 
-Visual caches contain label-free features. Train annotation alignment is stored
-separately and used for supervised learning. Completed compatible caches support
-training and retrieval without loading the native FAFA model.
+The production architecture is `siglip2-d-a4`, checkpoint format 1:
 
-FAFA image format 8 stores pooled body and head features followed by a
-`head_valid` bit per detection. Missing head features are zero. FAFA image and
-query features bind to the detection cache identity. The image cache preserves
-the detection slot order and head-valid mask. Query features use the same
-reference body slots with the query text. FDA reads native target body tokens.
-With `model.context_topk` enabled, context reads the mean of the same native
-body tokens selected by FDA and the cached pooled head of the assigned person
-when a head is observed. Checkpoints record this flag in the model config.
+| Field | Contents |
+| --- | --- |
+| `identity` | Body and head `[256, 768]` projections |
+| `selector` | Residual selector state, calibrated NULL, NULL offset and epoch |
+| `grounding` | Frozen SubjectGrounding state, its config and source SHA-256 |
+| `recipe` | `top_m`, coarse and fine weights, identity threshold, 0.48 and 1.44 |
+| `calibration` | Logistic confidence (center/scale/coef/bias), fallback margin, A4 σ |
+| `encoder`, `detector`, `contracts` | Pinned SigLIP 2 towers, BPJDet-S settings, crop and text policies |
+| `training`, `provenance` | Mode (`trained`, `imported-locked`, `recalibrated`), data and cache signatures, source hashes |
+| `fingerprint` | Digest of all fields above; any edit is rejected |
 
-The pinned `google/siglip2-base-patch16-256` pair uses letterboxed
-`[256, 256]` images, 256 scene patches and 768-dimensional global vectors.
-The text tower reads lowercased text and attends to all positions in a
-right-padded 64-token block. It pools the final position. RCR masks padding
-when reading its condition tokens.
-Long inputs use ordered blocks with all content tokens retained and their
-global vectors averaged by content length. Subject spans retain their
-positions in the reconstructed token sequence.
+Score schema 8 rankings store the coarse order and Top-500, components
+`[z_identity, z_caption, coverage, z_matched]`, `S_D`, confidence, complete and
+context support, `H_bound`, `H_unbound`, centers, `R`, `S_final`, membership,
+the shared assignment (target slot per reference slot, `-1` for NULL), routes
+and selector posteriors. `rcr.proposed.replay` recomputes the formula and the
+order on CPU. The previous `siglip2-subject-aligned` checkpoints, FAFA caches
+and score schema 7 require the archived source in
+`archive/siglip2-subject-aligned`.
 
-See the [cache guide](detection_cache.md) for construction and reuse.
-
-## Checkpoint compatibility
-
-Checkpoints bind the model architecture, effective settings, encoder metadata
-and source cache identities. Retrieval restores the trained matching and pooling
-settings. Validation-selected scoring coefficients are frozen for test together
-with the checkpoint and validation fingerprints. The selector assigns each crop to its most
-probable Subject or background.
-The text checkpoint records the learned projection and text policy. With LoRA
-enabled it also records the adapter settings and weights. Retrieval uses the
-checkpoint's text settings, pinned encoder weights and sibling `tokenizer/`
-files.
-
-Checkpoint architecture `fafa-aligned-pair-cls-v12` records person-to-query
-and person-to-scene target binding. Start the SigLIP 2 configuration from
-scratch and build its scene cache in `cache/scene-siglip2`. The original
-CLIP v12 configuration can load its own checkpoint and caches for comparison.
-Use the source revision of each earlier architecture for its original retrieval.
-
-Saved rankings with compatible `subject_mean` evidence remain usable for CPU
-replay and calibration under schemas 4 through 6. Schema 6 records the effective
-context logit center and scale. Replay uses the original assignments,
-raw B/C/H and provenance. Changing the crop acceptance threshold or ownership
-weights requires fresh retrieval. An export records the ownership background
-in `score_config.ownership_background_logit`. Older exports without that field
-used the acceptance threshold for the posterior as well. Their stored scores
-can still be replayed. Refresh validation before using a historical selection
-with a nonzero ownership background for retrieval.
-
-Exact resume requires the current architecture and a complete `last.pt` with
-optimizer, RNG and progress. Source, configuration, inputs and runtime must
-match the interrupted run. See the [run guide](proposed_runs.md) for both workflows.
+Use [cache preparation](detection_cache.md) and the [run guide](proposed_runs.md)
+for the current entry points.

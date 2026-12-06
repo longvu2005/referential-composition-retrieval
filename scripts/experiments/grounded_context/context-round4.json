@@ -1,0 +1,23 @@
+{
+  "grounding_arm": "residual",
+  "fixed_arms": [],
+  "learned_arms": ["learned_pure", "mixed_text", "mixed_geometry"],
+  "fit": {
+    "steps": 80,
+    "batch_size": 24,
+    "lr": 0.001,
+    "weight_decay": 0.04,
+    "text_temperature": 0.35,
+    "image_temperature": 1.0,
+    "image_weight": 1.0,
+    "regularization": 0.15,
+    "minimum_normalized_gt_separation": 0.06,
+    "negative_images_per_query": 4,
+    "album_modulus": 5
+  },
+  "data": "TRAIN only. A geometric negative visibly contains both required identities and reverses a single explicit left/right relation by at least 6% of image width in GT head coordinates. Require canonical full positives and support from existing BPJDet slots for both images. The image loss uses the original full query. Candidate complements without a contradictory geometric observation remain unknown.",
+  "intervention": "Begin at the locked learned_pure weights. Match update count, text sampler, optimizer and dropout seed. Add geometric image loss only for mixed_geometry. Fit calibration on TRAIN and use the fixed archive to select on DEV.",
+  "rerank_windows": [500],
+  "gate_modes": ["identity"],
+  "selection": "Keep an equal-compute text-only control and the original learned checkpoint. Choose the best eligible FAFA DEV checkpoint score, with the established ID-R@1 and per-seed Full mAP guard. Create a lock before replays."
+}

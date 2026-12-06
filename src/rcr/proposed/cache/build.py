@@ -1,174 +1,91 @@
-"""Select cache stages and run the isolated FAFA worker."""
+"""Build or reuse the frozen BPJDet, SigLIP 2 crop, scene and text caches."""
 
-import subprocess
-import tempfile
 from pathlib import Path
 
-from rcr.common.config import load_config, save_config
-from rcr.common.data import load_rcr_inputs
+from rcr.common.data import load_rcr_inputs, split_image_ids, split_inputs
 from rcr.common.detection import DetectionCache, build_detection_cache
-from rcr.common.io import sha256_file
 from rcr.common.runtime import resolve_device, seed_feature_extraction
-from rcr.proposed.cache.native import NATIVE_VERSION, NativeQueryCache
-from rcr.proposed.cache.person_encoder import text_policy
+from rcr.proposed.cache.crops import build_crop_cache
 from rcr.proposed.cache.scene import _prepare_scene
-from rcr.proposed.cache.store import GalleryCache
-from rcr.proposed.nn.encoders import check_encoder_config
+from rcr.proposed.conditions import query_prompts, selectors
+from rcr.proposed.nn.encoders import (
+    check_encoder_config,
+    prepare_native_text_cache,
+    prepare_text_cache,
+)
+
+CACHE_KEYS = (
+    "detection_cache",
+    "crop_cache",
+    "scene_cache",
+    "text_cache",
+    "native_text_cache",
+)
+STAGES = ("all", "detections", "crops", "scene", "text")
 
 
-def load_fafa_config(cfg: dict) -> dict:
-    path = Path(cfg["person_encoder"]["fafa_config"])
-    return load_config(path)
-
-
-def fafa_spec(cfg: dict, *, body_head: bool = True) -> dict:
-    """Frozen encoder provenance for person image and query features."""
-    return {
-        "source_commit": cfg["source"]["commit"],
-        "checkpoint_source": cfg["checkpoint"].get("source_url"),
-        "model_name": cfg["checkpoint"]["model_name"],
-        "model_type": cfg["checkpoint"]["model_type"],
-        "image_size": cfg["checkpoint"]["image_size"],
-        "test_resize_hw": cfg["checkpoint"]["test_resize_hw"],
-        "feature": (
-            "body-head-pooled+body-tokens+multimodal-v2"
-            if body_head
-            else "pooled_image+projected_tokens+multimodal-v1"
-        ),
-    }
-
-
-def run_person_worker(
-    cfg: dict, *, stage: str = "fafa", prepare: bool = False, force: bool = False
-) -> None:
-    """Share files only; native FAFA stays in its own dependency environment."""
-    worker = Path(__file__).resolve().parents[4] / "tools/cache_fafa.py"
-    with tempfile.TemporaryDirectory(prefix="rcr-person-") as directory:
-        path = Path(directory) / "config.yaml"
-        save_config(path, cfg)
-        command = [cfg["person_encoder"]["python"], str(worker), "--config", str(path)]
-        if prepare:
-            command.append("--prepare")
-        else:
-            command.extend(["--stage", stage])
-        if force:
-            command.append("--force")
-        subprocess.run(command, check=True)
-
-
-def check_cache_config(
-    cache: GalleryCache,
-    cfg: dict,
-    *,
-    current_detections: bool = False,
-) -> None:
-    """Check encoder provenance only when building or explicitly reusing a cache."""
-    if "person_encoder" not in cfg:
-        return  # Small in-memory test configs have no external encoder spec.
-    if cache._scene_cache is not None and (
-        cache.encoder_metadata["image_encoder"] != cfg["image_encoder"]
-    ):
-        raise ValueError("cache image encoder/preprocessing differs from config")
-    if cache.format_version not in (7, 8) or cache.detections is None:
-        raise ValueError("build a FAFA image cache bound to data.detection_cache")
-    cache.detections.check_config(cfg["detector"], current=current_detections)
-    actual = cache.encoder_metadata["person_encoder"] or {}
-    if actual.get("backend") != "fafa":
-        raise ValueError("cache person encoder differs; use a matching cache directory")
-    if cache.encoder_metadata["detector"] != cfg["detector"]:
-        raise ValueError("cache detector differs from config")
-    if cache.native is None:
-        raise ValueError("build a FAFA image cache in data.fafa_image_cache")
-    native_path = cfg["person_encoder"].get("fafa_config")
-    if native_path is None or not Path(native_path).is_file():
-        return  # Cache-only train/retrieve uses the recorded native provenance.
-    native_cfg = load_fafa_config(cfg)
-    if actual.get("spec") != fafa_spec(native_cfg, body_head=cache.body_head):
-        raise ValueError("cache FAFA checkpoint/source/preprocessing spec differs")
-    checkpoint = Path(native_cfg["checkpoint"]["path"])
-    if checkpoint.is_file() and actual.get("checkpoint_sha256") != sha256_file(
-        checkpoint
-    ):
-        raise ValueError("cache FAFA checkpoint weights differ")
-
-
-def existing_cache(
-    cfg: dict,
-    root: Path,
-    *,
-    scene_root: Path | None = None,
-    detection_root: Path | None = None,
-):
-    if not (root / "index.pt").is_file() or (root / ".building").exists():
-        return None
-    cache = GalleryCache(root, scene_root=scene_root, detection_root=detection_root)
-    check_cache_config(cache, cfg)
-    return cache
-
-
-def check_query_text_config(cache: GalleryCache, cfg: dict) -> None:
-    """Check a present extraction config without requiring the FAFA runtime.
-
-    Cache-only machines may omit the native YAML entirely. In that case its
-    recorded text policy is authoritative and remains bound to the checkpoint.
-    """
-    if cache.native.metadata.get("version") != NATIVE_VERSION:
-        return
-    path = cfg.get("person_encoder", {}).get("fafa_config")
-    if path is None or not Path(path).is_file():
-        return
-    if cache.native.text_policy != text_policy(load_config(path)):
-        raise ValueError(
-            "FAFA query text policy differs from config; "
-            "run build-cache --cache-stage fafa-query before training/retrieval"
-        )
-
-
-def query_cache_ready(root: Path, image: GalleryCache, samples, policy: dict) -> bool:
-    if not (root / "index.pt").is_file() or (root / ".building").exists():
-        return False
-    queries = NativeQueryCache(root, image.feature_signature, image.native.dim)
-    return queries.text_policy == policy and queries.contains_samples(samples)
-
-
-def cache_paths(cfg: dict) -> tuple[Path, Path, Path, Path]:
-    """Keep every cache separate, including through symlinks and parent paths."""
+def cache_paths(cfg: dict) -> tuple[Path, ...]:
+    """Keep every cache in its own directory, including through symlinks."""
     data = cfg["data"]
-    if "dino_cache" in data:
+    obsolete = [
+        key
+        for key in ("fafa_image_cache", "fafa_query_cache", "dino_cache", "cache")
+        if key in data
+    ]
+    if obsolete:
         raise ValueError(
-            "replace data.dino_cache with data.detection_cache and data.scene_cache"
+            f"data.{obsolete[0]} belongs to the archived FAFA architecture; "
+            f"configure {', '.join(CACHE_KEYS)}"
         )
-    if "cache" in data or "native_cache" in data:
-        raise ValueError(
-            "replace data.cache/data.native_cache with data.fafa_image_cache and "
-            "data.fafa_query_cache, and add data.detection_cache; "
-            "rebuild FAFA features for the separated crop contract"
-        )
-    keys = ("detection_cache", "scene_cache", "fafa_image_cache", "fafa_query_cache")
-    missing = [key for key in keys if key not in data]
+    missing = [key for key in CACHE_KEYS if key not in data]
     if missing:
-        raise ValueError(f"separated caches require data keys: {', '.join(missing)}")
-    paths = tuple(Path(data[key]) for key in keys)
+        raise ValueError(
+            f"cache configuration requires data keys: {', '.join(missing)}"
+        )
+    paths = tuple(Path(data[key]) for key in CACHE_KEYS)
     resolved = [path.resolve() for path in paths]
     for i, first in enumerate(resolved):
         for second in resolved[i + 1 :]:
             if first == second or first in second.parents or second in first.parents:
-                raise ValueError(
-                    "Detection, scene, FAFA image and query caches "
-                    "must be separate directories"
-                )
+                raise ValueError("detection, crop, scene and text caches must differ")
     return paths
 
 
+def cache_coverage(cfg: dict, data, detections):
+    """Gallery images of the configured splits, and their reference images."""
+    splits = cfg.get("cache", {}).get("splits", ["train", "val", "test"])
+    needed, references = set(), set()
+    for split in splits:
+        needed.update(detections.by_id[image] for image in split_image_ids(data, split))
+        references.update(
+            detections.by_id[row["query_image_id"]] for row in split_inputs(data, split)
+        )
+    return sorted(needed), sorted(references)
+
+
+def split_prompts(data, splits):
+    """Native prompts and selection texts of public queries in the given splits."""
+    samples = [row for split in splits for row in split_inputs(data, split)]
+    texts = [text for row in samples for text in query_prompts(row)]
+    if "train" in splits:
+        # Selector supervision also fits single-selector TRAIN queries.
+        for row in split_inputs(data, "train"):
+            parsed = selectors(row)
+            if parsed is not None:
+                texts.extend(prompt for prompts, _ in parsed for prompt in prompts)
+    return samples, texts
+
+
 def prepare_cache(cfg: dict, *, stage: str = "all") -> None:
-    """Build each cache independently; never write to a completed image cache."""
-    if stage not in ("all", "detections", "scene", "fafa", "fafa-image", "fafa-query"):
-        raise ValueError("invalid cache stage")
-    if stage in ("all", "scene"):
+    """Build each cache independently; reuse compatible caches by provenance."""
+    if stage not in STAGES:
+        raise ValueError(f"invalid cache stage {stage!r}")
+    detection_root, crop_root, scene_root, text_root, native_root = cache_paths(cfg)
+    if stage != "detections":
         check_encoder_config(cfg)
-    detection_root, root, image_root, query_root = cache_paths(cfg)
     data_cfg = cfg["data"]
     data = load_rcr_inputs(data_cfg["final_dir"], data_cfg["image_root"])
+    device = resolve_device(cfg)
     if stage in ("all", "detections"):
         seed_feature_extraction(cfg)
         build_detection_cache(
@@ -176,49 +93,50 @@ def prepare_cache(cfg: dict, *, stage: str = "all") -> None:
             [data.image_path(i) for i in data.gallery_ids],
             detection_root,
             cfg["detector"],
-            device=resolve_device(cfg),
+            device=device,
         )
-    if stage == "detections":
-        return
-    if stage in ("all", "scene"):
-        seed_feature_extraction(cfg)
-        _prepare_scene(cfg, data, root)
-    if stage == "scene":
-        return
+        if stage == "detections":
+            return
     detections = DetectionCache(detection_root)
     detections.validate_gallery(data.gallery_ids)
     detections.check_config(cfg["detector"], current=True)
-    image = existing_cache(cfg, image_root, detection_root=detection_root)
-    if image is not None:
-        image.validate_gallery(data.gallery_ids)
-    if stage == "fafa-image" and image is not None:
-        print(f"Using existing FAFA image cache: {image_root}", flush=True)
-        return
-    if (
-        stage != "fafa-image"
-        and image is not None
-        and query_cache_ready(
-            query_root, image, data.samples, text_policy(load_fafa_config(cfg))
+    needed, references = cache_coverage(cfg, data, detections)
+    if stage in ("all", "crops"):
+        seed_feature_extraction(cfg)
+        build_crop_cache(cfg, data, detections, crop_root, needed, device=device)
+    if stage in ("all", "scene"):
+        seed_feature_extraction(cfg)
+        _prepare_scene(cfg, data, scene_root, detections, needed, references)
+    if stage in ("all", "text"):
+        seed_feature_extraction(cfg)
+        splits = cfg.get("cache", {}).get("splits", ["train", "val", "test"])
+        samples, texts = split_prompts(data, splits)
+        prepare_text_cache(cfg, samples, text_root, device)
+        prepare_native_text_cache(
+            texts,
+            native_root,
+            device,
+            batch_size=cfg.get("cache", {}).get("text_batch_size", 48),
         )
-    ):
-        print(f"Using existing FAFA caches: {image_root}, {query_root}", flush=True)
-        return
-    run_person_worker(cfg, stage="fafa" if stage == "all" else stage)
-    if stage != "fafa-query":
-        image = existing_cache(cfg, image_root, detection_root=detection_root)
-        if image is None:
-            raise RuntimeError("FAFA image build did not publish index.pt")
-    if stage != "fafa-image":
-        if (
-            not (query_root / "index.pt").is_file()
-            or (query_root / ".building").exists()
-        ):
-            raise RuntimeError("FAFA query build did not publish index.pt")
-        # Query-only extraction also works before the image cache is built.
-        if image is not None:
-            queries = NativeQueryCache(
-                query_root, image.feature_signature, image.native.dim
-            )
-            if queries.text_policy != text_policy(load_fafa_config(cfg)):
-                raise RuntimeError("FAFA worker produced a different query text policy")
-            queries.validate_samples(data.samples)
+
+
+def prepare_encoders(cfg: dict) -> None:
+    """Download the pinned SigLIP 2 towers and processors into the HF cache."""
+    from transformers import (
+        AutoImageProcessor,
+        AutoTokenizer,
+        SiglipTextModel,
+        SiglipVisionModel,
+    )
+
+    check_encoder_config(cfg)
+    image, text = cfg["image_encoder"], cfg["text_encoder"]
+    AutoImageProcessor.from_pretrained(
+        image["model"], revision=image["revision"], use_fast=False
+    )
+    SiglipVisionModel.from_pretrained(image["model"], revision=image["revision"])
+    AutoTokenizer.from_pretrained(
+        text["model"], revision=text["revision"], use_fast=True
+    )
+    SiglipTextModel.from_pretrained(text["model"], revision=text["revision"])
+    print("Prepared BPJDet-S and pinned SigLIP 2 encoders", flush=True)

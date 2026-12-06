@@ -27,10 +27,11 @@ def test_cli_rejects_unsupported_method_before_preparation(tmp_path, capsys):
 def test_proposed_workflow_uses_configured_run_and_selection_paths(tmp_path, split):
     root = Path(__file__).resolve().parents[1]
     proposed = load_config(root / "configs/proposed.yaml")
-    calibration = load_config(root / "configs/calibration.yaml")
     run_dir = Path(proposed["output"]["dir"])
     assert Path(proposed["checkpoint"]) == run_dir / "best.pt"
-    assert calibration["rankings"] == [str(run_dir / "selected/val/rankings.pt")]
+    assert (
+        "person_encoder" not in proposed and "fafa_image_cache" not in proposed["data"]
+    )
 
     # Record real shell dispatch without loading encoders or writing run outputs.
     recorder = tmp_path / "python-recorder"

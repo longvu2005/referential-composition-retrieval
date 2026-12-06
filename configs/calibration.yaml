@@ -1,5 +1,0 @@
-# Optional CPU selection from exported validation scores.
-rankings:
-  - runs/proposed/selected/val/rankings.pt
-output_dir: runs/proposed-calibration
-selection_metric: checkpoint_score  # Mean of overall and macro-case Full-mAP.

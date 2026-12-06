@@ -1,0 +1,16 @@
+{
+  "hypothesis": "A calibrated probability that both matched people and their ownership are correct is more selective than the minimum identity similarity alone. It can improve how much context moves an ambiguous candidate.",
+  "features": [
+    "minimum matched identity cosine", "mean matched identity cosine",
+    "minimum advantage over competing detections in the target image",
+    "advantage over swapping the two target assignments",
+    "reference selector posterior", "both target heads visible"
+  ],
+  "fit": "Fit class-balanced, query-balanced L2 logistic regression on TRAIN complete singleton assignments with known head identities at both ends. A positive requires both ownership and identity links to be correct. Treat unresolved head labels as unknown. Hold out TRAIN albums when measuring discrimination.",
+  "regularization": 0.03,
+  "arms": ["learned", "interpolated", "safe_intersection"],
+  "strengths": [0.75, 1.0, 1.25, 1.5],
+  "ranking": "Recover the locked round-1 H residual before its identity gate. Apply predicted trust, midway trust, or the minimum of trust and the old gate. Retain the archived score, frozen Top-500 and unrestricted gallery tail.",
+  "controls": ["context off", "round 1", "round 2", "new gate only", "new gate with unbound H"],
+  "selection": "On DEV maximize the mean FAFA checkpoint score with positive Full mAP gains on both seeds and an ID-R@1 loss of at most 0.5 pp. Freeze before the diagnostic replays. Track all paired differences to round 1 and round 2."
+}

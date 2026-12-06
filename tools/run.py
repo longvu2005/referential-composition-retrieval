@@ -33,28 +33,19 @@ def main(argv=None):
             start = command.add_mutually_exclusive_group()
             start.add_argument(
                 "--resume",
-                nargs="?",
-                const="auto",
-                metavar="CHECKPOINT",
-                help="Resume from output.dir/last.pt or the specified checkpoint",
+                action="store_true",
+                help="Reuse completed stages in output.dir after verifying inputs",
             )
             start.add_argument(
-                "--warmup-base",
-                metavar="CHECKPOINT",
-                help="Start context training from a saved body/head matching base",
+                "--import-locked",
+                action="store_true",
+                help="Import the locked pilot D + A4 artifacts as best.pt",
             )
         if name == "build-cache":
             command.add_argument(
                 "--cache-stage",
                 default="all",
-                choices=(
-                    "all",
-                    "detections",
-                    "scene",
-                    "fafa",
-                    "fafa-image",
-                    "fafa-query",
-                ),
+                choices=("all", "detections", "crops", "scene", "text"),
             )
         if name in ("retrieve", "evaluate", "run"):
             command.add_argument(
@@ -70,10 +61,6 @@ def main(argv=None):
         parser.error(str(error))
 
     command = args.command
-    if command == "calibrate":
-        from rcr.proposed.calibration import calibrate
-
-        return calibrate(cfg)
     if cfg.get("method") != "proposed":
         parser.error("method must be proposed")
     if command in ("retrieve", "evaluate", "run"):
@@ -83,17 +70,21 @@ def main(argv=None):
         ):
             parser.error(f"invalid split for {command}: {cfg['split']}")
 
-    if command == "train":
+    if command in ("train", "calibrate"):
         try:
             validate_training_schedule(cfg)
         except (KeyError, ValueError) as error:
             parser.error(str(error))
+    if command == "calibrate":
+        from rcr.proposed.train import recalibrate
+
+        return recalibrate(cfg)
     if command == "prepare":
         from rcr.common import bpjdet
-        from rcr.proposed.cache.build import run_person_worker
+        from rcr.proposed.cache.build import prepare_encoders
 
         bpjdet.prepare()
-        return run_person_worker(cfg, prepare=True)
+        return prepare_encoders(cfg)
     if command == "build-cache":
         from rcr.proposed.cache.build import prepare_cache
 
@@ -105,9 +96,7 @@ def main(argv=None):
     if command == "train":
         from rcr.proposed.train import train
 
-        if args.warmup_base:
-            return train(cfg, warmup_base=args.warmup_base)
-        return train(cfg, resume=args.resume)
+        return train(cfg, resume=args.resume, import_locked=args.import_locked)
     if command == "run":
         from rcr.proposed.runner import run_experiment
 

@@ -4,11 +4,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 if [[ "$#" != 1 ]]; then
-    echo "Usage: $0 {proposed|person-encoder|dataset|dataset-clip|evaluation|dev}" >&2
+    echo "Usage: $0 {proposed|dataset|dataset-clip|evaluation|dev}" >&2
     exit 1
 fi
 case "$1" in
-    proposed|person-encoder|dataset|dataset-clip|evaluation|dev) ;;
+    proposed|dataset|dataset-clip|evaluation|dev) ;;
     *) echo "Unknown environment: $1" >&2; exit 1 ;;
 esac
 

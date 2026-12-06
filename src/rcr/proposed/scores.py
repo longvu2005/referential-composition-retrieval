@@ -1,329 +1,145 @@
-"""Identity scores and FAFA pooling over a shared person assignment."""
-
-from __future__ import annotations
-
-import math
-from typing import TYPE_CHECKING
+"""D coarse/fine scores, identity confidence and the A4 context readout."""
 
 import torch
-import torch.nn.functional as F
 from torch import Tensor
 
-from rcr.common.tensor_checks import check_tensor, checked
-from rcr.proposed.contracts import CONTEXT_SCALE_DEFAULTS
-from rcr.proposed.identity import identity_similarity
-from rcr.proposed.matching import (
-    PersonMatching,
-    ownership_log_probs,
-)
 
-if TYPE_CHECKING:
-    from rcr.proposed.cache.native import NativeTargetBatch
-
-POOLING_MODES = ("subject_mean",)
-DEFAULT_CONTEXT_WEIGHT = 0.1
-DEFAULT_COVERAGE_WEIGHT = 0.04
-FINE_SCORE_MODE = "linear"
-BOUNDED_SCORE_MODE = "bounded"
-FINE_SCORE_MODES = (FINE_SCORE_MODE, BOUNDED_SCORE_MODE)
-CONTEXT_CENTER = CONTEXT_SCALE_DEFAULTS["context_center"]
-CONTEXT_STD = CONTEXT_SCALE_DEFAULTS["context_scale"]
+def normalize_fusion_rows(scores: Tensor, support: Tensor) -> Tensor:
+    """Population z-score per query over the non-self split gallery."""
+    scores = scores.float().masked_fill(~support, 0)
+    count = support.sum(1, keepdim=True).clamp_min(1)
+    centered = (scores - scores.sum(1, keepdim=True) / count).masked_fill(~support, 0)
+    scale = (centered.square().sum(1, keepdim=True) / count).sqrt().clamp_min(1e-6)
+    return (centered / scale).masked_fill(~support, -torch.inf)
 
 
-def bounded_context(
-    context: Tensor,
-    coverage: Tensor,
-    weight: float,
-    context_center: float = CONTEXT_CENTER,
-    context_scale: float = CONTEXT_STD,
-) -> Tensor:
-    residual = weight * ((context.float() - context_center) / context_scale).tanh()
-    return residual.masked_fill(coverage <= 0, 0)
+def population_zscore(values: Tensor) -> Tensor:
+    """Z-score each row with the population deviation, floored at 1e-6."""
+    return (values - values.mean(-1, keepdim=True)) / values.std(
+        -1, keepdim=True, unbiased=False
+    ).clamp_min(1e-6)
 
 
-def context_scale_settings(settings: dict) -> dict:
-    values = {
-        key: settings.get(key, value) for key, value in CONTEXT_SCALE_DEFAULTS.items()
-    }
-    if (
-        any(
-            type(value) not in (float, int) or not math.isfinite(value)
-            for value in values.values()
-        )
-        or values["context_scale"] <= 0
-    ):
-        raise ValueError("context_center must be finite and context_scale positive")
-    return values
+def subject_weights(membership: Tensor) -> Tensor:
+    """w[i]: membership normalized within each Subject, averaged over Subjects.
 
-
-@checked
-def linear_score_components(
-    binding: Tensor,
-    context: Tensor,
-    coverage: Tensor,
-    binding_scale: float | Tensor,
-    context_weight: float = DEFAULT_CONTEXT_WEIGHT,
-    coverage_weight: float = DEFAULT_COVERAGE_WEIGHT,
-) -> dict[str, Tensor]:
-    """Combine native binding, coverage and raw context independently per pair."""
-    if binding.shape != context.shape or binding.shape != coverage.shape:
-        raise ValueError("binding, context and coverage must have matching shapes")
-    for name, value in (("context", context_weight), ("coverage", coverage_weight)):
-        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
-            raise ValueError(f"{name} weight must be finite and nonnegative")
-    scale = torch.as_tensor(binding_scale, device=binding.device).float()
-    if scale.numel() != 1:
-        raise ValueError("binding scale must be finite and nonnegative")
-    binding, context, coverage = binding.float(), context.float(), coverage.float()
-    bonus = coverage_weight * coverage
-    contribution = context_weight * context
-    fine = scale * binding + bonus + contribution
-    for valid, message in zip(
-        (
-            torch.isfinite(scale).all() & (scale >= 0).all(),
-            torch.stack(
-                [torch.isfinite(x).all() for x in (binding, context, coverage)]
-            ).all(),
-            ((coverage >= 0) & (coverage <= 1)).all(),
-            torch.isfinite(fine).all(),
-        ),
-        (
-            "binding scale must be finite and nonnegative",
-            "fine score components contain NaN/Inf",
-            "coverage must be in [0, 1]",
-            "fine scores overflowed float32",
-        ),
-        strict=True,
-    ):
-        check_tensor(valid, message)
-    return {
-        "coverage_bonus": bonus,
-        "context_contribution": contribution,
-        "fine_scores": fine,
-    }
-
-
-def pool_fafa_scores(
-    fda: Tensor, matching: PersonMatching, missing_penalty: float = 1.1
-) -> dict[str, Tensor]:
-    """Average matched FDA within each Subject, retaining every active role."""
-    member = matching.membership.float()
-    active = matching.subjects.bool()
-    subject_count = active.sum(-1).clamp_min(1)
-    empty = ~active.any(-1)
-    denominator = member.sum(-1)
-    weights = member / denominator[..., None].clamp_min(1e-6)
-
-    matched = matching.matched[:, None] & (member > 0) & active[..., None]
-    matched_weights = weights.masked_fill(~matched, 0)
-    evidence = fda.masked_fill(~matched, 0)
-    numerator = (evidence * matched_weights).sum(-1)
-    mass = matched_weights.sum(-1)
-
-    # Subject normalization keeps every active role, including an empty role.
-    subject_values = numerator / mass.clamp_min(1e-6)
-    subject_values = subject_values.masked_fill(mass == 0, -missing_penalty)
-    subject_values = subject_values.masked_fill(~active, 0)
-    subject_mean = subject_values.sum(-1) / subject_count
-    subject_mean = subject_mean.masked_fill(empty, -missing_penalty)
-    return {"subject_mean": subject_mean}
-
-
-def identity_scores(
-    query_identity: Tensor,
-    grounding_logits: Tensor,
-    gallery_identity: Tensor,
-    gallery_mask: Tensor | None = None,
-    query_mask: Tensor | None = None,
-    subject_mask: Tensor | None = None,
-    eps: float = 1e-6,
-    *,
-    body_head=False,
-) -> Tensor:
-    """Score gallery images from soft query-person membership and identity similarity.
-
-    query_identity: [Kq, D]
-    grounding_logits: [S, Kq]
-    gallery_identity: [G, Kt, D]
-    gallery_mask: [G, Kt], True for valid target persons
+    Absent Subjects (no owned detection) still count in the average.
     """
-
-    return identity_scores_batched(
-        query_identity[None],
-        grounding_logits[None],
-        gallery_identity,
-        gallery_mask,
-        None if query_mask is None else query_mask[None],
-        None if subject_mask is None else subject_mask[None],
-        eps,
-        body_head=body_head,
-    )[0]
+    role = membership / membership.sum(-1, keepdim=True).clamp_min(1e-6)
+    return role.sum(0) / len(membership)
 
 
-def identity_scores_batched(
-    query_identity: Tensor,
-    grounding_logits: Tensor,
-    gallery_identity: Tensor,
-    gallery_mask: Tensor | None = None,
-    query_mask: Tensor | None = None,
-    subject_mask: Tensor | None = None,
-    eps: float = 1e-6,
-    *,
-    body_head=False,
-) -> Tensor:
-    """Score [B,Kq,D] queries against one [G,Kt,D] gallery chunk, returning [B,G]."""
-    similarity = identity_similarity(
-        "bqd,gkd->bgqk", query_identity, gallery_identity, body_head=body_head
-    )
-    return _pool_identity_similarity(
-        similarity,
-        grounding_logits,
-        None if gallery_mask is None else gallery_mask[None],
-        query_mask,
-        subject_mask,
-        eps,
-    )
+def coarse_identity(importance: Tensor, maxima: Tensor) -> Tensor:
+    """sum_i w[i] max_j M[i,j] - (1 - sum_i w[i]); maxima are -1 without people."""
+    return importance @ maxima - (1.0 - float(importance.sum()))
 
 
-def identity_scores_paired(
-    query_identity: Tensor,
-    grounding_logits: Tensor,
-    target_identity: Tensor,
-    target_mask: Tensor | None = None,
-    query_mask: Tensor | None = None,
-    subject_mask: Tensor | None = None,
-    eps: float = 1e-6,
-    *,
-    body_head=False,
-) -> Tensor:
-    """Score each query's own [B,C,Kt,D] candidates without a Python batch loop."""
-    similarity = identity_similarity(
-        "bqd,bckd->bcqk", query_identity, target_identity, body_head=body_head
-    )
-    return _pool_identity_similarity(
-        similarity, grounding_logits, target_mask, query_mask, subject_mask, eps
-    )
-
-
-def _pool_identity_similarity(
-    similarity, grounding_logits, gallery_mask, query_mask, subject_mask, eps
-):
-    if similarity.shape[-1] == 0:
-        return similarity.new_full(similarity.shape[:2], -torch.inf)
-    if similarity.shape[-2] == 0:
-        scores = similarity.new_zeros(similarity.shape[:2])
-        return (
-            scores.masked_fill(~gallery_mask.any(-1), -torch.inf)
-            if gallery_mask is not None
-            else scores
-        )
-    weight = ownership_log_probs(grounding_logits, subject_mask, query_mask)[
-        :, 1:
-    ].exp()
-    if gallery_mask is not None:
-        similarity = similarity.masked_fill(~gallery_mask[:, :, None, :], -torch.inf)
-    best = similarity.amax(dim=-1)
-    empty = ~torch.isfinite(best).any(dim=-1)
-    best = best.masked_fill(empty[..., None], 0)
-    per_subject = (best[:, :, None, :] * weight[:, None]).sum(-1) / weight.sum(
-        -1
-    ).clamp_min(eps)[:, None]
-    if subject_mask is not None:
-        scores = per_subject.sum(-1) / subject_mask.sum(-1).clamp_min(1)[:, None]
+def matched_identity(similarity: Tensor, assignment: Tensor, membership: Tensor):
+    """Raw matched identity sum_i w[i] M[i, a(i)] with NULL edges contributing 0."""
+    role = membership / membership.sum(-1, keepdim=True).clamp_min(1e-6)
+    if similarity.shape[-1]:
+        values = similarity.gather(
+            2, assignment.clamp_min(0).long()[..., None]
+        ).squeeze(-1)
     else:
-        scores = per_subject.mean(-1)
-    return scores.masked_fill(empty, -torch.inf)
+        values = torch.zeros_like(assignment, dtype=similarity.dtype)
+    return (values.masked_fill(assignment.lt(0), 0) * role.mean(0)).sum(1)
 
 
-def combine_scores(
-    identity: Tensor,
-    state: Tensor | None,
-    *,
-    beta: float = 0.4,
-    exclude_index: int | None = None,
-    eps: float = 1e-6,
-) -> Tensor:
-    """Combine raw scores AFTER scoring the complete split gallery for one query.
+def base_scores(components: Tensor, weights) -> Tensor:
+    """S_D: identity coarse, caption, coverage and matched identity components."""
+    return components @ components.new_tensor(weights)
 
-    Z-scores use population standard deviation on the same eligible images for
-    both branches. Self and non-finite scores do not enter the statistics.
-    Missing target persons retain the identity policy (-inf).
-    Constant branches become 0. beta=0 skips the state branch.
+
+def single_slots(membership: Tensor, assignment: Tensor):
+    """Matched target per Subject when every Subject has at most one match."""
+    belongs = membership.gt(0)[None] & assignment.ge(0)[:, None]
+    counts = belongs.sum(-1)
+    selected = torch.where(belongs, assignment[:, None].long(), -1)
+    slots = selected.amax(-1) if selected.shape[-1] else torch.full_like(counts, -1)
+    eligible = (counts <= 1).all(-1)
+    return slots.masked_fill(~eligible[:, None], -1), eligible
+
+
+def pair_evidence(similarity: Tensor, assignment: Tensor, membership: Tensor):
+    """Ordered target slots, complete support and minimum owned-edge similarity."""
+    slots, at_most_one = single_slots(membership, assignment)
+    complete = at_most_one & slots.ge(0).all(-1)
+    if similarity.shape[-1]:
+        values = similarity.gather(
+            2, assignment.clamp_min(0).long()[..., None]
+        ).squeeze(-1)
+        values = values.masked_fill(assignment.lt(0), -1)
+        selected = membership.gt(0).any(0)
+        minimum = (
+            values[:, selected].amin(-1)
+            if selected.any()
+            else values.new_full((len(values),), -1.0)
+        )
+    else:
+        minimum = similarity.new_full((len(assignment),), -1.0)
+    return slots, complete, minimum
+
+
+def confidence_features(similarity, valid, target_slots, membership, selector, heads):
+    """Six identity-confidence features for complete candidates with singletons.
+
+    ``similarity`` [N,Kref,Kt] and ``valid`` [N,Kt] cover the supported
+    candidates. Returns None unless every Subject owns exactly one reference
+    detection.
     """
-    if not math.isfinite(beta) or beta < 0:
-        raise ValueError("coarse_beta must be finite and nonnegative")
-    branches = [(identity, 1.0)] + ([(state, beta)] if beta != 0 else [])
-    if any(scores is None for scores, _ in branches):
-        raise ValueError("coarse scoring requires its active score branches")
-    first = branches[0][0]
-    valid = torch.ones_like(first, dtype=torch.bool)
-    for scores, _ in branches:
-        valid &= torch.isfinite(scores)
-    if exclude_index is not None:
-        valid[exclude_index] = False
-    result = torch.full_like(first, -torch.inf, dtype=torch.float32)
-    if not valid.any():
-        return result
-    result[valid] = 0
-    for scores, weight in branches:
-        values = scores[valid].float()
-        values = (values - values.mean()) / values.std(unbiased=False).clamp_min(eps)
-        result[valid] += weight * values
-    return result
+    member = membership.gt(0)
+    if not len(similarity) or not member.sum(1).eq(1).all():
+        return None
+    sources = member.long().argmax(1)
+    assigned = target_slots.long()
+    values = similarity[:, sources]
+    diag = values.gather(2, assigned[..., None]).squeeze(-1)
+    off = values.gather(2, assigned.flip(1)[..., None]).squeeze(-1)
+    alternative = torch.arange(values.shape[-1], device=values.device)[None, None]
+    alternative = alternative == assigned[..., None]
+    alternative |= ~valid[:, None]
+    competitors = values.masked_fill(alternative, -torch.inf).amax(-1)
+    x = torch.stack(
+        (
+            diag.amin(-1),
+            diag.mean(-1),
+            (diag - competitors).amin(-1),
+            (diag - off).mean(-1),
+            torch.full_like(diag[:, 0], selector or 0.0),
+            heads.all(1).float(),
+        ),
+        dim=-1,
+    )
+    if not torch.isfinite(x).all():
+        raise ValueError("non-finite identity-confidence features")
+    return x
 
 
-@torch.no_grad()
-def fafa_binding_scores(
-    query: Tensor,
-    targets: Tensor | NativeTargetBatch,
-    *,
-    matching: PersonMatching,
-    k: int = 6,
-    missing_penalty: float = 1.1,
-    pooling: str = "subject_mean",
-    return_poolings: bool = False,
-    return_body: bool = False,
-    aligned_targets: Tensor | None = None,
-):
-    """Pool the same query-selected body tokens for FDA and optional context."""
-    from rcr.proposed.cache.native import load_context_tokens
-
-    if pooling not in POOLING_MODES:
-        raise ValueError(f"unknown FAFA pooling: {pooling!r}")
-    if not math.isfinite(missing_penalty) or missing_penalty <= 1:
-        raise ValueError("missing_penalty must exceed 1 for normalized FDA scores")
-    if type(k) is not int or k < 1:
-        raise ValueError("fda_k must be a positive integer")
-    aligned = aligned_targets
-    if aligned is None:
-        aligned = load_context_tokens(
-            targets, matching.indices, query.device, indices_cpu=matching.indices_cpu
+def identity_confidence(complete, minimum, threshold, calibration, features=None):
+    """g: logistic confidence of both identity links, with a margin fallback."""
+    margin = calibration["identity_margin"]
+    gate = ((minimum - threshold) / margin).clamp(0, 1).masked_fill(~complete, 0.0)
+    model = calibration["confidence"]
+    if features is not None and model is not None:
+        norm = (features - features.new_tensor(model["center"])) / features.new_tensor(
+            model["scale"]
         )
-    if (
-        query.ndim != 4
-        or query.shape[:3] != matching.membership.shape
-        or aligned.ndim != 4
-        or aligned.shape[:2] != matching.indices.shape
-        or aligned.shape[-1] != query.shape[-1]
-        or aligned.shape[2] < 1
-    ):
-        raise ValueError("incompatible FAFA query/target/matching shapes")
-    with torch.autocast(query.device.type, enabled=False):
-        # Each selected reference crop has one predicted Subject owner.
-        member = matching.membership.masked_fill(~matching.subjects[..., None], 0)
-        confidence, owner = member.max(1)
-        present = matching.matched & (confidence > 0)
-        dim = query.shape[-1]
-        q = query.gather(1, owner[:, None, :, None].expand(-1, 1, -1, dim)).squeeze(1)
-        q = F.normalize(q.float().masked_fill(~present[..., None], 0), dim=-1)
-        u = F.normalize(
-            aligned.float().masked_fill(~present[..., None, None], 0), dim=-1
-        )
-        similarity = torch.einsum("bqd,bqld->bql", q, u)
-        indices = similarity.topk(min(k, u.shape[2]), dim=-1).indices
-        body = u.gather(2, indices[..., None].expand(-1, -1, -1, dim)).mean(2)
-        # Keep the vector magnitude: q dot mean(u) equals mean of the top-k cosines.
-        fda = (q * body).sum(-1)
-        scores = pool_fafa_scores(fda[:, None], matching, missing_penalty)
-        binding = scores if return_poolings else scores[pooling]
-        return (binding, body) if return_body else binding
+        gate[complete] = (
+            norm @ features.new_tensor(model["coef"]) + model["bias"]
+        ).sigmoid()
+    return gate
+
+
+def context_readout(bound, unbound, support, scale):
+    """R = tanh((H_bound - median_q H_unbound) / sigma), zero outside support."""
+    center = unbound.masked_fill(~support, torch.nan).nanmedian(1).values
+    center = center.nan_to_num(0)[:, None]
+    readout = ((bound - center) / scale).tanh().masked_fill(~support, 0.0)
+    return readout, center.squeeze(1)
+
+
+def final_scores(base, confidence, readout, identity_weight, context_weight):
+    """S_final = S_D + w_g g + w_c g R, evaluated in the locked order."""
+    identity = base + identity_weight * confidence
+    return identity + (context_weight * confidence) * readout
