@@ -34,29 +34,26 @@ cache:
   lru_mib: 256
   text_lru_mib: 256
   mmap_shards: false
-supervision:  # TRAIN head-ID alignment used by the locked recipe.
+supervision:  # TRAIN head-ID alignment.
   head_iou: 0.50
   match_offset: 0.30
 model:
-  # Frozen SigLIP 2 SubjectGrounding for queries outside the selector route.
-  grounding_checkpoint: checkpoints/grounding/siglip2-subject-grounding-seed0.pt
-  grounding_checkpoint_sha256: 398fa3ca10994ce6fdef911a28a691d0b527ddde492a94a499f016c87150ee26
   grounding: {input_dim: 768, text_input_dim: 768, dim: 256, num_heads: 4, dropout: 0.1}
-recipe:  # Locked D + A4 coefficients (expanded D lock and synchronized DEV lock).
+recipe:  # Scoring settings apply to every training seed.
   top_m: 500
   coarse_weights: [0.25, 0.75]  # identity coarse, caption
-  identity_weight: 0.48
-  context_weight: 1.44
-  seeds:
-    "0":
-      identity_threshold: 0.28028127551078796
-      fine_weights: [0.3839549720287323, 1.3221935033798218, 0.3250270485877991, 0.7490763664245605]
-    "21":
-      identity_threshold: 0.2777097225189209
-      fine_weights: [0.3825848698616028, 1.3399953842163086, 0.3273046016693115, 0.7555996179580688]
+  fine_weights: [0.5, 1.0, 1.0, 0.5]  # identity, caption, coverage, matched identity
+  identity_threshold: 0.30
+  identity_weight: 0.5
+  context_weight: 1.0
 train:
   seed: 0
-  identity:  # Per-view supervised contrastive projections, round 3.
+  grounding:
+    epochs: 6
+    batch_size: 24
+    lr: 0.0003
+    weight_decay: 0.001
+  identity:  # Per-view supervised contrastive projections.
     steps: 450
     lr: 0.001
     temperature: 0.14
@@ -76,17 +73,6 @@ train:
     margin_floor: 0.02
     scale_floor: 0.20
     scale_min_candidates: 4
-locked:  # Verified pilot artifacts for train --import-locked.
-  identity_lock: runs/rcr-siglip2-identity-pilot-20261205/expanded-results/lock.json
-  projections: runs/rcr-siglip2-identity-pilot-20261205/results/projections.pt
-  selectors: runs/rcr-grounded-context-20261206/selectors.pt
-  selector_fit: runs/rcr-grounded-context-20261206/selector-fit.json
-  confidence_lock: runs/rcr-grounded-context-20261206/round3/selection-lock.json
-  margin_lock: runs/rcr-grounded-context-20261206/round1/selection-lock.json
-  synchronized_lock: runs/rcr-synchronized-arms-20261206/selection-lock.json
-  grounding_checkpoints:
-    "0": runs/rcr-siglip2-pilot-20261205/current-seed0/best.pt
-    "21": runs/rcr-siglip2-pilot-20261205/gate0-seed21/best.pt
 retrieval:
   query_batch_size: 16
   selector_batch_size: 128
@@ -97,6 +83,6 @@ evaluation:
 runtime:
   device: cuda
   deterministic: true
-checkpoint: runs/proposed/best.pt
+checkpoint: runs/proposed-full-train/best.pt
 output:
-  dir: runs/proposed
+  dir: runs/proposed-full-train

@@ -66,7 +66,7 @@ Chuyển ảnh, cache, checkpoint và run cần dùng qua kho dữ liệu đư�
 | Scene ROI và text SigLIP 2 | `cache/scene-siglip2-roi/`, `cache/text-siglip2/` theo YAML | Hai thư mục chuẩn cần được dựng hoặc lấy từ run tương thích. `cache/scene-siglip2.tar` giải nén thành `scene-siglip2/`, cache của snapshot trước. Dùng `build-cache --cache-stage scene` và `--cache-stage text` cho checkout hiện tại. [Hướng dẫn cache](detection_cache.md) |
 | FAFA (archive) | `checkpoints/fafa/tuned_recall_at1_step.pt` | Chỉ dùng cho replay lịch sử với source trong `archive/siglip2-subject-aligned/`. Kiến trúc production không cần FAFA, FDA hay CLIP. |
 | BPJDet và SigLIP 2 | `third_party/BPJDet/`, Hugging Face Hub | BPJDet tải weights `HoyerChou/BPJDet` theo revision và SHA-256 trong `src/rcr/common/bpjdet.py`. Model SigLIP 2 là `google/siglip2-base-patch16-256` tại revision trong [configs/proposed.yaml](../configs/proposed.yaml). |
-| Kết quả | `runs/` trong repo, `/Volumes/T9/runs/` cho một số chiến dịch | `runs/proposed/` là đích mặc định của YAML. `/Volumes/T9/best_repo/outputs/` chứa archive nghiên cứu ở repo khác. [Đường dẫn từng run](../HANDOFF.md#dữ-liệu-run-và-đường-dẫn-cần-giữ) |
+| Kết quả | `runs/` trong repo, `/Volumes/T9/runs/` cho một số chiến dịch | `runs/proposed-full-train/` là đích mặc định của YAML. `/Volumes/T9/best_repo/outputs/` chứa archive nghiên cứu ở repo khác. [Đường dẫn từng run](../HANDOFF.md#dữ-liệu-run-và-đường-dẫn-cần-giữ) |
 
 Đối chiếu nhanh bản export khi chuyển máy từ root của repo.
 
@@ -172,19 +172,16 @@ bash scripts/setup.bash proposed
 RCR_PY=.venv-proposed/bin/python
 RCR_CONFIG=configs/proposed.yaml
 PIPA_ROOT=/duong/dan/toi/PIPA/images
-RCR_RUN="runs/val-$(date +%Y%m%d-%H%M%S)"
+RCR_RUN=runs/proposed-full-train
 
 # Chuẩn bị asset và dựng cache nếu còn thiếu.
 "$RCR_PY" -m tools.run prepare --config "$RCR_CONFIG"
 "$RCR_PY" -m tools.run build-cache --config "$RCR_CONFIG" --set "data.image_root=$PIPA_ROOT"
 
 # Huấn luyện và chọn checkpoint trên VAL.
-"$RCR_PY" -m tools.run train --config "$RCR_CONFIG" --set \
-  "data.image_root=$PIPA_ROOT" "output.dir=$RCR_RUN" \
-  "checkpoint=$RCR_RUN/best.pt" wandb.enabled=false
-"$RCR_PY" -m tools.run run --config "$RCR_RUN/selected.yaml" --split val
+"$RCR_PY" tools/run.py train --config "$RCR_CONFIG" --set "data.image_root=$PIPA_ROOT"
 ```
 
-Nếu cần nối lại lượt train, dùng `train --config "$RCR_RUN/config.yaml" --resume`; các stage đã xong được dùng lại sau khi kiểm chữ ký source, dữ liệu TRAIN và cache. `train --import-locked` dựng checkpoint chính thức từ các artifact pilot đã khóa. Khi đã khóa công thức và checkpoint trên VAL, dùng `run --config "$RCR_RUN/selected.yaml" --split test` cho benchmark chính thức. W&B online, nếu được dùng, ghi vào project `referential-composition-retrieval` với thông tin xác thực riêng. [Hướng dẫn chạy và resume](proposed_runs.md) · [Báo cáo](experiments.md)
+Lệnh train khởi tạo mới grounding, identity D và selector, sau đó hiệu chuẩn trên TRAIN. Nếu cần nối lại lượt train, dùng `train --config "$RCR_RUN/config.yaml" --resume`. Các stage đã xong được dùng lại sau khi kiểm chữ ký mã nguồn, dữ liệu, cache và môi trường chạy. Sau khi chốt checkpoint trên VAL, dùng `run --config "$RCR_RUN/selected.yaml" --split test` cho benchmark chính thức. [Hướng dẫn chạy và resume](proposed_runs.md) · [Báo cáo](experiments.md)
 
 Bắt đầu bằng smoke, dùng TRAIN để fit và calibration, DEV/VAL để chọn trial, rồi khóa phương án trước CONFIRM hoặc TEST. Khi so với archive, giữ cùng export, query IDs, gallery đúng thứ tự và evaluator. Lưu baseline, source và input fingerprints, config thực tế, seed, metrics và chênh lệch ghép cặp vào **HANDOFF.md**. [Giao thức benchmark](benchmark_protocol.md) · [Chính sách thí nghiệm](../AGENTS.md)

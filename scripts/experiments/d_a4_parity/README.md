@@ -11,17 +11,14 @@ pilot artifacts. Results of the 2026-12-06 campaign are in
 | `crop_pixels.py` | Crop/scene encoding from original pixels vs the pilot caches (GPU) |
 | `fallback_check.py` | Production fallback grounding memberships vs archive (GPU, stdout) |
 | `coarse_check.py` | Production coarse D, Top-500 and assignment vs the frozen D replay (GPU) |
-| `gpu_smoke.py` | In-memory end-to-end retrieval with imported and newly trained checkpoints (GPU, stdout) |
+| `gpu_smoke.py` | In-memory end-to-end retrieval with saved and newly trained checkpoints (GPU, stdout) |
 | `gap_check.py` | Split the end-to-end DEV Full AP change against archived A4 by route and Top-500 change |
 | `no_legacy_run.py` | Run `tools/run.py` with FAFA/FDA/CLIP modules unimportable |
 | `finalize.py` | Write e2e run directories and the campaign manifest |
 
 ```bash
 R=runs/rcr-d-a4-production-20261206
-for SEED in 0 21; do
-  PYTHONPATH=src:. python -m tools.run train --import-locked --config configs/proposed.yaml \
-    --set train.seed=$SEED output.dir=$R/checkpoints/seed-$SEED evaluation.enabled=false runtime.device=cpu
-done
+# Use the saved seed-0 and seed-21 checkpoints of the parity campaign.
 PYTHONPATH=src:. python scripts/experiments/d_a4_parity/replay.py prompts --output $R/parity-prompts.json
 # Encode the prompts on the RTX 4060 with rcr.proposed.nn.encoders.prepare_native_text_cache
 PYTHONPATH=src:. python scripts/experiments/d_a4_parity/replay.py replay \

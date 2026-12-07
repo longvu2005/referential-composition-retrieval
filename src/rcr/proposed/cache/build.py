@@ -51,9 +51,8 @@ def cache_paths(cfg: dict) -> tuple[Path, ...]:
     return paths
 
 
-def cache_coverage(cfg: dict, data, detections):
-    """Gallery images of the configured splits, and their reference images."""
-    splits = cfg.get("cache", {}).get("splits", ["train", "val", "test"])
+def cache_coverage(data, detections, splits):
+    """Gallery images and reference images of the requested splits."""
     needed, references = set(), set()
     for split in splits:
         needed.update(detections.by_id[image] for image in split_image_ids(data, split))
@@ -100,7 +99,8 @@ def prepare_cache(cfg: dict, *, stage: str = "all") -> None:
     detections = DetectionCache(detection_root)
     detections.validate_gallery(data.gallery_ids)
     detections.check_config(cfg["detector"], current=True)
-    needed, references = cache_coverage(cfg, data, detections)
+    splits = cfg.get("cache", {}).get("splits", ["train", "val", "test"])
+    needed, references = cache_coverage(data, detections, splits)
     if stage in ("all", "crops"):
         seed_feature_extraction(cfg)
         build_crop_cache(cfg, data, detections, crop_root, needed, device=device)
@@ -109,7 +109,6 @@ def prepare_cache(cfg: dict, *, stage: str = "all") -> None:
         _prepare_scene(cfg, data, scene_root, detections, needed, references)
     if stage in ("all", "text"):
         seed_feature_extraction(cfg)
-        splits = cfg.get("cache", {}).get("splits", ["train", "val", "test"])
         samples, texts = split_prompts(data, splits)
         prepare_text_cache(cfg, samples, text_root, device)
         prepare_native_text_cache(

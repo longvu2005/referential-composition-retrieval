@@ -30,16 +30,10 @@ def main(argv=None):
     ):
         command = commands.add_parser(name, parents=[shared])
         if name == "train":
-            start = command.add_mutually_exclusive_group()
-            start.add_argument(
+            command.add_argument(
                 "--resume",
                 action="store_true",
                 help="Reuse completed stages in output.dir after verifying inputs",
-            )
-            start.add_argument(
-                "--import-locked",
-                action="store_true",
-                help="Import the locked pilot D + A4 artifacts as best.pt",
             )
         if name == "build-cache":
             command.add_argument(
@@ -70,7 +64,7 @@ def main(argv=None):
         ):
             parser.error(f"invalid split for {command}: {cfg['split']}")
 
-    if command in ("train", "calibrate"):
+    if command == "train":
         try:
             validate_training_schedule(cfg)
         except (KeyError, ValueError) as error:
@@ -96,7 +90,7 @@ def main(argv=None):
     if command == "train":
         from rcr.proposed.train import train
 
-        return train(cfg, resume=args.resume, import_locked=args.import_locked)
+        return train(cfg, resume=args.resume)
     if command == "run":
         from rcr.proposed.runner import run_experiment
 

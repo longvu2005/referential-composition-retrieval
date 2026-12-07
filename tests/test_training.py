@@ -1,14 +1,12 @@
-"""TRAIN-only D, selector and calibration fitting, resume and locked import."""
+"""TRAIN-only fitting of grounding, D, selector and calibration with stage resume."""
 
-import json
 from copy import deepcopy
 from pathlib import Path
 
-import numpy as np
 import pytest
 import torch
 
-from rcr.common.config import load_config, seed_recipe, validate_training_schedule
+from rcr.common.config import load_config, validate_training_schedule
 from rcr.common.io import sha256_file
 from rcr.proposed import train as training
 from rcr.proposed.calibration import (
@@ -18,7 +16,7 @@ from rcr.proposed.calibration import (
     link_labels,
 )
 from rcr.proposed.identity import identity_training_slots, train_identity_projections
-from rcr.proposed.nn.selector import SelectorScorer
+from rcr.proposed.nn.grounding import SubjectGrounding
 from rcr.proposed.retrieve import load_checkpoint
 
 
@@ -94,13 +92,8 @@ def test_schedule_rejects_archived_architecture_settings():
         bad[section][key] = 1
         with pytest.raises(ValueError, match="archived"):
             validate_training_schedule(bad)
-    missing = deepcopy(cfg)
-    missing["train"]["seed"] = 7
-    with pytest.raises(ValueError, match="no locked values"):
-        validate_training_schedule(missing)
-    assert seed_recipe(cfg, 21)["identity_threshold"] == pytest.approx(
-        0.2777097225189209
-    )
+    cfg["train"]["seed"] = 7
+    validate_training_schedule(cfg)
 
 
 def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
@@ -109,6 +102,14 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
     checkpoint, digest = load_checkpoint(path)
     assert checkpoint["architecture_version"] == "siglip2-d-a4"
     assert checkpoint["training"]["mode"] == "trained"
+    assert checkpoint["training"]["initialization"] == "random"
+    assert checkpoint["training"]["grounding_report"]["queries"] == 4
+    assert checkpoint["training"]["calibration_report"]["queries"] == 4
+    torch.manual_seed(cfg["train"]["seed"])
+    initial = SubjectGrounding(**cfg["model"]["grounding"]).state_dict()
+    assert not torch.equal(
+        checkpoint["grounding"]["state"]["score.2.weight"], initial["score.2.weight"]
+    )
     calibration = checkpoint["calibration"]
     assert (
         calibration["context_scale"] >= 0.2 and calibration["identity_margin"] >= 0.02
@@ -126,7 +127,7 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
     assert (path.parent / "selected/val/metrics.json").is_file()
     stages = {
         name: sha256_file(path.parent / f"stages/{name}.pt")
-        for name in ("identity", "selector", "calibration")
+        for name in ("grounding", "identity", "selector", "calibration")
     }
     with pytest.raises(FileExistsError):
         training.train(cfg)
@@ -134,7 +135,7 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
     (path.parent / "selected.yaml").unlink()
     resumed = training.train(cfg, resume=True)
     again, _ = load_checkpoint(resumed)
-    for key in ("identity", "selector", "calibration"):
+    for key in stages:
         assert sha256_file(path.parent / f"stages/{key}.pt") == stages[key]
     assert torch.equal(again["identity"]["body"], checkpoint["identity"]["body"])
     assert again["calibration"] == checkpoint["calibration"]
@@ -142,8 +143,20 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
     changed["train"]["identity"]["steps"] += 1
     (path.parent / "best.pt").unlink()
     (path.parent / "selected.yaml").unlink()
-    with pytest.raises(ValueError, match="cannot resume stage identity"):
+    with pytest.raises(ValueError, match="cannot resume stage grounding"):
         training.train(changed, resume=True)
+
+
+def test_training_requires_full_reference_coverage_before_fitting(cached_workflow):
+    cfg = cached_workflow
+    path = Path(cfg["data"]["scene_cache"]) / "index.pt"
+    scene = torch.load(path, map_location="cpu", weights_only=True)
+    scene["roi_available"][0] = False  # First TRAIN reference.
+    torch.save(scene, path)
+
+    with pytest.raises(ValueError, match="scene cache lacks scene ROIs"):
+        training.train(cfg)
+    assert not (Path(cfg["output"]["dir"]) / "stages").exists()
 
 
 def test_recalibration_keeps_weights_and_records_the_source(saved_pipeline, tmp_path):
@@ -160,120 +173,3 @@ def test_recalibration_keeps_weights_and_records_the_source(saved_pipeline, tmp_
     assert result["training"]["calibrated_from"] == digest
     assert torch.equal(result["identity"]["head"], source["identity"]["head"])
     assert result["calibration"] == source["calibration"]  # Same TRAIN inputs.
-
-
-def _locked_artifacts(root, seed, grounding):
-    """Small artifacts with the same SHA-256 links as the pilot locks."""
-    root.mkdir(parents=True)
-    projections = root / "projections.pt"
-    torch.save(
-        {f"{seed}/3": {"weights": [torch.randn(256, 768), torch.randn(256, 768)]}},
-        projections,
-    )
-    cfg = load_config("configs/proposed.yaml")
-    recipe = cfg["recipe"]["seeds"][str(seed)]
-    identity = root / "identity-lock.json"
-    identity.write_text(
-        json.dumps(
-            {
-                "sha256": {"projections.pt": sha256_file(projections)},
-                "grounding_checkpoint_sha256": {str(seed): sha256_file(grounding)},
-                "settings": {
-                    str(seed): {
-                        "D": {
-                            "round": 3,
-                            "threshold": recipe["identity_threshold"],
-                            "weights": recipe["fine_weights"],
-                        }
-                    }
-                },
-            }
-        )
-    )
-    selector = SelectorScorer(residual=True)
-    calibration = {"null": 1.49, "null_offset": 0.0, "score": 0.8}
-    selectors = root / "selectors.pt"
-    torch.save(
-        {
-            "arms": {
-                f"residual/{seed}": {
-                    "settings": {"epoch": 2, "calibration": calibration},
-                    "weights": selector.state_dict(),
-                }
-            }
-        },
-        selectors,
-    )
-    fit = root / "selector-fit.json"
-    fit.write_text(
-        json.dumps(
-            {
-                "checkpoints": sha256_file(selectors),
-                "arms": {f"residual/{seed}": {"epoch": 2, "calibration": calibration}},
-            }
-        )
-    )
-    margin = root / "round1.json"
-    margin.write_text(
-        json.dumps({"calibration": {f"D/{seed}": {"identity_margin": 0.36}}})
-    )
-    confidence = root / "round3.json"
-    confidence.write_text(
-        json.dumps(
-            {
-                "hashes": {"round1": sha256_file(margin)},
-                "models": {
-                    f"D/{seed}": {
-                        "center": [0.0] * 6,
-                        "scale": [1.0] * 6,
-                        "coef": [0.1] * 6,
-                        "bias": -0.4,
-                    }
-                },
-            }
-        )
-    )
-    synchronized = root / "synchronized.json"
-    synchronized.write_text(
-        json.dumps(
-            {
-                "source": {"archive_locks": {"D_lock": sha256_file(identity)}},
-                "identity_weight": 0.48,
-                "context_weight": 1.44,
-                "context_scales": {f"D/{seed}": {"sigma": 0.3546}},
-            }
-        )
-    )
-    return {
-        "identity_lock": str(identity),
-        "projections": str(projections),
-        "selectors": str(selectors),
-        "selector_fit": str(fit),
-        "confidence_lock": str(confidence),
-        "margin_lock": str(margin),
-        "synchronized_lock": str(synchronized),
-        "grounding_checkpoints": {str(seed): str(grounding)},
-    }
-
-
-def test_locked_import_verifies_every_artifact_link(cached_workflow, tmp_path):
-    cfg = deepcopy(cached_workflow)
-    cfg["recipe"]["seeds"]["0"]["identity_threshold"] = 0.28028127551078796
-    cfg["locked"] = _locked_artifacts(
-        tmp_path / "locks", 0, Path(cfg["model"]["grounding_checkpoint"])
-    )
-    cfg["output"]["dir"] = str(tmp_path / "imported")
-    path = training.train(cfg, import_locked=True)
-    checkpoint, _ = load_checkpoint(path)
-    assert checkpoint["training"]["mode"] == "imported-locked"
-    assert checkpoint["selector"]["null"] == 1.49
-    assert checkpoint["calibration"]["context_scale"] == 0.3546
-    assert (Path(cfg["output"]["dir"]) / "selected.yaml").is_file()
-    tampered = deepcopy(cfg)
-    tampered["output"]["dir"] = str(tmp_path / "tampered")
-    Path(cfg["locked"]["margin_lock"]).write_text(
-        json.dumps({"calibration": {"D/0": {"identity_margin": 0.5}}})
-    )
-    with pytest.raises(ValueError, match="round-1 lock"):
-        training.train(tampered, import_locked=True)
-    assert np.isfinite(checkpoint["calibration"]["identity_margin"])

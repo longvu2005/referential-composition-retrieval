@@ -43,9 +43,9 @@ real detection at most once and reports the MAP posterior
 `exp(best − logsumexp(valid joint scores))`. Two distinct non-NULL detections
 without a tie produce one-hot membership.
 
-All other queries (single selectors, plural selectors, ties, NULL) use the
-frozen SigLIP 2 SubjectGrounding of the seed's fallback checkpoint on the
-reference scene/ROI evidence and selector tokens, then exclusive membership
+All other queries (single selectors, plural selectors, ties, NULL) use
+SubjectGrounding fitted on TRAIN. It reads reference scene/ROI evidence and
+selector tokens, then computes exclusive membership
 with background logit 0 and no box suppression. GROUP Subjects can own several
 detections. The selector posterior is kept for the confidence features even
 when a query falls back. Ownership never reads the requested change.
@@ -112,7 +112,7 @@ crops with the two target slots exchanged. With
 when none), `R = tanh((H_bound − center)/σ)` and `R = 0` outside support:
 
 ```text
-S_final = S_D + 0.48·g + 1.44·g·R
+S_final = S_D + identity_weight·g + context_weight·g·R
 ```
 
 The Top-500 is reranked stably (ties keep coarse order) and the coarse tail is
@@ -120,6 +120,10 @@ appended, so every eligible image appears once.
 
 ## Training
 
+- **SubjectGrounding** uses class-balanced owner NLL on aligned detections
+  across TRAIN queries, including group Subjects. Known bystanders supervise
+  background. Unknown and ambiguous slots are masked. AdamW defaults to
+  six epochs, batch 24, lr 0.0003 and weight decay 0.001.
 - **Identity D**: per-view supervised contrastive training on TRAIN crops with
   identities aligned to BPJDet heads; each update samples at most 32 IDs with
   ≥2 crops and 4 crops per ID; AdamW, 450 updates, lr 0.001, temperature 0.14,
@@ -128,12 +132,11 @@ appended, so every eligible image appears once.
   calibration split, AdamW 14 epochs, batch 64, lr 0.001, weight decay 0.025;
   the epoch and NULL offset `{−1, −0.5, 0, 0.5, 1}` are chosen on the TRAIN
   calibration split.
-- **Fallback grounding**: frozen weights of the seed's checkpoint.
-- **Calibration** with D and the selector locked: L2 0.03 logistic confidence
+- **Calibration** with the fitted model: L2 0.03 logistic confidence
   (balanced per query and class, album-held-out diagnostics), fallback margin
   (median gap of correct complete links, floor 0.02) and σ (median per-query
   IQR of `H_bound`, ≥4 supported candidates, floor 0.20), all on TRAIN.
 
-Threshold, coarse/fine weights, 0.48, 1.44 and the A4 constants are locked
-recipe values. The archived FAFA architecture and the A0–A5 ablations live in
-`archive/` and `scripts/experiments/`.
+The threshold, coarse/fine weights, and final score weights come from the
+shared `recipe` in the config. The archived FAFA architecture and A0–A5
+ablations live in `archive/` and `scripts/experiments/`.

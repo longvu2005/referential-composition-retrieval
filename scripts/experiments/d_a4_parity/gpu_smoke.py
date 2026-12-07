@@ -74,7 +74,7 @@ def retrieve(cfg, data, cache, model, prompts, text, device):
 
 
 def train_in_memory(cfg, data, cache, prompts, text, device):
-    from rcr.common.config import seed_recipe
+    from rcr.proposed.grounding_training import fit_grounding
     from rcr.proposed.identity import (
         identity_training_slots,
         train_identity_projections,
@@ -83,9 +83,8 @@ def train_in_memory(cfg, data, cache, prompts, text, device):
     from rcr.proposed.supervision import TrainIdentityLabels, identity_codes
     from rcr.proposed.train import (
         _calibrate,
-        _train_labels,
         contracts_record,
-        load_grounding_source,
+        train_slot_labels,
     )
 
     seed = cfg["train"]["seed"]
@@ -93,8 +92,19 @@ def train_in_memory(cfg, data, cache, prompts, text, device):
     labels = TrainIdentityLabels(data, cache.detections, settings=cfg["supervision"])
     codes = identity_codes(data)
     images = [cache.by_id[i] for i in split_image_ids(data, "train")]
+    samples = split_samples(data, "train")
     started = perf_counter()
-    slot_labels = _train_labels(data, cache, labels, codes, images)
+    grounding, grounding_report = fit_grounding(
+        samples,
+        cache,
+        text,
+        labels,
+        seed,
+        cfg["model"]["grounding"],
+        cfg["train"]["grounding"],
+        device,
+    )
+    slot_labels = train_slot_labels(cache, labels, codes, images)
     tables = identity_training_slots(cache.slots(images), slot_labels, cache.head_valid)
     weights, identity_report = train_identity_projections(
         cache.crops.body,
@@ -107,7 +117,7 @@ def train_in_memory(cfg, data, cache, prompts, text, device):
     )
     log("identity", identity_report, perf_counter() - started)
     rows = selector_examples(
-        split_samples(data, "train"),
+        samples,
         cache,
         labels,
         cfg["train"]["selector"]["holdout_album_modulus"],
@@ -117,11 +127,6 @@ def train_in_memory(cfg, data, cache, prompts, text, device):
         Examples(rows, cache, prompts, device), seed, cfg["train"]["selector"]
     )
     log("selector", report["epoch"], report["calibration"])
-    grounding = load_grounding_source(
-        cfg["model"]["grounding_checkpoint"],
-        cfg["model"]["grounding_checkpoint_sha256"],
-        cfg["model"]["grounding"],
-    )
     common = {
         "seed": seed,
         "encoder": {"image": cfg["image_encoder"], "text": cfg["text_encoder"]},
@@ -135,7 +140,7 @@ def train_in_memory(cfg, data, cache, prompts, text, device):
             "epoch": report["epoch"],
         },
         "grounding": grounding,
-        "recipe": seed_recipe(cfg, seed),
+        "recipe": cfg["recipe"],
     }
     provisional = build_checkpoint(
         **common,
@@ -158,16 +163,15 @@ def train_in_memory(cfg, data, cache, prompts, text, device):
         calibration=values,
         training={
             "mode": "trained",
-            "train_queries": len(split_inputs(data, "train")),
+            "initialization": "random",
+            "train_queries": len(samples),
+            "grounding_report": grounding_report,
             "identity_report": identity_report,
             "selector_report": {k: v for k, v in report.items() if k != "history"},
             "calibration_report": calibration_report,
             "seconds": perf_counter() - started,
         },
-        provenance={
-            "grounding_checkpoint_sha256": grounding["source_sha256"],
-            "scope": "GPU smoke on the pilot export TRAIN 480",
-        },
+        provenance={"scope": "GPU smoke on the configured TRAIN export"},
     )
     return checkpoint
 
@@ -214,7 +218,7 @@ def main():
         buffer = io.BytesIO()
         torch.save(checkpoint, buffer)
         payload["trained_checkpoint"] = buffer.getvalue()
-        checkpoints.append(("trained-seed-0", checkpoint, None))
+        checkpoints.append((f"trained-seed-{checkpoint['seed']}", checkpoint, None))
     for name, checkpoint, digest in checkpoints:
         check_checkpoint_inputs(checkpoint, cfg, cache, text, prompts)
         model = RCRModel.from_checkpoint(checkpoint, device)

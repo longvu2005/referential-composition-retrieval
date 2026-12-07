@@ -7,7 +7,7 @@ that change.
 
 The proposed method is one architecture, **SigLIP 2 D + A4**. BPJDet-S finds
 body/head slots. Frozen SigLIP 2 encodes each crop, the image and the public
-text. A residual selector (with a frozen grounding fallback) assigns reference
+text. A residual selector with a learned grounding fallback assigns reference
 detections to Subjects. Two learned 768→256 crop projections (identity D) build
 a full-gallery coarse ranking with the native caption cosine. Inside the
 Top-500 one partial Hungarian assignment feeds coverage, matched identity,
@@ -36,22 +36,29 @@ The archived FAFA-based architecture lives in
 
 ## Run
 
-The workflow script reads `configs/proposed.yaml`. Validation prepares assets,
-builds or reuses caches, trains the model and selects a checkpoint. Run test
-after validation selection completes.
+With TRAIN and VAL caches in place, train a new checkpoint from the repository
+root.
+
+```bash
+.venv-proposed/bin/python tools/run.py train --config configs/proposed.yaml
+```
+
+The workflow script can also prepare assets, build caches and train from the
+same configuration. Run the official test after validation selection.
 
 ```bash
 bash scripts/methods/proposed.bash val
 bash scripts/methods/proposed.bash test
 ```
 
-Training uses TRAIN only: supervised contrastive identity projections, the
-residual selector, then identity-confidence, fallback-margin and A4-scale
-calibration on TRAIN shortlists. Validation evaluates the locked recipe and
-binds the checkpoint in `selected.yaml`. `train --import-locked` imports the
-verified pilot artifacts as an official checkpoint.
+Training initializes SubjectGrounding, the identity projections and the
+residual selector from scratch. It fits them with TRAIN annotations, then
+calibrates identity confidence, the fallback margin and A4 scale on TRAIN
+shortlists. Validation evaluates the resulting checkpoint and records the
+selection in `selected.yaml`.
 
-`output.dir` holds `best.pt`, `selected.yaml`, `stages/` and `selected/val/`.
+`output.dir` defaults to `runs/proposed-full-train` and holds `best.pt`,
+`selected.yaml`, `stages/` and `selected/val/`.
 See the [run guide](docs/proposed_runs.md) and
 [feature contracts](docs/feature_contracts.md).
 

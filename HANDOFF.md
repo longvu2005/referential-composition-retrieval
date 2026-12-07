@@ -4,6 +4,14 @@ Cập nhật ngày 2026-12-07 theo giờ Việt Nam. Repository làm việc là 
 
 [Bản tiếp quản Context Reasoner ngày 07-12-2026](docs/context_reasoner_handoff.vi.md) có prompt bàn giao, các run và lệnh replay DEV.
 
+## Cache huấn luyện D+A4 trên máy chủ mới
+
+Ngày 07-12-2026 đã chuyển 1,7 GiB cache sang `/workspace/rcr-cache` trên `root@122.60.8.94`, cổng SSH `41709`. Bộ cache gồm `detections/`, `crops-siglip2/`, `scene-siglip2-roi/`, `text-siglip2/`, `native-text-siglip2/` và `train-supervision.json`. Crop, scene và text phủ TRAIN và VAL để chạy huấn luyện và chọn checkpoint. Scene giữ đặc trưng toàn ảnh cho 22.684 ảnh gallery và ROI cho 5.013 ảnh tham chiếu. Supervision căn danh tính cho 17.000 ảnh TRAIN.
+
+BPJDet lấy từ `vu181205/main/rcr-cache`. Các cache còn lại dựng bằng source `a53df74890606f91a9bf336446e528641caaa6f6`, export Modal v0.1.0 và SigLIP 2 revision `3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab`. Đặc trưng SigLIP 2 được trích xuất với seed 0, Torch `2.6.0+cu124` và L4. Cache và gói chuyển lưu trên volume `vu181205/main/rcr-da4-train-cache-20261207`. [Nguồn, cấu hình và fingerprint](runs/rcr-modal-da4-train-cache-20261207/build-complete.json) · [Lượt dựng trên Modal](https://modal.com/apps/vu181205/main/ap-HvX2hECTZ950qvausO9Vrc)
+
+Đã kiểm tra SHA-256 từng file trên máy đích và mở cache bằng bộ đọc D+A4 của cùng revision. Các kiểm tra đối chiếu thứ tự ảnh và slot BPJDet, độ phủ TRAIN/VAL, 7.739 mục token, 15.017 prompt native và khóa supervision. Biên bản trên máy mới nằm ở `/workspace/rcr-cache/.modal-transfer/verification.json`. [Biên bản kiểm tra](runs/rcr-modal-da4-train-cache-20261207/verification.json)
+
 ## Trộn thứ tự crop trong Context Reasoner và chẩn đoán bão hòa readout
 
 Chiến dịch `runs/rcr-context-optim-20261207/` giữ D+A4 tích hợp đã khóa: checkpoint, gallery, Top-500, assignment, `S_base`, confidence, readout tanh và evaluator. Baseline và fingerprint là các run `runs/rcr-context-reasoner-20261206/baseline/{dev,train,confirm,extra}-{0,21}.pt` theo [khóa baseline](runs/rcr-context-reasoner-20261206/baseline-lock.json). TRAIN 480 dùng để fit và chẩn đoán, DEV 128 dùng chọn recipe, CONFIRM 188 và VAL 325 đã mở chỉ dùng chẩn đoán. Mọi bảng dùng seed 0 và 21, CI ghép seed và bootstrap theo cụm album. Chiến dịch thực hiện 0 lượt chấm TEST canonical. [Mã thí nghiệm](scripts/experiments/context_optim/)

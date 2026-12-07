@@ -30,11 +30,11 @@ The production architecture is `siglip2-d-a4`, checkpoint format 1:
 | --- | --- |
 | `identity` | Body and head `[256, 768]` projections |
 | `selector` | Residual selector state, calibrated NULL, NULL offset and epoch |
-| `grounding` | Frozen SubjectGrounding state, its config and source SHA-256 |
-| `recipe` | `top_m`, coarse and fine weights, identity threshold, 0.48 and 1.44 |
+| `grounding` | TRAIN-fitted SubjectGrounding state and model config |
+| `recipe` | `top_m`, coarse and fine weights, identity threshold, and final score weights |
 | `calibration` | Logistic confidence (center/scale/coef/bias), fallback margin, A4 σ |
 | `encoder`, `detector`, `contracts` | Pinned SigLIP 2 towers, BPJDet-S settings, crop and text policies |
-| `training`, `provenance` | Mode (`trained`, `imported-locked`, `recalibrated`), data and cache signatures, source hashes |
+| `training`, `provenance` | Mode, stage reports, data and cache signatures, source and runtime |
 | `fingerprint` | Digest of all fields above; any edit is rejected |
 
 Score schema 8 rankings store the coarse order and Top-500, components

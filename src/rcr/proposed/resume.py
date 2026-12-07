@@ -25,10 +25,12 @@ def source_digest():
 
 
 def require_new_run(output: Path) -> None:
-    for name in ("best.pt", "selected.yaml"):
-        if (output / name).exists():
+    checkpoints = (output / "best.pt", output / "selected.yaml")
+    stages = sorted((output / "stages").glob("*.pt"))
+    for path in (*checkpoints, *stages):
+        if path.exists():
             raise FileExistsError(
-                f"{output / name} exists; use a new output.dir or train --resume"
+                f"{path} exists; use a new output.dir or train --resume"
             )
 
 

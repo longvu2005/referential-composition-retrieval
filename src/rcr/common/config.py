@@ -66,25 +66,8 @@ def supervision_settings(settings: dict) -> dict:
     return {"head_iou": float(head_iou), "match_offset": float(offset)}
 
 
-def seed_recipe(cfg: dict, seed: int | None = None) -> dict:
-    """The locked score recipe for one seed: shared coefficients and seed values."""
-    recipe = cfg["recipe"]
-    seed = cfg["train"]["seed"] if seed is None else seed
-    values = recipe.get("seeds", {}).get(str(seed))
-    if values is None:
-        raise ValueError(f"recipe.seeds has no locked values for seed {seed}")
-    return {
-        "top_m": recipe["top_m"],
-        "coarse_weights": recipe["coarse_weights"],
-        "fine_weights": values["fine_weights"],
-        "identity_threshold": values["identity_threshold"],
-        "identity_weight": recipe["identity_weight"],
-        "context_weight": recipe["context_weight"],
-    }
-
-
 def validate_training_schedule(cfg: dict) -> None:
-    """Reject obsolete settings, invalid seeds and missing recipes before writes."""
+    """Validate the current configuration before training writes any stages."""
     obsolete = {
         "train": (
             "epochs",
@@ -115,10 +98,12 @@ def validate_training_schedule(cfg: dict) -> None:
     supervision_settings(cfg.get("supervision", {}))
     from rcr.proposed.calibration import calibration_training_settings
     from rcr.proposed.contracts import recipe_values
+    from rcr.proposed.grounding_training import grounding_training_settings
     from rcr.proposed.identity import identity_training_settings
     from rcr.proposed.selector_training import selector_training_settings
 
+    grounding_training_settings(cfg["train"]["grounding"])
     identity_training_settings(cfg["train"]["identity"])
     selector_training_settings(cfg["train"]["selector"])
     calibration_training_settings(cfg["train"]["calibration"])
-    recipe_values(seed_recipe(cfg, seed))
+    recipe_values(cfg["recipe"])

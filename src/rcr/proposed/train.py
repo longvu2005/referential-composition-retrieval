@@ -1,19 +1,17 @@
-"""Train or import the SigLIP 2 D + A4 checkpoint.
+"""Fit the SigLIP 2 D + A4 model from scratch on TRAIN.
 
-Training uses TRAIN only: supervised contrastive identity projections, the
-residual selector, the frozen fallback grounding, then confidence, fallback
-margin and A4 scale calibration on TRAIN shortlists. VAL is evaluated with the
-locked recipe and calibration and recorded in ``selected.yaml``.
+Fit grounding, identity projections and the residual selector, then calibrate
+confidence, the fallback margin and A4 scale on TRAIN shortlists. Record VAL
+evaluation and the selected checkpoint in ``selected.yaml``.
 """
 
-import json
 from copy import deepcopy
 from pathlib import Path
 from time import perf_counter
 
 import torch
 
-from rcr.common.config import save_config, seed_recipe, validate_training_schedule
+from rcr.common.config import save_config, validate_training_schedule
 from rcr.common.data import (
     load_rcr_data,
     split_fingerprint,
@@ -22,9 +20,9 @@ from rcr.common.data import (
     split_samples,
 )
 from rcr.common.io import sha256_file, write_json
-from rcr.common.runtime import resolve_device, seed_everything
+from rcr.common.runtime import numerical_runtime, resolve_device, seed_everything
 from rcr.common.torch_io import save_torch
-from rcr.proposed.cache.build import cache_paths
+from rcr.proposed.cache.build import cache_coverage, cache_paths, split_prompts
 from rcr.proposed.cache.crops import CROP_POLICY
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
 from rcr.proposed.calibration import (
@@ -37,10 +35,11 @@ from rcr.proposed.calibration import (
 )
 from rcr.proposed.conditions import condition
 from rcr.proposed.contracts import (
-    ARCHITECTURE_VERSION,
     GROUNDING_TAU_BG,
     SELECTED_RETRIEVAL_KEYS,
+    recipe_values,
 )
+from rcr.proposed.grounding_training import fit_grounding
 from rcr.proposed.identity import (
     identity_training_slots,
     train_identity_projections,
@@ -52,7 +51,6 @@ from rcr.proposed.nn.encoders import (
     QueryTextCache,
     check_encoder_config,
 )
-from rcr.proposed.nn.grounding import DEFAULT_GROUNDING_CONFIG, grounding_state
 from rcr.proposed.nn.model import RCRModel, build_checkpoint
 from rcr.proposed.resume import (
     load_stage,
@@ -68,10 +66,6 @@ from rcr.proposed.selector_training import (
     selector_training_settings,
 )
 from rcr.proposed.supervision import TrainIdentityLabels, identity_codes
-
-
-def _read(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def _load(path):
@@ -90,34 +84,14 @@ def contracts_record():
 def _training_config(cfg, *, keep_checkpoint=False):
     cfg = deepcopy(cfg)
     check_encoder_config(cfg)
-    validate_training_schedule(cfg)
-    cfg_dir = Path(cfg["output"]["dir"])
     if not keep_checkpoint:
-        cfg["checkpoint"] = str(cfg_dir / "best.pt")
+        validate_training_schedule(cfg)
+        cfg["checkpoint"] = str(Path(cfg["output"]["dir"]) / "best.pt")
     cfg["split"] = "val"
     for key in list(cfg):
         if key.startswith("selected_"):
             del cfg[key]
     return cfg
-
-
-def load_grounding_source(path, expected_sha256, config=None):
-    """Frozen fallback grounding from a schema-7 or D + A4 checkpoint."""
-    digest = sha256_file(path)
-    if expected_sha256 is not None and digest != expected_sha256:
-        raise ValueError(f"grounding checkpoint {path} differs from its locked SHA-256")
-    state = _load(path)
-    if state.get("architecture_version") == ARCHITECTURE_VERSION:
-        record = dict(state["grounding"])
-        record["source_sha256"] = record.get("source_sha256", digest)
-        return record
-    weights = state.get("model", state)
-    return {
-        "state": grounding_state(weights),
-        "config": dict(config or DEFAULT_GROUNDING_CONFIG),
-        "source_sha256": digest,
-        "source_architecture": state.get("architecture_version"),
-    }
 
 
 def _write_selection(cfg, output, checkpoint_path, data, recipe):
@@ -130,106 +104,6 @@ def _write_selection(cfg, output, checkpoint_path, data, recipe):
     }
     save_config(output / "selected.yaml", selected)
     return selected
-
-
-def import_locked_checkpoint(cfg):
-    """Import the locked pilot artifacts after verifying every SHA-256 link."""
-    cfg = _training_config(cfg)
-    output = Path(cfg["output"]["dir"])
-    require_new_run(output)
-    seed = cfg["train"]["seed"]
-    key = str(seed)
-    locked = cfg["locked"]
-    identity_lock_path = Path(locked["identity_lock"])
-    identity_lock = _read(identity_lock_path)
-    d_settings = identity_lock["settings"][key]["D"]
-    projections_path = Path(locked["projections"])
-    if sha256_file(projections_path) != identity_lock["sha256"]["projections.pt"]:
-        raise ValueError("projections differ from the locked D lock")
-    weights = _load(projections_path)[f"{seed}/{d_settings['round']}"]["weights"]
-    recipe = seed_recipe(cfg, seed)
-    if (
-        d_settings["threshold"] != recipe["identity_threshold"]
-        or d_settings["weights"] != recipe["fine_weights"]
-    ):
-        raise ValueError("configs recipe differs from the locked D settings")
-    grounding_path = Path(locked["grounding_checkpoints"][key])
-    grounding = load_grounding_source(
-        grounding_path,
-        identity_lock["grounding_checkpoint_sha256"][key],
-        cfg["model"]["grounding"],
-    )
-    selector_path = Path(locked["selectors"])
-    selector_fit = _read(locked["selector_fit"])
-    if sha256_file(selector_path) != selector_fit["checkpoints"]:
-        raise ValueError("selectors.pt differs from selector-fit.json")
-    arm = _load(selector_path)["arms"][f"residual/{seed}"]
-    fit_settings = selector_fit["arms"][f"residual/{seed}"]
-    if (
-        arm["settings"]["calibration"] != fit_settings["calibration"]
-        or arm["settings"]["epoch"] != fit_settings["epoch"]
-    ):
-        raise ValueError("selector weights differ from the recorded selector fit")
-    margin_path = Path(locked["margin_lock"])
-    confidence_path = Path(locked["confidence_lock"])
-    confidence_lock = _read(confidence_path)
-    if confidence_lock["hashes"]["round1"] != sha256_file(margin_path):
-        raise ValueError("confidence lock was fitted against another round-1 lock")
-    confidence = confidence_lock["models"][f"D/{seed}"]
-    margin = _read(margin_path)["calibration"][f"D/{seed}"]["identity_margin"]
-    synchronized_path = Path(locked["synchronized_lock"])
-    synchronized = _read(synchronized_path)
-    if synchronized["source"]["archive_locks"]["D_lock"] != sha256_file(
-        identity_lock_path
-    ):
-        raise ValueError("synchronized lock belongs to another D lock")
-    if (
-        synchronized["identity_weight"] != recipe["identity_weight"]
-        or synchronized["context_weight"] != recipe["context_weight"]
-    ):
-        raise ValueError("configs recipe differs from the synchronized A4 lock")
-    sigma = synchronized["context_scales"][f"D/{seed}"]["sigma"]
-    checkpoint = build_checkpoint(
-        seed=seed,
-        encoder={"image": cfg["image_encoder"], "text": cfg["text_encoder"]},
-        detector=cfg["detector"],
-        contracts=contracts_record(),
-        identity={"body": weights[0], "head": weights[1]},
-        selector={
-            "state": arm["weights"],
-            "null": arm["settings"]["calibration"]["null"],
-            "null_offset": arm["settings"]["calibration"]["null_offset"],
-            "epoch": arm["settings"]["epoch"],
-        },
-        grounding=grounding,
-        recipe=recipe,
-        calibration={
-            "confidence": confidence,
-            "identity_margin": margin,
-            "context_scale": sigma,
-        },
-        training={"mode": "imported-locked", "train_split_sha256": None},
-        provenance={
-            "identity_lock_sha256": sha256_file(identity_lock_path),
-            "projections_sha256": sha256_file(projections_path),
-            "projection_key": f"{seed}/{d_settings['round']}",
-            "grounding_checkpoint_sha256": sha256_file(grounding_path),
-            "selectors_sha256": sha256_file(selector_path),
-            "selector_fit_sha256": sha256_file(locked["selector_fit"]),
-            "confidence_lock_sha256": sha256_file(confidence_path),
-            "margin_lock_sha256": sha256_file(margin_path),
-            "synchronized_lock_sha256": sha256_file(synchronized_path),
-        },
-    )
-    output.mkdir(parents=True, exist_ok=True)
-    path = output / "best.pt"
-    save_torch(checkpoint, path)
-    save_config(output / "config.yaml", cfg)
-    print(f"Imported locked D + A4 seed {seed}: {path}", flush=True)
-    if cfg.get("evaluation", {}).get("enabled", True):
-        data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
-        _validate(cfg, output, path, data)
-    return path
 
 
 def recalibrate(cfg):
@@ -300,7 +174,7 @@ def recalibrate(cfg):
     return path
 
 
-def _train_labels(data, cache, labels, codes, train_images):
+def train_slot_labels(cache, labels, codes, train_images):
     values = torch.full((int(cache.offsets[-1]),), -1, dtype=torch.long)
     for image in train_images:
         first, last = cache.offsets[image : image + 2].tolist()
@@ -390,21 +264,20 @@ def _calibrate(cfg, data, cache, model, prompts, text_cache, labels, codes, devi
         "identity_margin": margin,
         "context_scale": scale,
     }, {
+        "queries": len(samples),
         "confidence_queries": len(rows),
         "margin_pairs": len(gaps),
         "scale_queries": scale_queries,
     }
 
 
-def train(cfg, *, resume=None, import_locked=False):
-    if import_locked:
-        return import_locked_checkpoint(cfg)
+def train(cfg, *, resume=False):
     cfg = _training_config(cfg)
     output = Path(cfg["output"]["dir"])
     with training_lock(output):
         if not resume:
             require_new_run(output)
-        return _train(cfg, output, bool(resume))
+        return _train(cfg, output, resume)
 
 
 def _train(cfg, output, resume):
@@ -425,7 +298,28 @@ def _train(cfg, output, resume):
     text_cache = QueryTextCache(
         data_cfg["text_cache"], lru_mib=cfg.get("cache", {}).get("text_lru_mib", 256)
     )
+    train_samples = split_samples(data, "train")
+    train_images = [cache.by_id[image] for image in split_image_ids(data, "train")]
+    if not train_samples or len(train_images) < 2:
+        raise ValueError("training needs TRAIN queries and at least two gallery images")
+    splits = ["train"]
+    if cfg.get("evaluation", {}).get("enabled", True) and data.splits["val"]:
+        splits.append("val")
+    gallery, references = cache_coverage(data, cache.detections, splits)
+    cache.require(gallery, references)
+    samples, texts = split_prompts(data, splits)
+    text_cache.validate_samples(samples)
+    if missing := prompts.missing(texts):
+        raise ValueError(
+            f"{len(missing)} native prompts missing; run build-cache --cache-stage text"
+        )
+
     save_config(output / "config.yaml", cfg)
+    print(
+        f"TRAIN: {len(train_samples)} queries, {len(train_images)} images, "
+        f"seed {seed}, {device}, output {output}",
+        flush=True,
+    )
     labels = TrainIdentityLabels(
         data,
         cache.detections,
@@ -433,23 +327,42 @@ def _train(cfg, output, resume):
         cache_file=cfg.get("cache", {}).get("supervision_cache"),
     )
     codes = identity_codes(data)
-    train_images = [cache.by_id[image] for image in split_image_ids(data, "train")]
-    covered = [image for image in train_images if bool(cache.crops.covered[image])]
+    ground_config = cfg["model"]["grounding"]
+    runtime = numerical_runtime(device)
     signature = {
         "source": source_digest(),
         "train_split_sha256": split_fingerprint(data, "train"),
         "cache": cache.signature(),
         "native_text": prompts.signature,
+        "token_text": text_cache.signature,
         "train": cfg["train"],
         "supervision": labels.key,
-        "covered_train_images": len(covered),
+        "runtime": runtime,
+        "grounding_config": ground_config,
     }
+
+    grounding = load_stage(output, "grounding", signature, resume=resume)
+    if grounding is None:
+        model, report = fit_grounding(
+            train_samples,
+            cache,
+            text_cache,
+            labels,
+            seed,
+            ground_config,
+            cfg["train"]["grounding"],
+            device,
+        )
+        grounding = {"model": model, "report": report}
+        save_stage(output, "grounding", signature, grounding)
+        labels.save()
+    print("Grounding", grounding["report"], flush=True)
 
     identity = load_stage(output, "identity", signature, resume=resume)
     if identity is None:
-        slot_labels = _train_labels(data, cache, labels, codes, covered)
+        slot_labels = train_slot_labels(cache, labels, codes, train_images)
         tables = identity_training_slots(
-            cache.slots(covered), slot_labels, cache.head_valid
+            cache.slots(train_images), slot_labels, cache.head_valid
         )
         weights, report = train_identity_projections(
             cache.crops.body,
@@ -465,18 +378,18 @@ def _train(cfg, output, resume):
         labels.save()
     print("Identity D", identity["report"], flush=True)
 
-    selector_signature = {**signature, "identity": identity["weights"]}
-    selector = load_stage(output, "selector", selector_signature, resume=resume)
+    selector = load_stage(output, "selector", signature, resume=resume)
     if selector is None:
         settings = selector_training_settings(cfg["train"]["selector"])
-        covered_set = set(covered)
         rows = selector_examples(
-            split_samples(data, "train"),
+            train_samples,
             cache,
             labels,
             settings["holdout_album_modulus"],
-            lambda image: image in covered_set,
+            lambda image: bool(cache.crops.covered[image]),
         )
+        if not rows:
+            raise ValueError("selector fit needs eligible queries in TRAIN")
         examples = Examples(rows, cache, prompts, device)
         state, report = fit_selector(examples, seed, settings)
         selector = {
@@ -486,17 +399,11 @@ def _train(cfg, output, resume):
             "epoch": report["epoch"],
             "report": {k: v for k, v in report.items() if k != "history"},
         }
-        save_stage(output, "selector", selector_signature, selector)
+        save_stage(output, "selector", signature, selector)
         labels.save()
     print("Selector", selector["epoch"], selector["report"]["calibration"], flush=True)
 
-    grounding_cfg = cfg["model"]
-    grounding = load_grounding_source(
-        grounding_cfg["grounding_checkpoint"],
-        grounding_cfg.get("grounding_checkpoint_sha256"),
-        grounding_cfg["grounding"],
-    )
-    recipe = seed_recipe(cfg, seed)
+    recipe = recipe_values(cfg["recipe"])
     common = {
         "seed": seed,
         "encoder": {"image": cfg["image_encoder"], "text": cfg["text_encoder"]},
@@ -504,7 +411,7 @@ def _train(cfg, output, resume):
         "contracts": contracts_record(),
         "identity": identity["weights"],
         "selector": {k: v for k, v in selector.items() if k != "report"},
-        "grounding": grounding,
+        "grounding": grounding["model"],
         "recipe": recipe,
     }
     provisional = build_checkpoint(
@@ -514,9 +421,12 @@ def _train(cfg, output, resume):
         provenance={},
     )
     calibration_signature = {
-        **selector_signature,
-        "selector": selector["state"],
-        "grounding": grounding["source_sha256"],
+        **signature,
+        "identity": common["identity"],
+        "selector": common["selector"],
+        "grounding": common["grounding"],
+        "recipe": recipe,
+        "retrieval": cfg.get("retrieval", {}),
     }
     calibration = load_stage(
         output, "calibration", calibration_signature, resume=resume
@@ -535,11 +445,15 @@ def _train(cfg, output, resume):
         calibration=calibration["values"],
         training={
             "mode": "trained",
+            "initialization": "random",
             "train_split_sha256": signature["train_split_sha256"],
             "cache": signature["cache"],
             "native_text": prompts.signature,
-            "covered_train_images": len(covered),
+            "token_text": text_cache.signature,
+            "covered_train_images": len(train_images),
             "train_images": len(train_images),
+            "train_queries": len(train_samples),
+            "grounding_report": grounding["report"],
             "identity_report": identity["report"],
             "selector_report": selector["report"],
             "calibration_report": calibration["report"],
@@ -547,8 +461,7 @@ def _train(cfg, output, resume):
         },
         provenance={
             "source_sha256": signature["source"],
-            "grounding_checkpoint": str(grounding_cfg["grounding_checkpoint"]),
-            "grounding_checkpoint_sha256": grounding["source_sha256"],
+            "runtime": runtime,
         },
     )
     path = output / "best.pt"
@@ -559,7 +472,7 @@ def _train(cfg, output, resume):
 
 
 def _validate(cfg, output, path, data):
-    """Evaluate VAL with the locked recipe; bind the checkpoint in selected.yaml."""
+    """Evaluate the trained checkpoint on VAL and record its selection."""
     from rcr.evaluation.runner import evaluate_run
     from rcr.proposed.retrieve import retrieve
 

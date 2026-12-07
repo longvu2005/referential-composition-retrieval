@@ -21,7 +21,6 @@ from rcr.common.runtime import configure_determinism
 from rcr.proposed.cache.store import GalleryCache
 from rcr.proposed.conditions import caption_prompt
 from rcr.proposed.nn.encoders import QueryTextCache, encode_native_text
-from rcr.proposed.nn.grounding import load_grounding
 from rcr.proposed.ownership import Ownership, _fallback
 from rcr.proposed.ranking import (
     assign_targets,
@@ -30,10 +29,11 @@ from rcr.proposed.ranking import (
     identity_table,
 )
 from rcr.proposed.scores import base_scores, matched_identity, population_zscore
-from rcr.proposed.train import load_grounding_source
 
 
 def main():
+    from fallback_check import load_archive_grounding
+
     cli = argparse.ArgumentParser(description=__doc__)
     for key in (
         "detections",
@@ -70,7 +70,7 @@ def main():
         threshold = float(threshold)
         weights = json.loads(weights)
         expected_sha = json.loads(sha_json)
-        grounding = load_grounding(load_grounding_source(grounding_path, None), device)
+        grounding = load_archive_grounding(grounding_path, device)
         projection = projections[f"{seed}/3"]["weights"]
         for name, final, split, prompt_file in args.cohort:
             data = load_rcr_data(final)

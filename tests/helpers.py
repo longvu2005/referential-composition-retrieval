@@ -8,7 +8,6 @@ import torch
 
 from rcr.common import detection
 from rcr.common.config import load_config
-from rcr.common.io import sha256_file
 from rcr.proposed.cache.crops import CROP_LAYOUT, CROP_POLICY
 from rcr.proposed.cache.scene import PATCH_HW, ROI_HW, SCENE_HW, SCENE_LAYOUT
 from rcr.proposed.calibration import album_bucket
@@ -20,7 +19,6 @@ from rcr.proposed.nn.encoders import (
     QueryTextCache,
     _text_key,
 )
-from rcr.proposed.nn.grounding import DEFAULT_GROUNDING_CONFIG, SubjectGrounding
 
 SELECT = (
     "Identify Subject 1 as the person on the left and "
@@ -289,16 +287,6 @@ def prepared_workflow(root: Path, *, train_queries=4):
     )
     write_text_features(texts, samples)
     write_native_text(native, samples)
-    torch.manual_seed(5)
-    grounding = SubjectGrounding(**DEFAULT_GROUNDING_CONFIG)
-    grounding_path = root / "grounding.pt"
-    torch.save(
-        {
-            "architecture_version": "siglip2-subject-aligned",
-            "model": {f"grounding.{k}": v for k, v in grounding.state_dict().items()},
-        },
-        grounding_path,
-    )
     cfg["data"].update(
         final_dir=str(final),
         image_root=str(root / "images"),
@@ -309,10 +297,9 @@ def prepared_workflow(root: Path, *, train_queries=4):
         native_text_cache=str(native),
     )
     cfg["cache"]["supervision_cache"] = str(root / "supervision.json")
-    cfg["model"]["grounding_checkpoint"] = str(grounding_path)
-    cfg["model"]["grounding_checkpoint_sha256"] = sha256_file(grounding_path)
     cfg["runtime"]["device"] = "cpu"
-    cfg["recipe"]["seeds"]["0"]["identity_threshold"] = -1.0
+    cfg["recipe"]["identity_threshold"] = -1.0
+    cfg["train"]["grounding"].update(epochs=2, batch_size=2)
     cfg["train"]["identity"].update(steps=12, identities=4, crops_per_identity=2)
     cfg["train"]["selector"].update(epochs=3, batch_size=2)
     cfg["retrieval"].update(query_batch_size=2, selector_batch_size=2)

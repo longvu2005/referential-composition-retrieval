@@ -14,12 +14,12 @@ NATIVE_DIM = 768
 IDENTITY_DIM = 256
 TOP_M = 500
 
-# Frozen fallback grounding and both matchers keep every BPJDet slot.
+# Grounding and both matchers keep every BPJDet slot.
 GROUNDING_TAU_BG = 0.0
 OWNERSHIP_BACKGROUND_LOGIT = 0.0
 DUPLICATE_IOU = 1.0
 
-# Locked Bound Hybrid Context (A4) constants.
+# Bound Hybrid Context (A4) constants.
 LOCAL_BODY_WEIGHT = 0.85
 LOCAL_HEAD_WEIGHT = 0.15
 HYBRID_WEIGHTS = {
@@ -58,7 +58,7 @@ def _finite(value):
 
 
 def recipe_values(recipe):
-    """Validate the locked score recipe of one seed."""
+    """Validate the D + A4 scoring settings."""
     if not isinstance(recipe, dict) or set(recipe) != set(RECIPE_KEYS):
         raise ValueError(f"recipe must contain exactly {', '.join(RECIPE_KEYS)}")
     if type(recipe["top_m"]) is not int or recipe["top_m"] < 1:
@@ -169,7 +169,7 @@ def validate_checkpoint_contract(checkpoint):
     if checkpoint.get("architecture_version") != ARCHITECTURE_VERSION:
         raise ValueError(
             "unsupported checkpoint architecture "
-            f"{checkpoint.get('architecture_version')!r}; train or import a "
+            f"{checkpoint.get('architecture_version')!r}; train a "
             f"{ARCHITECTURE_VERSION} checkpoint with tools/run.py train"
         )
     if checkpoint.get("checkpoint_format") != CHECKPOINT_FORMAT:
