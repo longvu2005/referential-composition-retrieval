@@ -116,7 +116,9 @@ TASKS = {
     ),
     "review": (
         "Review the other agent's proposal independently. Check novelty, corroborating "
-        "evidence, prior trials, controls, split, compute, and identity preservation. "
+        "evidence, prior trials, controls, split, compute, end-to-end retrieval and "
+        "identity diagnostics. Follow the effective selection policy in AGENTS.md; "
+        "do not impose strict identity noninferiority on future rounds. "
         "Approve only a runnable protocol that can falsify the hypothesis. Priority is"
         " 0–5."
     ),

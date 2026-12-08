@@ -37,13 +37,29 @@ Supervisor kiểm tra lại trước mỗi giai đoạn và trong lúc chờ. Kh
 
 Giới hạn lượt công cụ của một task Claude (`error_max_turns`) được phân biệt với quota thuê bao. Khi cả hai agent vẫn AVAILABLE, supervisor tiếp tục cùng session qua `--resume`, bảo toàn stream trước và yêu cầu kết luận từ bằng chứng đã có với tối đa tám lượt công cụ bổ sung. Có tối đa ba lần cấp task cho mỗi giai đoạn; không tự mở lại toàn bộ khảo sát. Receipt cũ từng gắn UNKNOWN chỉ được phân loại lại khi stream có terminal `error_max_turns` đúng session.
 
+`control.json` có thể giữ `pending_objective` với `after_cycle` để áp dụng chỉ đạo mới sau khi vòng hiện tại kết thúc. Supervisor cập nhật objective và revision cùng lúc tại ranh giới đó, giữ nguyên giao thức và kết quả của vòng cũ. Chỉ đạo ngày 08-12-2026 đặt `after_cycle: 2`: từ RCR-C0003 ưu tiên Full/Macro mAP, identity là chẩn đoán và guardrail linh hoạt. Watcher `reload-policy-at-boundary.py` nạp bản supervisor hỗ trợ thay đổi này khi RCR-C0002 kết thúc; không hủy task hiện hành.
+
 ## Runner và tiến trình có sẵn
 
 Cấu hình ban đầu theo dõi E016 qua artifact cuối đã quy định. Đăng ký các job đã khởi chạy bên ngoài trong `prior_runs`, với các trường `id`, `artifact` và `required_key`. Job do supervisor cấp có receipt riêng. Nếu thiếu receipt hoặc lịch sử lượt đã cấp chưa đọc được, supervisor giữ checkpoint ở trạng thái chờ đối soát. Kiểm tra phiên, GPU và artifact theo [hướng dẫn vận hành hiện có](operations_handoff.md) trước khi thay cấu hình chạy.
 
 `runner` là mảng đối số với `{pilot_dir}`. Runner chạy ở thư mục pilot, nhận `RCR_PILOT_DIR` và `RCR_PILOT_SPLIT`, chờ job thật hoàn tất, và ghi `results.json` gồm `split` và `metrics`. `runner_splits` mặc định chỉ cho phép TRAIN.
 
-Runner RTX 4060 hiện có ở [`tools/research_runner.py`](../tools/research_runner.py), được cấu hình bằng đường dẫn tuyệt đối tới Python và script. Nó chụp source, chuyển đúng bốn cache TRAIN local, xác minh SHA-256 từ xa, rồi chạy pilot độc lập trong `/dev/shm/rcr-cooperative`. Không dùng các cache server cũ có fingerprint khác. Pilot nhận `RCR_TRAIN_PERSON_DIR`, `RCR_TRAIN_PACK_DIR`, `RCR_REPO_ROOT`, `RCR_PILOT_DIR` và PYTHONPATH cho helper hiện có. Không chuyển VAL hay TEST. Pilot phải dùng các đường dẫn môi trường này; mọi lựa chọn kiến trúc và giao thức vẫn qua phản biện của hai agent.
+Runner RTX 4060 hiện có ở [`tools/research_runner.py`](../tools/research_runner.py), được cấu hình bằng đường dẫn tuyệt đối tới Python và script. Nó chụp source, chuyển các cache TRAIN local, xác minh SHA-256 từ xa, rồi chạy pilot độc lập trong `/dev/shm/rcr-cooperative`. Không dùng các cache server cũ có fingerprint khác. Không chuyển VAL hay TEST. Mọi lựa chọn kiến trúc và giao thức vẫn qua phản biện của hai agent.
+
+Pilot nhận các đường dẫn môi trường sau:
+
+| Biến | Nội dung |
+| --- | --- |
+| `RCR_TRAIN_PERSON_DIR` | Slim person packs `train-{0,21}.pt` của TRAIN 480 |
+| `RCR_TRAIN_PACK_DIR` | Unified packs `train-{0,21}.pt` (TRAIN 480) và `trainpg3-{0,21}.pt` (toàn TRAIN, predicted grounding) |
+| `RCR_TRAIN_ARCHIVE_DIR` | Archives `train-pg3-{0,21}.pt` giữ query/gallery/assignment metadata |
+| `RCR_TRAIN_A4_DIR` | Sidecar E014 `a4-{0,21}.pt`; pilot vẫn phải xác minh alignment với pack |
+| `RCR_TRAIN_PAIRS_JSON` | Cặp TRAIN đã xác minh từ `train-verified.json` |
+| `RCR_REPO_ROOT`, `RCR_SRC` | Snapshot source, gồm helpers trong `scripts/experiments/` và `src/` |
+| `RCR_PILOT_DIR` | Thư mục artifact riêng của pilot |
+
+PYTHONPATH chứa repo snapshot, `src` và helpers SIGIR remote. HF_HOME trỏ cache SigLIP 2 sẵn có, ở chế độ offline. Ảnh cho phép đo thị giác mới cần bước chuẩn bị TRAIN riêng theo giao thức đã duyệt; runner không tự lấy ảnh hoặc model khác. Hàm `stage_train_inputs()` chỉ chuẩn bị và kiểm cache, không chạy thí nghiệm; receipt cục bộ ở `runs/rcr-cooperative/staged-train-inputs.json` khi được gọi bởi watcher staging.
 
 Worker từ xa dùng khóa và receipt để tránh chạy trùng, tiếp tục khi kết nối SSH theo dõi bị ngắt, và runner local thu artifact khi xong. Sau sáu lỗi đọc receipt liên tiếp, runner báo lỗi để đối soát thay vì tự chạy lại. `runner-inputs.json`, `remote-receipt.json` và `remote.log` giữ provenance trong thư mục pilot. `/dev/shm` là vùng tạm; kết quả phải được thu về T9. E016 được dùng làm lượt khôi phục đầu tiên để kiểm chứng runner trước chu kỳ pilot mới.
 

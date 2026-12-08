@@ -41,6 +41,14 @@ and macro-case Full-mAP with fixed calibration. Test evaluates the selected
 model and scoring settings. `selected.yaml` binds them to the checkpoint and
 validation fingerprints.
 
+For new trials after the current RCR-C0002 round, Full-mAP and macro-case
+Full-mAP govern model selection. Report identity metrics as diagnostics and
+flexible guardrails. Moderate identity degradation is acceptable with meaningful,
+reproducible end-to-end retrieval improvements; an identity decrease alone is not
+a rejection criterion. Keep the current round's recorded criteria unchanged.
+Scientific quality and subject-specific binding still govern interpretation.
+Do not tune on TEST.
+
 ## Reproducibility and saved runs
 
 Use the same final export and ordered gallery when comparing experiments.

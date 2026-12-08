@@ -24,6 +24,7 @@ from tools.research_supervisor import (
     locked,
     read_json,
     user_control,
+    queue_objective,
     write_json,
 )
 
@@ -318,6 +319,25 @@ def test_claude_tool_budget_resumes_same_session_and_preserves_stream(workspace)
         assert len(streams) == 2
         assert any('error_max_turns' in path.read_text() for path in streams)
         assert task['status'] == 'completed'
+    finally:
+        supervisor.close()
+
+
+def test_deferred_objective_preserves_current_round_and_applies_at_boundary(workspace):
+    root, config = workspace
+    supervisor = Supervisor(root, config)
+    try:
+        until(supervisor, lambda: (supervisor.folder / 'worker_started').exists())
+        original = supervisor.control()['objective']
+        queue_objective(root / WORK, 'Prioritize Full and Macro mAP; identity is diagnostic.', 1)
+        supervisor.tick()
+        assert supervisor.control()['objective'] == original
+        assert supervisor.state['cycle'] == 1
+        (supervisor.folder / 'release').touch()
+        until(supervisor, lambda: supervisor.state['cycle'] == 2)
+        assert supervisor.control()['objective'].startswith('Prioritize Full and Macro')
+        assert 'pending_objective' not in supervisor.control()
+        assert supervisor.state['revision'] == supervisor.control()['revision'] == 1
     finally:
         supervisor.close()
 

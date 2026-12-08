@@ -45,7 +45,10 @@ WORK = Path("runs/rcr-cooperative")
 LEDGER = Path("runs/rcr-sigir-20261208/ledger.jsonl")
 DEFAULT_OBJECTIVE = (
     "Bind identity and conditions to the same subject in DUAL and directed RELATIONAL. "
-    "Preserve identity retrieval with generalizable mechanisms and matched controls. "
+    "Prioritize end-to-end Full-mAP and Macro-mAP with generalizable, minimal "
+    "mechanisms and matched controls. Identity metrics are diagnostic flexible "
+    "guardrails; moderate identity degradation is acceptable for meaningful, "
+    "reproducible end-to-end gains. Do not reject solely on identity decrease. "
     "Aspirational Full-mAP ≥ 70% and Macro-mAP ≥ 65%."
 )
 DEFAULT_CONTROL = {"mode": "run", "revision": 0, "objective": DEFAULT_OBJECTIVE}
@@ -429,6 +432,7 @@ class Supervisor:
             task["resume_session"] = previous["session"]
             task["previous_artifact"] = previous["result_path"]
         self.state["tasks"][key] = task
+        self.recovering.discard(key)
         client = self.clients[agent]
         try:
             task["skills"] = skills_for(self.root, agent, stage)
@@ -627,7 +631,26 @@ class Supervisor:
         self.state.update(cycle=self.state["cycle"] + 1, tasks={}, owner=None)
         for key in ("digest", "job"):
             self.state.pop(key, None)
+        self.apply_pending_objective()
         self.advance("propose")
+
+    def apply_pending_objective(self):
+        """Apply a user-requested priority change after the current round ends."""
+        with locked(self.work / "control.lock"):
+            control = self.control()
+            pending = control.get("pending_objective")
+            if not pending or self.state["cycle"] <= pending["after_cycle"]:
+                return
+            control.update(objective=pending["objective"], revision=control["revision"] + 1)
+            control.pop("pending_objective")
+            write_json(self.work / "control.json", control)
+        self.state["revision"] = control["revision"]
+        self.save()
+        self.publish(
+            "**User-directed · Đã áp dụng ưu tiên cho vòng mới.** Full mAP và Macro mAP "
+            "là tiêu chí chính; identity là chẩn đoán và guardrail linh hoạt.",
+            handoff=True,
+        )
 
     def choose(self):
         reviews = {agent: self.reply(f"review/{PEER[agent]}") for agent in AGENTS}
@@ -840,6 +863,7 @@ class Supervisor:
         self.settle_tasks()
         self.poll_job()
         self.reconcile_prior()
+        self.apply_pending_objective()
         # Reconcile the explicit terminal receipt from older client versions which
         # classified max-turn exhaustion as UNKNOWN. Never infer it from silence.
         for task in self.state["tasks"].values():
@@ -1038,12 +1062,25 @@ def user_control(work, action, objective):
                     "Provide a nonempty objective of up to 2,000 characters"
                 )
             control.update(objective=objective, revision=control["revision"] + 1)
+            control.pop("pending_objective", None)
         else:
             control["mode"] = {"pause": "pause", "resume": "run", "stop": "stop"}[
                 action
             ]
         write_json(work / "control.json", control)
     print(json.dumps(control, ensure_ascii=False, indent=2))
+
+
+def queue_objective(work, objective, after_cycle):
+    """Queue a priority change without interrupting the current round."""
+    if not objective or len(objective) > 2000 or type(after_cycle) is not int:
+        raise ValueError("Invalid deferred objective")
+    with locked(work / "control.lock"):
+        control = read_json(work / "control.json", DEFAULT_CONTROL.copy())
+        control["pending_objective"] = {
+            "after_cycle": after_cycle, "objective": objective, "provenance": "user"
+        }
+        write_json(work / "control.json", control)
 
 
 def main(argv=None):
