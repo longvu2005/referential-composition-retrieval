@@ -59,3 +59,18 @@ dataset/data/raw/images/*
 # Generated dataset exports/reports
 /dataset/data/final_partial/
 /dataset/reports/
+
+# Orchestra AI Research Skills
+/.orchestra-skills.json
+/.orchestra/
+/.agents/
+/.claude/
+/.codex/
+
+/ara/
+/ara-output/
+/ORCHESTRA_LOG.md
+
+# Local AI research instructions
+/AGENTS.md
+/CLAUDE.md

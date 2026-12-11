@@ -251,6 +251,8 @@ def fine_scores(
     device,
     batch_size,
     collect=None,
+    *,
+    description="D fine",
 ):
     """Shared assignment, D components, confidence and A4 inputs per shortlist."""
     threshold = recipe["identity_threshold"]
@@ -267,7 +269,12 @@ def fine_scores(
     people = max(1, max(owner.membership.shape[-1] for owner in ownership))
     assignments = torch.full((queries, width, people), -1, dtype=torch.int16)
     for i, (sample, owner) in enumerate(
-        tqdm(list(zip(samples, ownership, strict=True)), desc="D fine", leave=False)
+        tqdm(
+            zip(samples, ownership, strict=True),
+            total=queries,
+            desc=description,
+            leave=False,
+        )
     ):
         position = positions[sample["query_image_id"]]
         count = int(table.count[position])
@@ -406,6 +413,7 @@ def retrieve_rankings(
             device,
             settings["fine_batch_size"],
             collect,
+            description=description,
         )
     )
     base = base_scores(components, recipe["fine_weights"])

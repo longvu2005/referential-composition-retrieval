@@ -182,6 +182,6 @@ RCR_RUN=runs/proposed-full-train
 "$RCR_PY" tools/run.py train --config "$RCR_CONFIG" --set "data.image_root=$PIPA_ROOT"
 ```
 
-Lệnh train khởi tạo mới grounding, identity D và selector, sau đó hiệu chuẩn trên TRAIN. Nếu cần nối lại lượt train, dùng `train --config "$RCR_RUN/config.yaml" --resume`. Các stage đã xong được dùng lại sau khi kiểm chữ ký mã nguồn, dữ liệu, cache và môi trường chạy. Sau khi chốt checkpoint trên VAL, dùng `run --config "$RCR_RUN/selected.yaml" --split test` cho benchmark chính thức. [Hướng dẫn chạy và resume](proposed_runs.md) · [Báo cáo](experiments.md)
+Lệnh train khởi tạo mới grounding, identity D và selector. W&B ghi loss theo step, cùng kết quả từng epoch và VAL. Nếu cần nối lại lượt train, dùng `train --config "$RCR_RUN/config.yaml" --resume` để đọc `last.pt` và tiếp tục cùng W&B run. Sau khi chốt checkpoint trên VAL, dùng `run --config "$RCR_RUN/selected.yaml" --split test` cho benchmark chính thức. [Hướng dẫn chạy và resume](proposed_runs.md) · [Báo cáo](experiments.md)
 
 Bắt đầu bằng smoke, dùng TRAIN để fit và calibration, DEV/VAL để chọn trial, rồi khóa phương án trước CONFIRM hoặc TEST. Khi so với archive, giữ cùng export, query IDs, gallery đúng thứ tự và evaluator. Lưu baseline, source và input fingerprints, config thực tế, seed, metrics và chênh lệch ghép cặp vào **HANDOFF.md**. [Giao thức benchmark](benchmark_protocol.md) · [Chính sách thí nghiệm](../AGENTS.md)

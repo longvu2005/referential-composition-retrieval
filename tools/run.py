@@ -32,8 +32,10 @@ def main(argv=None):
         if name == "train":
             command.add_argument(
                 "--resume",
-                action="store_true",
-                help="Reuse completed stages in output.dir after verifying inputs",
+                nargs="?",
+                const="auto",
+                metavar="CHECKPOINT",
+                help="Resume from output.dir/last.pt or specify that checkpoint",
             )
         if name == "build-cache":
             command.add_argument(

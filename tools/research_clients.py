@@ -14,6 +14,8 @@ AUTH = "AUTH_FAILED"
 NETWORK = "NETWORK_FAILED"
 AVAILABLE = "AVAILABLE"
 TURN_BUDGET = "TURN_BUDGET_EXHAUSTED"
+INTERRUPTED = "TASK_INTERRUPTED"
+INVALID_RESULT = "INVALID_RESULT"
 CLAUDE_GUARD = [
     "--restricted",
     "--strict-mcp-config",
@@ -353,21 +355,26 @@ class Codex:
 
     def begin(self, task):
         self.open()
-        response = self.rpc(
-            "thread/start",
-            {
-                "cwd": str(self.root),
-                "model": self.config["model"],
-                "sandbox": "read-only",
-                "approvalPolicy": "never",
-                "ephemeral": False,
-                "config": {
-                    "model_reasoning_effort": self.config["effort"],
-                    "mcp_servers": {},
-                    "web_search": "disabled",
-                },
+        params = {
+            "cwd": str(self.root),
+            "model": self.config["model"],
+            "sandbox": "read-only",
+            "approvalPolicy": "never",
+            "config": {
+                "model_reasoning_effort": self.config["effort"],
+                "mcp_servers": {},
+                "web_search": "disabled",
             },
-        )
+        }
+        source_session = task.get("previous_session")
+        if source_session in self.config.get("continuation_sessions", []):
+            response = self.rpc(
+                "thread/fork",
+                params | {"threadId": source_session, "excludeTurns": True},
+            )
+            task["continued_from_session"] = source_session
+        else:
+            response = self.rpc("thread/start", params | {"ephemeral": False})
         thread = response["thread"]["id"]
         task.update(
             session=thread,
@@ -400,8 +407,14 @@ class Codex:
             turns = self.rpc("thread/read", {"threadId": thread, "includeTurns": True})[
                 "thread"
             ]["turns"]
-            if len(turns) == 1:
+            if task.get("turn"):
+                turn = next(
+                    (item for item in turns if item["id"] == task["turn"]), None
+                )
+            elif len(turns) == 1:
                 turn = turns[0]
+            elif recover and task.get("status") == "launching" and not turns:
+                raise ClientError(INTERRUPTED, "Session has no submitted turn")
         if not turn or turn.get("status") == "inProgress":
             return None
         if task.get("turn") and task["turn"] != turn.get("id"):
@@ -409,8 +422,12 @@ class Codex:
                 UNKNOWN, "Codex persisted turn did not match task ownership"
             )
         if turn.get("status") != "completed":
+            if turn.get("status") == "interrupted":
+                raise ClientError(INTERRUPTED, "Codex turn was interrupted")
+            kind = codex_error(turn.get("error") or {})
             raise ClientError(
-                codex_error(turn.get("error") or {}), "Codex turn did not complete"
+                INVALID_RESULT if kind == UNKNOWN else kind,
+                "Codex turn did not complete",
             )
         messages = [
             item["text"]
@@ -420,7 +437,9 @@ class Codex:
         if not messages and not recover:
             return self.result(task, recover=True)
         if not messages:
-            raise ClientError(UNKNOWN, "Codex turn completed without a result message")
+            raise ClientError(
+                INVALID_RESULT, "Codex turn completed without a result message"
+            )
         return json.loads(messages[-1])
 
     def release(self, task):
@@ -458,6 +477,7 @@ class Claude:
         self.config = config
         self.root = root
         self.processes = {}
+        self.stream_offsets = {}
 
     def cli_json(self, args):
         try:
@@ -553,12 +573,19 @@ class Claude:
         if not path.is_file():
             return None
         result = None
-        with path.open(errors="replace") as output:
-            for line in output:
+        with path.open("rb") as output:
+            output.seek(self.stream_offsets.get(path, 0))
+            while line := output.readline():
                 try:
                     packet = json.loads(line)
                 except ValueError:
+                    if not line.endswith(b"\n") and (
+                        process is None or process.poll() is None
+                    ):
+                        break
+                    self.stream_offsets[path] = output.tell()
                     continue
+                self.stream_offsets[path] = output.tell()
                 if packet.get("session_id") not in (None, task["session"]):
                     raise ClientError(
                         UNKNOWN, "Claude session did not match task ownership"
@@ -587,11 +614,15 @@ class Claude:
                     result = packet
         if not result:
             if process and process.poll() is not None:
-                raise ClientError(UNKNOWN, "Claude CLI exited without a final result")
+                raise ClientError(
+                    INTERRUPTED, "Claude CLI exited without a final result"
+                )
             return None
         if result.get("is_error") or result.get("subtype") != "success":
             if result.get("subtype") == "error_max_turns":
-                raise ClientError(TURN_BUDGET, "Claude exhausted this task's tool-turn budget")
+                raise ClientError(
+                    TURN_BUDGET, "Claude exhausted this task's tool-turn budget"
+                )
             error = " ".join(
                 [str(result.get("result", "")), str(result.get("errors", []))]
             )
@@ -601,6 +632,7 @@ class Claude:
         return json.loads(result.get("result", ""))
 
     def release(self, task):
+        self.stream_offsets.pop(Path(task["stream"]), None)
         proc = self.processes.pop(task.get("session"), None)
         if proc is not None:
             proc.poll()

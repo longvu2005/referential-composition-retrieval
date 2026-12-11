@@ -5,6 +5,7 @@ import torch
 import torch.nn.functional as F
 
 from rcr.proposed.contracts import IDENTITY_DIM, NATIVE_DIM
+from rcr.proposed.training_run import FitLoop
 
 IDENTITY_TRAINING_KEYS = (
     "steps",
@@ -91,7 +92,9 @@ def identity_training_slots(slots, labels, head_valid):
     return tables
 
 
-def train_identity_projections(body, head, labels, tables, seed, settings, device):
+def train_identity_projections(
+    body, head, labels, tables, seed, settings, device, *, run=None
+):
     """Per-view supervised contrastive training of the two shared projections."""
     settings = identity_training_settings(settings)
     if not all(tables):
@@ -106,8 +109,9 @@ def train_identity_projections(body, head, labels, tables, seed, settings, devic
         models.parameters(), lr=settings["lr"], weight_decay=settings["weight_decay"]
     )
     labels = labels.to(device)
-    history = []
-    for _ in range(settings["steps"]):
+    loop = FitLoop("identity", models, optimizer, device, run=run, generator=rng)
+
+    def compute_loss(_):
         losses = []
         for model, values, pools in zip(models, features, tables, strict=True):
             groups = rng.choice(
@@ -137,14 +141,15 @@ def train_identity_projections(body, head, labels, tables, seed, settings, devic
             losses.append(
                 -(logp.masked_fill(~positive, 0).sum(1) / positive.sum(1)).mean()
             )
-        loss = torch.stack(losses).mean()
-        optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        optimizer.step()
-        history.append(loss.detach())
-    curve = torch.stack(history).cpu()
-    if not torch.isfinite(curve).all():
-        raise FloatingPointError("identity projection loss became non-finite")
+        return torch.stack(losses).mean()
+
+    if loop.first_epoch == 1:
+        curve = loop.optimize_epoch(
+            1, lambda: list(range(settings["steps"])), compute_loss
+        )
+        loop.finish_epoch(1, float(curve.mean()), extra={"loss": curve})
+    else:
+        curve = loop.extra["loss"]
     return {
         "body": models[0].weight.detach().cpu().clone(),
         "head": models[1].weight.detach().cpu().clone(),

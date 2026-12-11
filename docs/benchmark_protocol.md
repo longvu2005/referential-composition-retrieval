@@ -47,6 +47,8 @@ flexible guardrails. Moderate identity degradation is acceptable with meaningful
 reproducible end-to-end retrieval improvements; an identity decrease alone is not
 a rejection criterion. Keep the current round's recorded criteria unchanged.
 Scientific quality and subject-specific binding still govern interpretation.
+Shortlist AP and Same-ID AP can diagnose mechanisms but do not replace
+complete-gallery Full-mAP and Macro-mAP for end-to-end model selection.
 Do not tune on TEST.
 
 ## Reproducibility and saved runs

@@ -55,16 +55,38 @@ def result(prompt):
     elif stage == 'review':
         other = 'claude' if agent == 'codex' else 'codex'
         assert context['peer_proposal']['title'] == other
-        base.update(verdict='approve', priority=4 if agent == 'claude' else 2)
+        overrides = root/'review-verdicts.json'
+        verdict = json.loads(overrides.read_text())[agent] if overrides.exists() else 'approve'
+        base.update(verdict=verdict, priority=4 if agent == 'claude' else 2,
+                    remedies=['Use common support'])
+    elif stage == 'synthesize':
+        assert set(context['proposals']) == set(context['cross_reviews']) == {'codex','claude'}
+        lead = 'codex' if int(context['cycle'][-4:]) % 2 else 'claude'
+        if agent != lead:
+            assert context['shared_draft']['design'] == f'{lead} contrast'
+        base.update(design=f'{agent} contrast', remedies=['Control support'],
+                    residual_disagreements=[])
+    elif stage == 'plan':
+        assert set(context['contributions']) == {'codex','claude'}
+        rejects = all(r['verdict'] == 'reject' for r in context['cross_reviews'].values())
+        base.update(status='park' if rejects else 'ready', basis='codex',
+                    hypothesis='falsifiable joint design', control='locked',
+                    split='TRAIN', protocol='Paired joint protocol', reuse_prepared='no',
+                    contributions_used={'codex': 'Basis', 'claude': 'Support control'})
     elif stage == 'prepare':
         assert context['selected_proposal']['title'] == agent
-        base.update(protocol='Prerecorded controls\n', pilot_code='pass\n')
+        version = len(context['earlier_preflights'])
+        base.update(protocol=f'Prerecorded controls {version}\n', pilot_code='pass\n')
     elif stage == 'preflight':
         assert context['selected_proposal']['title'] != agent
-        base.update(verdict='approve', digest=context['pilot']['digest'])
+        repair = (root/'require_repair').exists() and not context['earlier_preflights']
+        base.update(verdict='revise' if repair else 'approve', digest=context['pilot']['digest'])
     elif stage == 'analyze':
         assert (root/context['result']).exists()
         base.update(verdict='keep' if agent == 'codex' else 'revise')
+    elif stage == 'interpret':
+        assert set(context['analyses']) == {'codex','claude'}
+        base.update(action='refine', instruction='Isolate the unresolved control')
     return base
 
 if agent == 'claude':
@@ -108,8 +130,10 @@ else:
         elif method == 'skills/list':
             skills = [dict(name='autoresearch', enabled=True)]
             response = dict(data=[dict(skills=skills)])
-        elif method == 'thread/start':
+        elif method in ('thread/start', 'thread/fork'):
             from uuid import uuid4
+            if method == 'thread/fork':
+                (root/'fork-source.txt').write_text(params['threadId'])
             thread = str(uuid4())
             response = dict(thread=dict(id=thread), model='gpt-fixture',
                             reasoningEffort='medium')
@@ -126,6 +150,8 @@ else:
         elif method == 'thread/read':
             turn_path = root/f'turn-{thread}.json'
             turns = [json.loads(turn_path.read_text())] if turn_path.is_file() else []
+            if (root/'fork-source.txt').exists():
+                turns.insert(0, dict(id='earlier-turn', status='failed', items=[]))
             response = dict(thread=dict(turns=turns))
         output(dict(id=req['id'], result=response))
 """
@@ -235,6 +261,51 @@ def test_checkpoint_recovers_both_provider_results_without_reissuing_turns(works
         resumed.close()
 
 
+def test_codex_continues_only_unfinished_review_after_account_switch(workspace):
+    root, config = workspace
+    supervisor = Supervisor(root, config)
+    try:
+        until(supervisor, lambda: "review/claude" in supervisor.state["tasks"])
+        claude_review = supervisor.tasks_for("review")["review/claude"]
+        deadline = time.monotonic() + 5
+        while claude_review["status"] == "running" and time.monotonic() < deadline:
+            supervisor.settle_tasks()
+            time.sleep(0.03)
+        assert claude_review["status"] == "completed"
+        proposals = supervisor.tasks_for("propose")
+        codex_review = supervisor.tasks_for("review")["review/codex"]
+        original_session = codex_review["session"]
+        codex_review.update(status="failed", failure=QUOTA)
+        (root / codex_review["result_path"]).unlink(missing_ok=True)
+        supervisor.save()
+    finally:
+        supervisor.close()
+
+    config["codex"]["continuation_sessions"] = [original_session]
+    resumed = Supervisor(root, config)
+    try:
+        resumed.tick()
+        task = resumed.tasks_for("review")["review/codex"]
+        assert task["continued_from_session"] == original_session
+        assert task["session"] != original_session
+        assert (root / "fork-source.txt").read_text() == original_session
+        assert resumed.tasks_for("review")["review/claude"] == claude_review
+        assert resumed.tasks_for("propose") == proposals
+    finally:
+        resumed.close()
+
+    recovered = Supervisor(root, config)
+    try:
+        until(
+            recovered,
+            lambda: recovered.tasks_for("review")["review/codex"]["status"] == "completed",
+        )
+        assert recovered.tasks_for("review")["review/codex"]["id"] == task["id"]
+        assert recovered.tasks_for("review")["review/claude"] == claude_review
+    finally:
+        recovered.close()
+
+
 def test_cross_review_single_owner_and_reading_detached_result_after_stop(workspace):
     root, config = workspace
     supervisor = Supervisor(root, config)
@@ -263,6 +334,10 @@ def test_cross_review_single_owner_and_reading_detached_result_after_stop(worksp
         write_json(root / "limits.json", {"codex": 10, "claude": 10})
         resumed.next_probe = 0
         until(resumed, lambda: resumed.state["cycle"] == 2)
+        action = resumed.task_context("propose", "codex")["next_action"]
+        assert action["action"] == "refine"
+        assert action["results"].endswith("RCR-C0001/results.json")
+        assert {item["verdict"] for item in action["analyses"].values()} == {"keep", "revise"}
     finally:
         resumed.close()
     ledger = [json.loads(row) for row in (root / LEDGER).read_text().splitlines()]
@@ -270,7 +345,7 @@ def test_cross_review_single_owner_and_reading_detached_result_after_stop(worksp
     log = (root / "ORCHESTRA_LOG.md").read_text()
     assert "Keep this event." in log
     assert "peer disagreement" in log
-    assert "[Orchestra: autoresearch]" in log
+    assert "mở task" not in log
     assert "[Checkpoint]" in (root / "HANDOFF.md").read_text()
 
 
@@ -340,6 +415,181 @@ def test_deferred_objective_preserves_current_round_and_applies_at_boundary(work
         assert supervisor.state['revision'] == supervisor.control()['revision'] == 1
     finally:
         supervisor.close()
+
+
+def test_reopened_round_revises_preflight_without_advancing_the_objective(workspace):
+    root, config = workspace
+    supervisor = Supervisor(root, config)
+    supervisor.state.update(
+        cycle=2, phase="preflight", owner="claude", digest="original",
+        reopened_round={"instruction": "Address the independent review."},
+    )
+    queue_objective(root / WORK, "Next round objective", 2)
+    for attempt in range(3):
+        for stage, agent in (("prepare", "claude"), ("preflight", "codex")):
+            relative = f"{stage}-{attempt}.json"
+            write_json(root / relative, {"reply": {"verdict": "reject", "digest": f"digest-{attempt}"}})
+            supervisor.state["tasks"][f"{stage}/{agent}"] = {
+                "agent": agent, "stage": stage, "status": "completed",
+                "result_path": relative,
+            }
+        supervisor.state.update(phase="preflight", digest=f"digest-{attempt}")
+        supervisor.next_phase()
+        if attempt < 2:
+            assert supervisor.state["cycle"] == 2
+            assert supervisor.control()["pending_objective"]["after_cycle"] == 2
+            assert supervisor.state["phase"] == "prepare"
+            assert not supervisor.tasks_for("preflight")
+            assert supervisor.state["earlier_preflights"][attempt]["review"] == f"preflight-{attempt}.json"
+            supervisor.close()
+            supervisor = Supervisor(root, config)
+        else:
+            assert supervisor.state["cycle"] == 3
+            assert supervisor.control()["objective"] == "Next round objective"
+            assert supervisor.state["research_next"]["action"] == "resolve_preflight_limits"
+
+
+def test_terminal_worker_failure_keeps_receipts_and_reopens_implementation(workspace):
+    root, config = workspace
+    supervisor = Supervisor(root, config)
+    supervisor.state.update(
+        cycle=2, phase="run", owner="claude", digest="locked",
+        job={"status": "failed"},
+        tasks={
+            "prepare/claude": {"status": "completed", "agent": "claude",
+                               "stage": "prepare", "result_path": "prepared.json"},
+            "preflight/codex": {"status": "completed", "agent": "codex",
+                                "stage": "preflight", "result_path": "reviewed.json"},
+        },
+    )
+    initial = supervisor.pilot_folder
+    write_json(initial / "remote-receipt.json", {"exit_code": 1, "run_id": "locked"})
+    supervisor.run_phase()
+    assert supervisor.state["phase"] == "prepare"
+    assert supervisor.pilot_folder != initial
+    assert (initial / "remote-receipt.json").exists()
+    assert supervisor.state["pilot_recovery"]["review"] == "reviewed.json"
+    supervisor.close()
+
+
+def test_external_preflight_blocker_preserves_cycle_and_never_runs(workspace):
+    root, config = workspace
+    supervisor = Supervisor(root, config)
+    supervisor.state.update(cycle=2, phase="preflight", owner="claude", digest="locked")
+    supervisor.state["tasks"]["preflight/codex"] = {
+        "agent": "codex", "stage": "preflight", "status": "completed",
+        "result_path": "external.json",
+    }
+    write_json(
+        root / "external.json",
+        {"reply": {"verdict": "external_blocker", "digest": "locked"}},
+    )
+    supervisor.next_phase()
+    assert supervisor.state["status"] == "BLOCKED_EXTERNAL"
+    supervisor.close()
+    restored = Supervisor(root, config)
+    restored.next_phase()
+    assert restored.state["cycle"] == 2
+    assert not restored.state.get("job")
+    assert "external.json" in restored.state["reason"]
+    restored.close()
+
+
+def test_objective_boundary_recovers_after_control_write(workspace):
+    root, config = workspace
+    supervisor = Supervisor(root, config)
+    supervisor.state.update(cycle=3, phase="propose", revision=0)
+    supervisor.save()
+    control = supervisor.control()
+    control.update(revision=1, objective_boundary={"cycle": 3, "revision": 1})
+    write_json(root / WORK / "control.json", control)
+    restored = Supervisor(root, config)
+    restored.apply_pending_objective()
+    assert restored.state["cycle"] == 3
+    assert restored.state["revision"] == 1
+    restored.close()
+
+
+@pytest.mark.parametrize(
+    ("codex_review", "claude_review", "selected"),
+    [("reject", "revise", "codex"), ("reject", "reject", None)],
+)
+def test_review_distinguishes_revision_from_rejection(
+    workspace, codex_review, claude_review, selected
+):
+    root, config = workspace
+    write_json(
+        root / "review-verdicts.json",
+        {"codex": codex_review, "claude": claude_review},
+    )
+    supervisor = Supervisor(root, config)
+    try:
+        if selected:
+            until(supervisor, lambda: supervisor.state["phase"] == "prepare")
+            assert supervisor.state["cycle"] == 1
+            assert supervisor.state["owner"] == selected
+            assert not supervisor.state.get("job")
+        else:
+            until(supervisor, lambda: supervisor.state["cycle"] == 2)
+            assert supervisor.state["research_next"]["action"] == "resolve_design_limits"
+            assert not supervisor.state.get("job")
+    finally:
+        supervisor.close()
+
+
+def test_shared_protocol_exchange_restarts_and_revalidates_rejected_digest(workspace):
+    root, config = workspace
+    (root / "require_repair").touch()
+    supervisor = Supervisor(root, config)
+    try:
+        until(
+            supervisor,
+            lambda: supervisor.state["phase"] == "synthesize"
+            and bool(supervisor.state.get("earlier_preflights"))
+            and "synthesize/codex" in supervisor.state["tasks"],
+        )
+        draft = supervisor.state["tasks"]["synthesize/codex"]["id"]
+        reviews = supervisor.tasks_for("review")
+        earlier = supervisor.state["earlier_preflights"][0]
+        assert not supervisor.state.get("job")
+    finally:
+        supervisor.close()
+
+    resumed = Supervisor(root, config)
+    try:
+        until(resumed, lambda: resumed.state["phase"] == "run")
+        assert resumed.state["tasks"]["synthesize/codex"]["id"] == draft
+        assert resumed.tasks_for("review") == reviews
+        assert resumed.state["digest"] != earlier["digest"]
+        assert read_json(root / earlier["review"])["reply"]["verdict"] == "revise"
+        assert len(earlier["collaboration"]) == 3
+        assert resumed.reply("preflight/claude")["digest"] == resumed.state["digest"]
+        assert not resumed.state.get("job")
+    finally:
+        resumed.close()
+
+
+def test_legacy_draft_enters_collaboration_without_repeating_completed_work(workspace):
+    root, config = workspace
+    supervisor = Supervisor(root, config)
+    supervisor.state.update(cycle=2, phase="prepare", owner="claude")
+    for stage, agent in (
+        ("propose", "codex"), ("propose", "claude"),
+        ("review", "codex"), ("review", "claude"), ("prepare", "claude"),
+    ):
+        supervisor.state["tasks"][f"{stage}/{agent}"] = {
+            "agent": agent, "stage": stage, "status": "completed",
+            "result_path": f"{stage}-{agent}.json",
+        }
+    original = {key: value for key, value in supervisor.state["tasks"].items()}
+    supervisor.save()
+    restored = Supervisor(root, config)
+    assert restored.continue_legacy_draft()
+    assert restored.state["phase"] == "synthesize"
+    assert restored.state["synthesis_draft"] == original.pop("prepare/claude")
+    assert restored.state["tasks"] == original
+    assert restored.state["cycle"] == 2
+    restored.close()
 
 
 def test_no_recovery_from_percentages_without_runtime_permission():

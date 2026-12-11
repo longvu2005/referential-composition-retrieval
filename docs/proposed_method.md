@@ -129,9 +129,9 @@ appended, so every eligible image appears once.
   ≥2 crops and 4 crops per ID; AdamW, 450 updates, lr 0.001, temperature 0.14,
   weight decay 0.02; the head view uses valid heads only.
 - **Selector**: masked NLL with learned NULL on TRAIN queries, album-hash
-  calibration split, AdamW 14 epochs, batch 64, lr 0.001, weight decay 0.025;
-  the epoch and NULL offset `{−1, −0.5, 0, 0.5, 1}` are chosen on the TRAIN
-  calibration split.
+  calibration split, AdamW 14 epochs, batch 64, lr 0.001 and weight decay 0.025.
+  the NULL offset `{−1, −0.5, 0, 0.5, 1}` is chosen on the TRAIN calibration
+  split. Scheduled VAL evaluations select the checkpoint by `checkpoint_score`.
 - **Calibration** with the fitted model: L2 0.03 logistic confidence
   (balanced per query and class, album-held-out diagnostics), fallback margin
   (median gap of correct complete links, floor 0.02) and σ (median per-query

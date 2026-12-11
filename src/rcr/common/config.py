@@ -66,6 +66,33 @@ def supervision_settings(settings: dict) -> dict:
     return {"head_iou": float(head_iou), "match_offset": float(offset)}
 
 
+def training_operation_settings(cfg: dict) -> dict:
+    """Resolve the evaluation, checkpoint and experiment tracking settings."""
+    evaluation = {"enabled": True, "every_epochs": 2, **cfg.get("evaluation", {})}
+    checkpoints = {"every_steps": 50, **cfg.get("checkpointing", {})}
+    wandb = {
+        "enabled": False,
+        "project": "referential-composition-retrieval",
+        "name": "proposed",
+        "mode": "online",
+        "log_every_steps": 20,
+        **cfg.get("wandb", {}),
+    }
+    for name, settings in (("evaluation", evaluation), ("wandb", wandb)):
+        if type(settings["enabled"]) is not bool:
+            raise ValueError(f"{name}.enabled must be true or false")
+    for name, value in (
+        ("evaluation.every_epochs", evaluation["every_epochs"]),
+        ("checkpointing.every_steps", checkpoints["every_steps"]),
+        ("wandb.log_every_steps", wandb["log_every_steps"]),
+    ):
+        if type(value) is not int or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+    if wandb["mode"] not in ("online", "offline", "disabled"):
+        raise ValueError("wandb.mode must be online, offline or disabled")
+    return {"evaluation": evaluation, "checkpointing": checkpoints, "wandb": wandb}
+
+
 def validate_training_schedule(cfg: dict) -> None:
     """Validate the current configuration before training writes any stages."""
     obsolete = {
@@ -96,6 +123,7 @@ def validate_training_schedule(cfg: dict) -> None:
     if type(deterministic) is not bool:
         raise ValueError("runtime.deterministic must be true or false")
     supervision_settings(cfg.get("supervision", {}))
+    training_operation_settings(cfg)
     from rcr.proposed.calibration import calibration_training_settings
     from rcr.proposed.contracts import recipe_values
     from rcr.proposed.grounding_training import grounding_training_settings

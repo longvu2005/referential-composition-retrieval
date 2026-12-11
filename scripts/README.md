@@ -50,7 +50,7 @@ custom configurations.
 | `prepare` | Fetch BPJDet-S and the pinned SigLIP 2 towers |
 | `build-cache` | Build or reuse detections, crops, scene and text caches |
 | `prepare-supervision` | Align TRAIN head identities to detection slots |
-| `train` | Fit grounding, identity D, selector and calibration on TRAIN. `--resume` reuses matching completed stages. |
+| `train` | Fit grounding, identity D, selector and calibration on TRAIN. `--resume` continues from `last.pt`. |
 | `retrieve` | Generate rankings |
 | `evaluate` | Evaluate saved rankings |
 | `run` | Retrieve and evaluate a split |

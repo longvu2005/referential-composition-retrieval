@@ -11,17 +11,28 @@ from time import perf_counter
 
 import torch
 
-from rcr.common.config import save_config, validate_training_schedule
+from rcr.common.config import (
+    load_config,
+    save_config,
+    training_operation_settings,
+    validate_training_schedule,
+)
 from rcr.common.data import (
     load_rcr_data,
     split_fingerprint,
     split_image_ids,
-    split_inputs,
     split_samples,
 )
-from rcr.common.io import sha256_file, write_json
+from rcr.common.io import save_results, sha256_file, write_json
 from rcr.common.runtime import numerical_runtime, resolve_device, seed_everything
 from rcr.common.torch_io import save_torch
+from rcr.evaluation.evaluate import (
+    candidate_cutoffs,
+    evaluate_retrieval_output,
+    selection_metrics,
+)
+from rcr.evaluation.provenance import retrieval_metadata
+from rcr.evaluation.runner import save_evaluation
 from rcr.proposed.cache.build import cache_coverage, cache_paths, split_prompts
 from rcr.proposed.cache.crops import CROP_POLICY
 from rcr.proposed.cache.store import GalleryCache, gallery_cache_options
@@ -52,13 +63,8 @@ from rcr.proposed.nn.encoders import (
     check_encoder_config,
 )
 from rcr.proposed.nn.model import RCRModel, build_checkpoint
-from rcr.proposed.resume import (
-    load_stage,
-    require_new_run,
-    save_stage,
-    source_digest,
-    training_lock,
-)
+from rcr.proposed.ranking import retrieval_settings, retrieve_rankings
+from rcr.proposed.resume import require_new_run, source_digest, training_lock
 from rcr.proposed.selector_training import (
     Examples,
     fit_selector,
@@ -66,10 +72,7 @@ from rcr.proposed.selector_training import (
     selector_training_settings,
 )
 from rcr.proposed.supervision import TrainIdentityLabels, identity_codes
-
-
-def _load(path):
-    return torch.load(str(path), map_location="cpu", weights_only=True)
+from rcr.proposed.training_run import TrainingInterrupted, TrainingRun
 
 
 def contracts_record():
@@ -86,7 +89,10 @@ def _training_config(cfg, *, keep_checkpoint=False):
     check_encoder_config(cfg)
     if not keep_checkpoint:
         validate_training_schedule(cfg)
-        cfg["checkpoint"] = str(Path(cfg["output"]["dir"]) / "best.pt")
+        cfg.update(training_operation_settings(cfg))
+        cfg["retrieval"] = retrieval_settings(cfg.get("retrieval"))
+        name = "best.pt" if cfg["evaluation"]["enabled"] else "last.pt"
+        cfg["checkpoint"] = str(Path(cfg["output"]["dir"]) / name)
     cfg["split"] = "val"
     for key in list(cfg):
         if key.startswith("selected_"):
@@ -96,6 +102,7 @@ def _training_config(cfg, *, keep_checkpoint=False):
 
 def _write_selection(cfg, output, checkpoint_path, data, recipe):
     selected = deepcopy(cfg)
+    selected["output"]["dir"] = str(output / "selected")
     selected["checkpoint"] = str(checkpoint_path)
     selected["selected_checkpoint_sha256"] = sha256_file(checkpoint_path)
     selected["selected_validation_sha256"] = split_fingerprint(data, "val")
@@ -187,8 +194,6 @@ def train_slot_labels(cache, labels, codes, train_images):
 
 def _calibrate(cfg, data, cache, model, prompts, text_cache, labels, codes, device):
     """Fit confidence, fallback margin and A4 scale on TRAIN shortlists."""
-    from rcr.proposed.ranking import retrieve_rankings
-
     settings = calibration_training_settings(cfg["train"]["calibration"])
     samples = split_samples(data, "train")
     collected = []
@@ -277,15 +282,16 @@ def train(cfg, *, resume=False):
     with training_lock(output):
         if not resume:
             require_new_run(output)
-        return _train(cfg, output, resume)
+        try:
+            return _train(cfg, output, resume)
+        except TrainingInterrupted:
+            return output / "last.pt"
 
 
 def _train(cfg, output, resume):
-    started = perf_counter()
     cache_paths(cfg)
     seed = cfg["train"]["seed"]
-    deterministic = cfg.get("runtime", {}).get("deterministic", True)
-    seed_everything(seed, deterministic=deterministic)
+    seed_everything(seed, deterministic=cfg["runtime"].get("deterministic", True))
     device = resolve_device(cfg)
     data_cfg = cfg["data"]
     data = load_rcr_data(data_cfg["final_dir"], data_cfg["image_root"])
@@ -302,8 +308,12 @@ def _train(cfg, output, resume):
     train_images = [cache.by_id[image] for image in split_image_ids(data, "train")]
     if not train_samples or len(train_images) < 2:
         raise ValueError("training needs TRAIN queries and at least two gallery images")
+    val_samples = []
     splits = ["train"]
-    if cfg.get("evaluation", {}).get("enabled", True) and data.splits["val"]:
+    if cfg["evaluation"]["enabled"]:
+        val_samples = split_samples(data, "val")
+        if not val_samples:
+            raise ValueError("validation requires a nonempty VAL split")
         splits.append("val")
     gallery, references = cache_coverage(data, cache.detections, splits)
     cache.require(gallery, references)
@@ -314,52 +324,109 @@ def _train(cfg, output, resume):
             f"{len(missing)} native prompts missing; run build-cache --cache-stage text"
         )
 
-    save_config(output / "config.yaml", cfg)
-    print(
-        f"TRAIN: {len(train_samples)} queries, {len(train_images)} images, "
-        f"seed {seed}, {device}, output {output}",
-        flush=True,
-    )
     labels = TrainIdentityLabels(
         data,
         cache.detections,
         settings=cfg.get("supervision", {}),
         cache_file=cfg.get("cache", {}).get("supervision_cache"),
     )
-    codes = identity_codes(data)
-    ground_config = cfg["model"]["grounding"]
-    runtime = numerical_runtime(device)
     signature = {
         "source": source_digest(),
         "train_split_sha256": split_fingerprint(data, "train"),
+        "val_split_sha256": split_fingerprint(data, "val") if val_samples else None,
         "cache": cache.signature(),
         "native_text": prompts.signature,
         "token_text": text_cache.signature,
         "train": cfg["train"],
         "supervision": labels.key,
-        "runtime": runtime,
-        "grounding_config": ground_config,
+        "runtime": numerical_runtime(device),
+        "grounding_config": cfg["model"]["grounding"],
+        "recipe": recipe_values(cfg["recipe"]),
+        "retrieval": cfg["retrieval"],
+        "evaluation": cfg["evaluation"],
     }
 
-    grounding = load_stage(output, "grounding", signature, resume=resume)
-    if grounding is None:
+    run = TrainingRun(cfg, output, signature, device, resume=resume)
+    if run.finished_checkpoint is not None:
+        run.restore_logs()
+        if _ensure_selection(run, data, cache, prompts, text_cache, val_samples):
+            run.save(reason="completed", checkpoint=run.finished_checkpoint)
+        return Path(cfg["checkpoint"])
+
+    save_config(output / "config.yaml", cfg)
+    write_json(output / "runtime.json", {**signature["runtime"], "seed": seed})
+    write_json(
+        output / "training_data.json",
+        {
+            "split": "train",
+            "queries": len(train_samples),
+            "gallery": len(train_images),
+            "train_sha256": signature["train_split_sha256"],
+        },
+    )
+    run.save()
+    run.restore_logs()
+    print(
+        f"Training {len(train_samples)} queries on {device} "
+        f"with seed {seed} in {output}",
+        flush=True,
+    )
+    with run:
+        run.start_tracking(
+            train_queries=len(train_samples), val_queries=len(val_samples)
+        )
+        run.check_interrupt()
+        return _fit_stages(
+            run,
+            data,
+            cache,
+            prompts,
+            text_cache,
+            labels,
+            train_samples,
+            train_images,
+            val_samples,
+            signature,
+        )
+
+
+def _fit_stages(
+    run,
+    data,
+    cache,
+    prompts,
+    text_cache,
+    labels,
+    train_samples,
+    train_images,
+    val_samples,
+    signature,
+):
+    started = perf_counter()
+    cfg, device = run.cfg, run.device
+    settings = cfg["train"]
+    seed = settings["seed"]
+    codes = identity_codes(data)
+
+    def fit_grounding_stage():
         model, report = fit_grounding(
             train_samples,
             cache,
             text_cache,
             labels,
             seed,
-            ground_config,
-            cfg["train"]["grounding"],
+            cfg["model"]["grounding"],
+            settings["grounding"],
             device,
+            run=run,
         )
-        grounding = {"model": model, "report": report}
-        save_stage(output, "grounding", signature, grounding)
         labels.save()
+        return {"model": model, "report": report}
+
+    grounding = run.stage("grounding", signature, fit_grounding_stage)
     print("Grounding", grounding["report"], flush=True)
 
-    identity = load_stage(output, "identity", signature, resume=resume)
-    if identity is None:
+    def fit_identity_stage():
         slot_labels = train_slot_labels(cache, labels, codes, train_images)
         tables = identity_training_slots(
             cache.slots(train_images), slot_labels, cache.head_valid
@@ -370,124 +437,286 @@ def _train(cfg, output, resume):
             slot_labels,
             tables,
             seed,
-            cfg["train"]["identity"],
+            settings["identity"],
             device,
+            run=run,
         )
-        identity = {"weights": weights, "report": report}
-        save_stage(output, "identity", signature, identity)
         labels.save()
+        return {"weights": weights, "report": report}
+
+    identity = run.stage("identity", signature, fit_identity_stage)
     print("Identity D", identity["report"], flush=True)
 
-    selector = load_stage(output, "selector", signature, resume=resume)
-    if selector is None:
-        settings = selector_training_settings(cfg["train"]["selector"])
-        rows = selector_examples(
-            train_samples,
-            cache,
-            labels,
-            settings["holdout_album_modulus"],
-            lambda image: bool(cache.crops.covered[image]),
-        )
-        if not rows:
-            raise ValueError("selector fit needs eligible queries in TRAIN")
-        examples = Examples(rows, cache, prompts, device)
-        state, report = fit_selector(examples, seed, settings)
-        selector = {
-            "state": state,
-            "null": report["calibration"]["null"],
-            "null_offset": report["calibration"]["null_offset"],
-            "epoch": report["epoch"],
-            "report": {k: v for k, v in report.items() if k != "history"},
-        }
-        save_stage(output, "selector", signature, selector)
-        labels.save()
-    print("Selector", selector["epoch"], selector["report"]["calibration"], flush=True)
-
-    recipe = recipe_values(cfg["recipe"])
     common = {
         "seed": seed,
         "encoder": {"image": cfg["image_encoder"], "text": cfg["text_encoder"]},
         "detector": cfg["detector"],
         "contracts": contracts_record(),
         "identity": identity["weights"],
-        "selector": {k: v for k, v in selector.items() if k != "report"},
         "grounding": grounding["model"],
-        "recipe": recipe,
+        "recipe": signature["recipe"],
     }
-    provisional = build_checkpoint(
-        **common,
-        calibration={"confidence": None, "identity_margin": 1.0, "context_scale": 1.0},
-        training={"mode": "provisional"},
-        provenance={},
-    )
-    calibration_signature = {
-        **signature,
-        "identity": common["identity"],
-        "selector": common["selector"],
-        "grounding": common["grounding"],
-        "recipe": recipe,
-        "retrieval": cfg.get("retrieval", {}),
-    }
-    calibration = load_stage(
-        output, "calibration", calibration_signature, resume=resume
-    )
-    if calibration is None:
+
+    def checkpoint_for(selector, calibration):
+        return build_checkpoint(
+            **common,
+            selector={k: v for k, v in selector.items() if k != "report"},
+            calibration=calibration["values"],
+            training={
+                "mode": "trained",
+                "initialization": "random",
+                "train_split_sha256": signature["train_split_sha256"],
+                "cache": signature["cache"],
+                "native_text": prompts.signature,
+                "token_text": text_cache.signature,
+                "covered_train_images": len(train_images),
+                "train_images": len(train_images),
+                "train_queries": len(train_samples),
+                "grounding_report": grounding["report"],
+                "identity_report": identity["report"],
+                "selector_report": selector["report"],
+                "calibration_report": calibration["report"],
+                "seconds": perf_counter() - started,
+            },
+            provenance={
+                "source_sha256": signature["source"],
+                "runtime": signature["runtime"],
+            },
+        )
+
+    def calibrate_selector(selector):
+        provisional = build_checkpoint(
+            **common,
+            selector={k: v for k, v in selector.items() if k != "report"},
+            calibration={
+                "confidence": None,
+                "identity_margin": 1.0,
+                "context_scale": 1.0,
+            },
+            training={"mode": "provisional"},
+            provenance={},
+        )
         model = RCRModel.from_checkpoint(provisional, device)
         values, report = _calibrate(
             cfg, data, cache, model, prompts, text_cache, labels, codes, device
         )
-        calibration = {"values": values, "report": report}
-        save_stage(output, "calibration", calibration_signature, calibration)
         labels.save()
+        return {"values": values, "report": report}
+
+    def validate_epoch(state, report):
+        epoch = report["epoch"]
+        if (
+            epoch % cfg["evaluation"]["every_epochs"]
+            and epoch != settings["selector"]["epochs"]
+        ):
+            return None
+        selector = _selector_record(state, report)
+        calibration = calibrate_selector(selector)
+        candidate = checkpoint_for(selector, calibration)
+        metrics = _validate_candidate(
+            run,
+            candidate,
+            data,
+            cache,
+            prompts,
+            text_cache,
+            val_samples,
+            epoch=run.epoch,
+        )
+        run.progress["last_validation"] = calibration
+        return metrics
+
+    def fit_selector_stage():
+        selector_settings = selector_training_settings(settings["selector"])
+        rows = selector_examples(
+            train_samples,
+            cache,
+            labels,
+            selector_settings["holdout_album_modulus"],
+            lambda image: bool(cache.crops.covered[image]),
+        )
+        if not rows:
+            raise ValueError("selector fit needs eligible queries in TRAIN")
+        state, report = fit_selector(
+            Examples(rows, cache, prompts, device),
+            seed,
+            selector_settings,
+            run=run,
+            validate_epoch=validate_epoch if val_samples else None,
+        )
+        labels.save()
+        return _selector_record(state, report)
+
+    selector = run.stage("selector", signature, fit_selector_stage)
+    print("Selector", selector["epoch"], selector["report"]["calibration"], flush=True)
+
+    calibration_signature = {
+        **signature,
+        "identity": identity["weights"],
+        "selector": selector,
+        "grounding": grounding["model"],
+    }
+
+    def fit_calibration_stage():
+        if val_samples:
+            # The final selector epoch already ran TRAIN calibration before VAL.
+            return run.progress["last_validation"]
+        return calibrate_selector(selector)
+
+    calibration = run.stage("calibration", calibration_signature, fit_calibration_stage)
     print("Calibration", calibration["report"], flush=True)
-    checkpoint = build_checkpoint(
-        **common,
-        calibration=calibration["values"],
-        training={
-            "mode": "trained",
-            "initialization": "random",
-            "train_split_sha256": signature["train_split_sha256"],
-            "cache": signature["cache"],
-            "native_text": prompts.signature,
-            "token_text": text_cache.signature,
-            "covered_train_images": len(train_images),
-            "train_images": len(train_images),
-            "train_queries": len(train_samples),
-            "grounding_report": grounding["report"],
-            "identity_report": identity["report"],
-            "selector_report": selector["report"],
-            "calibration_report": calibration["report"],
-            "seconds": perf_counter() - started,
-        },
-        provenance={
-            "source_sha256": signature["source"],
-            "runtime": runtime,
-        },
+    _ensure_selection(run, data, cache, prompts, text_cache, val_samples)
+    checkpoint = checkpoint_for(selector, calibration)
+    run.save(reason="completed", checkpoint=checkpoint)
+    return Path(cfg["checkpoint"])
+
+
+def _selector_record(state, report):
+    return {
+        "state": state,
+        "null": report["calibration"]["null"],
+        "null_offset": report["calibration"]["null_offset"],
+        "epoch": report["epoch"],
+        "report": {k: v for k, v in report.items() if k != "history"},
+    }
+
+
+def _validate_candidate(
+    run,
+    checkpoint,
+    data,
+    cache,
+    prompts,
+    text_cache,
+    samples,
+    *,
+    epoch,
+    restore=False,
+):
+    cfg, device, output = run.cfg, run.device, run.output
+    started = perf_counter()
+    model = RCRModel.from_checkpoint(checkpoint, device)
+    rankings = retrieve_rankings(
+        samples,
+        cache,
+        model,
+        prompts,
+        text_cache,
+        device,
+        gallery_ids=split_image_ids(data, "val"),
+        description="VAL",
+        settings=cfg["retrieval"],
     )
-    path = output / "best.pt"
-    save_torch(checkpoint, path)
-    if cfg.get("evaluation", {}).get("enabled", True):
-        _validate(cfg, output, path, data)
-    return path
-
-
-def _validate(cfg, output, path, data):
-    """Evaluate the trained checkpoint on VAL and record its selection."""
-    from rcr.evaluation.runner import evaluate_run
-    from rcr.proposed.retrieve import retrieve
-
-    run_cfg = deepcopy(cfg)
-    run_cfg["checkpoint"] = str(path)
-    run_cfg["split"] = "val"
-    run_cfg["output"] = {"dir": str(output / "selected")}
-    if not split_inputs(data, "val"):
-        return None
-    retrieve(run_cfg)
-    metrics = evaluate_run(run_cfg, data=data)
-    checkpoint = _load(path)
-    _write_selection(cfg, output, path, data, checkpoint["recipe"])
+    elapsed = perf_counter() - started
+    top_m = checkpoint["recipe"]["top_m"]
+    cutoffs = sorted({*candidate_cutoffs(cfg), top_m})
+    metrics = evaluate_retrieval_output(data, samples, rankings, cutoffs, split="val")
+    score = selection_metrics(metrics)
+    print(
+        f"epoch {epoch}: calibrated val Full-mAP={score['full_map']:.4f}, "
+        f"macro={score['macro_full_map']:.4f}, score={score['checkpoint_score']:.4f}",
+        flush=True,
+    )
+    epoch_dir = output / "evaluation" / f"epoch_{epoch:03d}"
     write_json(
-        output / "validation.json",
-        {"checkpoint_sha256": sha256_file(path), "overall": metrics["overall"]},
+        epoch_dir / "metrics.json",
+        {
+            **metrics,
+            "selection": score,
+            "checkpoint_fingerprint": checkpoint["fingerprint"],
+        },
     )
-    return metrics
+
+    best = run.progress["best"]
+    if restore or best is None or score["checkpoint_score"] > best["checkpoint_score"]:
+        path = output / "best.pt"
+        save_torch(checkpoint, path)
+        digest = sha256_file(path)
+        selected_cfg = {
+            **cfg,
+            "checkpoint": str(path),
+            "output": {"dir": str(output / "selected")},
+        }
+        metadata = retrieval_metadata(
+            data,
+            selected_cfg,
+            rankings,
+            checkpoint,
+            checkpoint_sha256=digest,
+            device=device,
+            elapsed_seconds=elapsed,
+            caches={
+                **cache.signature(),
+                "token_text": text_cache.signature,
+                "native_text": prompts.signature,
+            },
+        )
+        metadata["selection"] = {"epoch": epoch, **score}
+        rankings["provenance"] = metadata
+        save_results(output / "selected" / "val", rankings, metadata)
+        save_evaluation(selected_cfg, metrics, metadata=metadata)
+        _write_selection(cfg, output, path, data, checkpoint["recipe"])
+        write_json(
+            output / "validation.json",
+            {
+                "checkpoint_sha256": digest,
+                "epoch": epoch,
+                "overall": metrics["overall"],
+                **score,
+            },
+        )
+        best = {"epoch": epoch, "checkpoint": checkpoint, "sha256": digest, **score}
+        run.progress["best"] = best
+        run.track_best(best)
+    return {
+        **score,
+        "id_map": metrics["overall"]["id_map"],
+        "full_r1": metrics["overall"]["full_r1"],
+        "candidate_recall": metrics["overall"][f"candidate_recall_{top_m}"],
+        **{
+            f"full_map_{case.lower()}": values["full_map"]
+            for case, values in metrics["by_case"].items()
+        },
+    }
+
+
+def _ensure_selection(run, data, cache, prompts, text_cache, samples):
+    """Verify the selected checkpoint and recover any missing VAL artifacts."""
+    best = run.progress["best"]
+    if best is None:
+        if samples:
+            raise ValueError("completed training is missing a VAL checkpoint selection")
+        return False
+    output = run.output
+    path = output / "best.pt"
+    selection = output / "selected.yaml"
+    if path.is_file() and sha256_file(path) != best["sha256"]:
+        raise ValueError("best.pt differs from the completed training run")
+    if (
+        selection.is_file()
+        and load_config(selection).get("selected_checkpoint_sha256") != best["sha256"]
+    ):
+        raise ValueError("selected.yaml differs from the completed training run")
+    results = output / "selected" / "val"
+    if not all(
+        member.is_file()
+        for member in (
+            path,
+            selection,
+            output / "validation.json",
+            *(results / name for name in ("rankings.pt", "run.json", "metrics.json")),
+        )
+    ):
+        _validate_candidate(
+            run,
+            best["checkpoint"],
+            data,
+            cache,
+            prompts,
+            text_cache,
+            samples,
+            epoch=best["epoch"],
+            restore=True,
+        )
+        return True
+    return False

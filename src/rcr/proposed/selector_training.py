@@ -6,6 +6,7 @@ from rcr.common.data import inference_sample
 from rcr.proposed.calibration import album, album_bucket
 from rcr.proposed.conditions import selectors
 from rcr.proposed.nn.selector import SelectorScorer, joint_decode, selector_views
+from rcr.proposed.training_run import FitLoop
 
 SELECTOR_TRAINING_KEYS = (
     "epochs",
@@ -197,8 +198,8 @@ def calibrate_null(model, examples, selection, offsets):
     ), results
 
 
-def fit_selector(examples, seed, settings):
-    """AdamW with masked NLL; keep the epoch with the best TRAIN calibration."""
+def fit_selector(examples, seed, settings, *, run=None, validate_epoch=None):
+    """Fit with TRAIN NLL and NULL calibration, exposing epochs for VAL selection."""
     torch.manual_seed(seed)
     device = examples.text.device
     selection = torch.tensor(
@@ -217,37 +218,60 @@ def fit_selector(examples, seed, settings):
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=settings["lr"], weight_decay=settings["weight_decay"]
     )
-    best, checkpoint, history = None, None, []
-    for epoch in range(1, settings["epochs"] + 1):
+    loop = FitLoop("selector", model, optimizer, device, run=run)
+    history = list(loop.extra.get("history", []))
+    best = loop.extra.get("best")
+    checkpoint = loop.extra.get("checkpoint")
+    counts = {"fit": len(training), "calibration": len(selection)}
+
+    def batches():
+        shuffled = training[torch.randperm(len(training), device=device)]
+        # Keep the saved batch order on CPU so a resume uses the same plan.
+        return shuffled.cpu().split(settings["batch_size"])
+
+    def compute_loss(rows):
+        rows = rows.to(device)
+        logits, null = model(*examples.features(rows))
+        return examples.loss(rows, logits, null)
+
+    def snapshot():
+        return {
+            key: value.detach().cpu().clone()
+            for key, value in model.state_dict().items()
+        }
+
+    for epoch in range(loop.first_epoch, settings["epochs"] + 1):
         model.train()
-        losses = []
-        batches = training[torch.randperm(len(training), device=device)]
-        for rows in batches.split(settings["batch_size"]):
-            logits, null = model(*examples.features(rows))
-            loss = examples.loss(rows, logits, null)
-            optimizer.zero_grad(set_to_none=True)
-            loss.backward()
-            optimizer.step()
-            losses.append(loss.detach())
+        losses = loop.optimize_epoch(epoch, batches, compute_loss)
         model.eval()
         stats, grid = calibrate_null(
             model, examples, selection, settings["null_offsets"]
         )
         record = {
             "epoch": epoch,
-            "loss": float(torch.stack(losses).mean()),
+            "loss": float(losses.mean()),
             "calibration": stats,
             "grid": grid,
         }
         history.append(record)
         if best is None or stats["score"] > best["calibration"]["score"]:
             best = record
-            checkpoint = {
-                key: value.detach().cpu().clone()
-                for key, value in model.state_dict().items()
-            }
+            checkpoint = snapshot()
+        validation = None
+        if validate_epoch is not None:
+            devices = [device] if device.type == "cuda" else []
+            with torch.random.fork_rng(devices=devices):
+                validation = validate_epoch(snapshot(), {**record, "rows": counts})
+        loop.finish_epoch(
+            epoch,
+            record["loss"],
+            extra={"history": history, "best": best, "checkpoint": checkpoint},
+            validation=validation,
+        )
+    if validate_epoch is not None:
+        best, checkpoint = history[-1], snapshot()
     return checkpoint, {
         **best,
         "history": history,
-        "rows": {"fit": len(training), "calibration": len(selection)},
+        "rows": counts,
     }

@@ -80,6 +80,15 @@ retrieval:
   fine_batch_size: 500
 evaluation:
   enabled: true
+  every_epochs: 2
+checkpointing:
+  every_steps: 50
+wandb:
+  enabled: true
+  project: referential-composition-retrieval
+  name: proposed
+  mode: online
+  log_every_steps: 20
 runtime:
   device: cuda
   deterministic: true

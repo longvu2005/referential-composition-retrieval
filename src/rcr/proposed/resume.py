@@ -25,7 +25,7 @@ def source_digest():
 
 
 def require_new_run(output: Path) -> None:
-    checkpoints = (output / "best.pt", output / "selected.yaml")
+    checkpoints = (output / "last.pt", output / "best.pt", output / "selected.yaml")
     stages = sorted((output / "stages").glob("*.pt"))
     for path in (*checkpoints, *stages):
         if path.exists():

@@ -8,6 +8,7 @@ from torch.nn.utils.rnn import pad_sequence
 from rcr.common.data import inference_sample
 from rcr.proposed.matching import ownership_log_probs
 from rcr.proposed.nn.grounding import SubjectGrounding
+from rcr.proposed.training_run import FitLoop
 
 
 def grounding_training_settings(settings):
@@ -59,7 +60,7 @@ def grounding_loss(logits, subjects, valid, targets):
 
 
 def fit_grounding(
-    samples, cache, text_cache, labels_for, seed, config, settings, device
+    samples, cache, text_cache, labels_for, seed, config, settings, device, *, run=None
 ):
     """Initialize a new grounding model and fit it on every supervised TRAIN query."""
     settings = grounding_training_settings(settings)
@@ -73,38 +74,33 @@ def fit_grounding(
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=settings["lr"], weight_decay=settings["weight_decay"]
     )
-    history = []
-    for epoch in range(1, settings["epochs"] + 1):
-        losses = []
-        batches = torch.randperm(len(examples), generator=shuffle)
-        for indices in batches.split(settings["batch_size"]):
-            rows, images, labels = zip(
-                *(examples[i] for i in indices.tolist()), strict=True
-            )
-            evidence = cache.load_evidence(torch.tensor(images)).to(device)
-            text = {
-                key: value.to(device) for key, value in text_cache.batch(rows).items()
-            }
-            targets = pad_sequence(labels, batch_first=True, padding_value=-1)
-            logits = model(evidence, text["selections"], text["selection_mask"])
-            loss = grounding_loss(
-                logits,
-                text["subject_mask"],
-                evidence.roi_mask.any(-1),
-                targets.to(device),
-            )
-            optimizer.zero_grad(set_to_none=True)
-            loss.backward()
-            optimizer.step()
-            losses.append(loss.detach())
-        mean_loss = float(torch.stack(losses).mean())
-        if not math.isfinite(mean_loss):
-            raise FloatingPointError("grounding loss became non-finite")
-        history.append(mean_loss)
-        print(
-            f"Grounding epoch {epoch}/{settings['epochs']} loss={mean_loss:.4f}",
-            flush=True,
+    loop = FitLoop("grounding", model, optimizer, device, run=run, generator=shuffle)
+    history = list(loop.extra.get("loss", []))
+
+    def batches():
+        return torch.randperm(len(examples), generator=shuffle).split(
+            settings["batch_size"]
         )
+
+    def compute_loss(indices):
+        rows, images, labels = zip(
+            *(examples[i] for i in indices.tolist()), strict=True
+        )
+        evidence = cache.load_evidence(torch.tensor(images)).to(device)
+        text = {key: value.to(device) for key, value in text_cache.batch(rows).items()}
+        targets = pad_sequence(labels, batch_first=True, padding_value=-1)
+        logits = model(evidence, text["selections"], text["selection_mask"])
+        return grounding_loss(
+            logits,
+            text["subject_mask"],
+            evidence.roi_mask.any(-1),
+            targets.to(device),
+        )
+
+    for epoch in range(loop.first_epoch, settings["epochs"] + 1):
+        mean_loss = float(loop.optimize_epoch(epoch, batches, compute_loss).mean())
+        history.append(mean_loss)
+        loop.finish_epoch(epoch, mean_loss, extra={"loss": history})
 
     return {
         "config": dict(config),

@@ -52,13 +52,12 @@ bash scripts/methods/proposed.bash test
 ```
 
 Training initializes SubjectGrounding, the identity projections and the
-residual selector from scratch. It fits them with TRAIN annotations, then
-calibrates identity confidence, the fallback margin and A4 scale on TRAIN
-shortlists. Validation evaluates the resulting checkpoint and records the
-selection in `selected.yaml`.
+residual selector from scratch. Each scheduled VAL checkpoint first calibrates
+identity confidence, the fallback margin and A4 scale on TRAIN shortlists.
+Training displays batch loss in the terminal and logs progress to W&B.
 
-`output.dir` defaults to `runs/proposed-full-train` and holds `best.pt`,
-`selected.yaml`, `stages/` and `selected/val/`.
+`output.dir` defaults to `runs/proposed-full-train`. It holds `last.pt` for
+resume and `best.pt`, `selected.yaml` and `selected/val/` for VAL selection.
 See the [run guide](docs/proposed_runs.md) and
 [feature contracts](docs/feature_contracts.md).
 

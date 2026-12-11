@@ -298,6 +298,7 @@ def prepared_workflow(root: Path, *, train_queries=4):
     )
     cfg["cache"]["supervision_cache"] = str(root / "supervision.json")
     cfg["runtime"]["device"] = "cpu"
+    cfg["wandb"]["enabled"] = False
     cfg["recipe"]["identity_threshold"] = -1.0
     cfg["train"]["grounding"].update(epochs=2, batch_size=2)
     cfg["train"]["identity"].update(steps=12, identities=4, crops_per_identity=2)

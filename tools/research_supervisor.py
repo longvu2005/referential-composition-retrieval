@@ -21,10 +21,12 @@ from scripts.experiments.sigir.ledger import record
 from tools.research_clients import (
     AUTH,
     AVAILABLE,
+    INTERRUPTED,
+    INVALID_RESULT,
     NETWORK,
     QUOTA,
-    UNKNOWN,
     TURN_BUDGET,
+    UNKNOWN,
     Claude,
     ClientError,
     Codex,
@@ -52,7 +54,16 @@ DEFAULT_OBJECTIVE = (
     "Aspirational Full-mAP ≥ 70% and Macro-mAP ≥ 65%."
 )
 DEFAULT_CONTROL = {"mode": "run", "revision": 0, "objective": DEFAULT_OBJECTIVE}
-RETRYABLE = {QUOTA, AUTH, NETWORK, "CONTEXT_WINDOW_EXHAUSTED", TURN_BUDGET}
+RETRYABLE = {
+    QUOTA,
+    AUTH,
+    NETWORK,
+    "CONTEXT_WINDOW_EXHAUSTED",
+    TURN_BUDGET,
+    INTERRUPTED,
+    INVALID_RESULT,
+}
+MAX_PILOT_REVISIONS = 2
 ACTIVE = {"launching", "running"}
 DISPLAY_NAMES = {"codex": "Codex", "claude": "Claude Code"}
 
@@ -117,7 +128,8 @@ def update_section(path, label, content, before=None, event=None):
         updated = original.rstrip() + "\n\n" + new
     if event:
         updated = updated.rstrip() + f"\n\n### {stamp()} · Điều phối RCR\n\n- {event}\n"
-    atomic_text(path, updated)
+    if updated != original:
+        atomic_text(path, updated)
 
 
 def valid_command(command):
@@ -128,8 +140,8 @@ def valid_command(command):
     )
 
 
-def supervisor_running(work):
-    path = work / "supervisor.lock"
+def supervisor_running(work, lock_name="supervisor.lock"):
+    path = work / lock_name
     if not path.exists():
         return False
     with path.open() as handle:
@@ -199,6 +211,7 @@ class Supervisor:
         }
         self.next_probe = 0
         self.recovering = set(self.state["tasks"])
+        self.checked_failed_streams = set()
         self.want_stop = False
 
     @property
@@ -208,6 +221,15 @@ class Supervisor:
     @property
     def folder(self):
         return self.work / self.cycle_id
+
+    @property
+    def pilot_folder(self):
+        attempt = self.state.get("pilot_attempt", 0)
+        return (
+            self.folder / f"{self.cycle_id}-attempt-{attempt + 1}"
+            if attempt
+            else self.folder
+        )
 
     def save(self):
         write_json(self.path, self.state)
@@ -307,9 +329,23 @@ class Supervisor:
 
     def transition(self, status, reason):
         if (self.state["status"], self.state.get("reason")) != (status, reason):
+            previous = self.state["status"]
             self.state.update(status=status, reason=reason)
             self.save()
-            self.publish(f"**Runtime-verified · {status}.** {reason}", handoff=True)
+            event = None
+            if status in {
+                "WAITING_RECONCILE",
+                "WAITING_SHARED_STATE",
+                "BLOCKED_EXTERNAL",
+                "PAUSED",
+                "STOPPED",
+            }:
+                event = f"**Runtime-verified · {status}.** {reason}"
+            elif status == "RUNNING" and previous.startswith(
+                ("WAITING_", "PAUSED", "STOPPED")
+            ):
+                event = f"**Runtime-verified · Khôi phục.** {reason}"
+            self.publish(event, handoff=True)
 
     def probe(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -353,11 +389,13 @@ class Supervisor:
             if (previous.get(agent) or {}).get("status") != current[agent]["status"]
         ]
         if change:
-            self.publish("**Runtime-verified.** " + ", ".join(change) + ".")
+            self.publish("**Runtime-verified · Khả dụng.** " + ", ".join(change) + ".")
 
     def waiting_prior(self):
         waiting = []
         for watch in self.config.get("prior_runs", []):
+            if watch["id"] in self.state.get("reconciled_runs", []):
+                continue
             try:
                 artifact = read_json(self.root / watch["artifact"], {})
             except (OSError, ValueError):
@@ -386,21 +424,60 @@ class Supervisor:
             "cycle": self.cycle_id,
             "previous_trace": self.state.get("last_trace", ""),
             "ledger": str(LEDGER),
+            "scientific_evidence": "ara/logic/claims.md",
         }
+        if stage == "propose" and self.state.get("research_next"):
+            context["next_action"] = self.state["research_next"]
         if stage == "review":
             context["peer_proposal"] = self.reply(f"propose/{PEER[agent]}")
+        if stage in {"synthesize", "plan"}:
+            context["proposals"] = {
+                author: self.reply(f"propose/{author}") for author in AGENTS
+            }
+            context["cross_reviews"] = {
+                reviewer: self.reply(f"review/{reviewer}") for reviewer in AGENTS
+            }
+            if draft := self.state.get("synthesis_draft"):
+                context["existing_draft"] = draft["result_path"]
+            if reopened := self.state.get("reopened_round"):
+                context["revision_scope"] = reopened["instruction"]
+            context["earlier_preflights"] = self.state.get("earlier_preflights", [])
+            if stage == "synthesize" and agent != self.collaboration_lead:
+                context["shared_draft"] = self.reply(
+                    f"synthesize/{self.collaboration_lead}"
+                )
+            if stage == "plan":
+                context["contributions"] = {
+                    collaborator: self.reply(f"synthesize/{collaborator}")
+                    for collaborator in AGENTS
+                }
         if stage in {"prepare", "preflight", "analyze"}:
             owner = self.state["owner"]
             context["selected_proposal"] = self.reply(f"propose/{owner}")
             context["cross_review"] = self.reply(f"review/{PEER[owner]}")
+            if self.state.get("joint_protocol"):
+                context["joint_protocol"] = self.pilot_proposal()
+            if draft := self.state.get("synthesis_draft"):
+                context["existing_draft"] = draft["result_path"]
+            context["earlier_preflights"] = self.state.get("earlier_preflights", [])
+            if reopened := self.state.get("reopened_round"):
+                context["revision_scope"] = reopened["instruction"]
+            if self.state.get("pilot_recovery"):
+                context["pilot_recovery"] = self.state["pilot_recovery"]
         if stage in {"preflight", "analyze"}:
             context["pilot"] = {
-                "protocol": self.relative(self.folder / "protocol.md"),
-                "source": self.relative(self.folder / "pilot.py"),
+                "protocol": self.relative(self.pilot_folder / "protocol.md"),
+                "source": self.relative(self.pilot_folder / "pilot.py"),
                 "digest": self.state["digest"],
             }
         if stage == "analyze":
-            context["result"] = self.relative(self.folder / "results.json")
+            context["result"] = self.relative(self.pilot_folder / "results.json")
+        if stage == "interpret":
+            context["result"] = self.relative(self.pilot_folder / "results.json")
+            context["analyses"] = {
+                collaborator: self.reply(f"analyze/{collaborator}")
+                for collaborator in AGENTS
+            }
         return context
 
     def relative(self, path):
@@ -428,9 +505,14 @@ class Supervisor:
             "stream": str(artifact / "stream.jsonl"),
             "result_path": self.relative(artifact / "reply.json"),
         }
+        source_session = previous.get("session") or previous.get("previous_session")
+        if source_session:
+            task["previous_session"] = source_session
+            task["previous_artifact"] = (
+                previous.get("previous_artifact") or previous["result_path"]
+            )
         if agent == "claude" and previous.get("failure") == TURN_BUDGET:
             task["resume_session"] = previous["session"]
-            task["previous_artifact"] = previous["result_path"]
         self.state["tasks"][key] = task
         self.recovering.discard(key)
         client = self.clients[agent]
@@ -443,16 +525,13 @@ class Supervisor:
             client.begin(task)
             write_json(artifact / "assignment.json", task)
             self.save()
-            source = [
-                f"[Orchestra: {item['name']}] {item['purpose']} "
-                f"`{item['source']}` v{item['version']}"
-                for item in task["skills"]
-            ]
-            routing = " · ".join(source) or "Công việc xác minh, không dùng Orchestra."
-            self.publish(
-                f"**Runtime · {DISPLAY_NAMES[agent]} mở task {stage}** phiên "
-                f"`{task['session']}`. Đã lưu quyền sở hữu lượt. {routing}"
-            )
+            if task.get("previous_session"):
+                self.publish(
+                    f"**Runtime · {self.cycle_id}/{stage} · "
+                    f"{DISPLAY_NAMES[agent]} tiếp tục.** "
+                    f"`{task['previous_session']}` → `{task['session']}`. "
+                    f"[Checkpoint]({WORK}/checkpoint.json)."
+                )
             prompt = prompt_for(
                 stage,
                 self.control()["objective"],
@@ -462,11 +541,17 @@ class Supervisor:
             if task.get("resume_session"):
                 prompt = (
                     "Continue the SAME assigned task from the existing conversation. "
-                    "The previous CLI process stopped at its tool-turn budget, not quota. "
+                    "The previous CLI process stopped at its tool-turn budget. "
                     "Reuse evidence and skill sources already read; do not restart the "
                     "survey or reread large artifacts. Complete the structured answer "
                     "using at most 8 additional targeted tool calls. Report remaining "
-                    "uncertainty rather than expanding the investigation indefinitely.\n"
+                    "uncertainty rather than expanding the investigation.\n" + prompt
+                )
+            if task.get("continued_from_session"):
+                prompt = (
+                    "Finish this same interrupted assignment using the evidence and "
+                    "analysis already in this conversation. Fetch only missing facts "
+                    "or changed policy. Return the structured result for this stage.\n"
                     + prompt
                 )
             task["turn"] = client.launch(task, prompt, SCHEMAS[stage])
@@ -487,7 +572,7 @@ class Supervisor:
                 self.fail_task(task, error)
 
     def fail_task(self, task, error):
-        kind = error.status if isinstance(error, ClientError) else UNKNOWN
+        kind = error.status if isinstance(error, ClientError) else INVALID_RESULT
         agent = task["agent"]
         task.update(status="failed", failure=kind, finished_at=stamp())
         if kind == QUOTA:
@@ -500,6 +585,7 @@ class Supervisor:
             )
             self.next_probe = 0
         self.save()
+        self.persist_trace()
         self.publish(
             f"**Runtime · {DISPLAY_NAMES[agent]} {task['stage']} gián đoạn.** {kind}. "
             f"Phiên `{task.get('session', UNKNOWN)}`.",
@@ -509,7 +595,13 @@ class Supervisor:
 
     def settle_tasks(self):
         for key, task in self.state["tasks"].items():
-            if task["status"] not in ACTIVE or not task.get("session"):
+            if task["status"] not in ACTIVE:
+                continue
+            if not task.get("session"):
+                if key in self.recovering:
+                    self.fail_task(
+                        task, ClientError(INTERRUPTED, "No session assigned")
+                    )
                 continue
             agent = task["agent"]
             path = self.root / task["result_path"]
@@ -523,6 +615,16 @@ class Supervisor:
                         task, recover=key in self.recovering
                     )
                 if reply is None:
+                    if key in self.recovering and task.get("agent") == "claude":
+                        pid = task.get("pid")
+                        if pid:
+                            try:
+                                os.kill(pid, 0)
+                            except ProcessLookupError:
+                                self.fail_task(
+                                    task,
+                                    ClientError(INTERRUPTED, "Claude process exited"),
+                                )
                     continue
                 validate_reply(task["stage"], reply)
                 if task["stage"] == "smoke" and not (
@@ -540,7 +642,11 @@ class Supervisor:
                 write_json(path, {"runtime": runtime, "reply": reply})
             except ClientError as error:
                 if key not in self.recovering or error.status != UNKNOWN:
-                    self.fail_task(task, error)
+                    status = INVALID_RESULT if error.status == UNKNOWN else error.status
+                    self.fail_task(task, ClientError(status, str(error)))
+                elif "recovery_error" not in task:
+                    task["recovery_error"] = str(error)
+                    self.save()
                 continue
             except (OSError, ValueError, KeyError) as error:
                 self.fail_task(task, error)
@@ -551,6 +657,7 @@ class Supervisor:
                     skill["status"] = report["status"] + "_agent_reported"
                     skill["evidence"] = report["evidence"]
             task.update(status="completed", finished_at=stamp())
+            task.pop("recovery_error", None)
             if task["stage"] == "smoke":
                 verified = self.state.setdefault("verified_agents", {})
                 verified[agent] = runtime | {"time": stamp()}
@@ -558,10 +665,6 @@ class Supervisor:
             self.persist_trace()
             self.clients[agent].release(task)
             self.recovering.discard(key)
-            self.publish(
-                f"**Runtime · {DISPLAY_NAMES[agent]} {task['stage']} đã xong.** "
-                f"[`{self.cycle_id}`]({task['result_path']})."
-            )
 
     def persist_trace(self, decision=None):
         if self.state["phase"] == "smoke":
@@ -581,6 +684,17 @@ class Supervisor:
             "checkpoint": str(WORK / "checkpoint.json"),
             "tasks": [],
         }
+        if reopened := self.state.get("reopened_round"):
+            report["reopened_round"] = reopened
+        for key in (
+            "earlier_preflights",
+            "research_next",
+            "pilot_recovery",
+            "joint_protocol",
+            "synthesis_draft",
+        ):
+            if self.state.get(key):
+                report[key] = self.state[key]
         for key, task in self.state["tasks"].items():
             if "result_path" not in task:
                 continue
@@ -593,6 +707,10 @@ class Supervisor:
                     "model": task.get("model", UNKNOWN),
                     "reasoning_effort": task.get("effort", UNKNOWN),
                     "status": task["status"],
+                    "failure": task.get("failure"),
+                    "previous_session": task.get("previous_session"),
+                    "previous_artifact": task.get("previous_artifact"),
+                    "continued_from_session": task.get("continued_from_session"),
                     "artifact": task["result_path"],
                     "summary": reply.get("summary"),
                     "verdict": reply.get("verdict"),
@@ -621,16 +739,33 @@ class Supervisor:
         self.next_probe = 0
         self.transition("RUNNING", f"Tiếp tục {self.cycle_id}/{phase}.")
 
-    def finish_cycle(self, decision):
+    def finish_cycle(self, decision, action=None):
+        if action:
+            self.state["research_next"] = action
+        elif decision == "User redirected research":
+            self.state.pop("research_next", None)
         self.persist_trace(decision)
         self.publish(
             f"**Agent-reported · Hoàn tất vòng {self.cycle_id}.** {decision}. "
             f"[Biên bản]({self.state.get('last_trace', 'ara/PAPER.md')}).",
             handoff=True,
         )
-        self.state.update(cycle=self.state["cycle"] + 1, tasks={}, owner=None)
-        for key in ("digest", "job"):
+        self.state.update(
+            cycle=self.state["cycle"] + 1, phase="propose", tasks={}, owner=None
+        )
+        for key in (
+            "digest",
+            "job",
+            "reopened_round",
+            "earlier_preflights",
+            "pilot_recovery",
+            "pilot_attempt",
+            "worker_reattached",
+            "joint_protocol",
+            "synthesis_draft",
+        ):
             self.state.pop(key, None)
+        self.save()
         self.apply_pending_objective()
         self.advance("propose")
 
@@ -639,38 +774,125 @@ class Supervisor:
         with locked(self.work / "control.lock"):
             control = self.control()
             pending = control.get("pending_objective")
-            if not pending or self.state["cycle"] <= pending["after_cycle"]:
+            if not pending:
+                boundary = control.get("objective_boundary", {})
+                if (
+                    boundary.get("cycle") == self.state["cycle"]
+                    and boundary.get("revision") == control["revision"]
+                    and self.state["revision"] == control["revision"] - 1
+                    and not self.state["tasks"]
+                ):
+                    self.state["revision"] = control["revision"]
+                    self.save()
                 return
-            control.update(objective=pending["objective"], revision=control["revision"] + 1)
+            if self.state["cycle"] <= pending["after_cycle"]:
+                return
+            control.update(
+                objective=pending["objective"], revision=control["revision"] + 1
+            )
             control.pop("pending_objective")
+            control["objective_boundary"] = {
+                "cycle": self.state["cycle"],
+                "revision": control["revision"],
+            }
             write_json(self.work / "control.json", control)
         self.state["revision"] = control["revision"]
         self.save()
         self.publish(
-            "**User-directed · Đã áp dụng ưu tiên cho vòng mới.** Full mAP và Macro mAP "
+            "**User-directed · Đã áp dụng ưu tiên cho vòng mới.** "
+            "Full mAP và Macro mAP "
             "là tiêu chí chính; identity là chẩn đoán và guardrail linh hoạt.",
             handoff=True,
         )
 
-    def choose(self):
-        reviews = {agent: self.reply(f"review/{PEER[agent]}") for agent in AGENTS}
-        eligible = [agent for agent in AGENTS if reviews[agent]["verdict"] == "approve"]
-        order = AGENTS if self.state["cycle"] % 2 else tuple(reversed(AGENTS))
-        eligible.sort(
-            key=lambda agent: (
-                -reviews[agent]["priority"],
-                order.index(agent),
+    def collaborative_plan(self):
+        plan = self.reply(f"plan/{self.collaboration_lead}")
+        task = self.state["tasks"][f"plan/{self.collaboration_lead}"]
+        if plan["status"] == "external_blocker":
+            self.transition(
+                "BLOCKED_EXTERNAL", f"Joint protocol: {task['result_path']}"
             )
+            return
+        signature = hypothesis_signature(plan)
+        if (
+            plan["status"] == "park"
+            or plan["split"] not in self.config.get("runner_splits", ["TRAIN"])
+            or self.seen_hypothesis(signature)
+        ):
+            self.finish_cycle(
+                "Joint protocol parked",
+                {
+                    "action": "resolve_design_limits",
+                    "instruction": (
+                        "Use the joint assessment and preserve its evidence. "
+                        "Develop a viable alternative or a distinct contrast."
+                    ),
+                    "protocol": task["result_path"],
+                },
+            )
+            return
+        self.state.update(
+            owner=plan["basis"],
+            hypothesis_signature=signature,
+            joint_protocol=task["result_path"],
         )
-        for agent in eligible:
-            proposal = self.reply(f"propose/{agent}")
-            signature = hypothesis_signature(proposal)
-            if self.seen_hypothesis(signature):
-                continue
-            self.state.update(owner=agent, hypothesis_signature=signature)
+        draft = self.state.get("synthesis_draft")
+        if (
+            plan["reuse_prepared"] == "yes"
+            and draft
+            and draft["agent"] == plan["basis"]
+            and not any(
+                item["implementation"] == draft["result_path"]
+                for item in self.state.get("earlier_preflights", [])
+            )
+        ):
+            self.state["tasks"][f"prepare/{plan['basis']}"] = draft
             self.advance("prepare")
             return
-        self.finish_cycle("Peer review found no eligible independent pilot")
+        self.advance("prepare")
+
+    @property
+    def collaboration_lead(self):
+        return AGENTS[(self.state["cycle"] - 1) % len(AGENTS)]
+
+    def pilot_proposal(self):
+        path = self.state.get("joint_protocol")
+        if path:
+            return read_json(self.root / path)["reply"]
+        return self.reply(f"propose/{self.state['owner']}")
+
+    def has_review_pair(self):
+        return all(
+            self.state["tasks"].get(f"{stage}/{agent}", {}).get("status") == "completed"
+            for stage in ("propose", "review")
+            for agent in AGENTS
+        )
+
+    def continue_legacy_draft(self):
+        # Adopt an unapproved draft from an older checkpoint without rerunning its work.
+        if self.state["phase"] not in {"prepare", "preflight"} or self.state.get(
+            "joint_protocol"
+        ):
+            return False
+        tasks = self.state["tasks"]
+        if not self.has_review_pair():
+            return False
+        if any(t["status"] in ACTIVE for t in tasks.values()):
+            return False
+        owner = self.state["owner"]
+        review = tasks.get(f"preflight/{PEER[owner]}")
+        if review and review["status"] == "completed":
+            verdict = self.reply(f"preflight/{PEER[owner]}")["verdict"]
+            if verdict == "approve":
+                return False
+            self.revise_preflight(f"preflight/{PEER[owner]}", verdict)
+            return True
+        candidate = tasks.pop(f"prepare/{owner}", None)
+        if candidate:
+            self.state["synthesis_draft"] = candidate
+        self.state.pop("digest", None)
+        self.advance("synthesize")
+        return True
 
     def seen_hypothesis(self, signature):
         ledger = self.root / LEDGER
@@ -685,7 +907,12 @@ class Supervisor:
     def append_ledger(self, status, **fields):
         path = self.root / LEDGER
         path.parent.mkdir(parents=True, exist_ok=True)
-        event_id = f"{self.cycle_id}/{status}"
+        attempt = self.state.get("pilot_attempt", 0)
+        event_id = (
+            f"{self.cycle_id}/{status}"
+            if not attempt
+            else (f"{self.cycle_id}/attempt-{attempt + 1}/{status}")
+        )
         if path.is_file() and any(
             json.loads(line).get("cooperative_event") == event_id
             for line in path.read_text(encoding="utf-8").splitlines()
@@ -704,23 +931,20 @@ class Supervisor:
         job = self.state.get("job")
         if not job or job.get("status") in {"completed", "failed"}:
             return
-        receipt = read_json(self.folder / "job-receipt.json")
+        receipt = read_json(self.pilot_folder / "job-receipt.json")
         if not receipt:
             return
         if "exit_code" not in receipt:
             if job.get("status") != "running":
                 job.update(status="running", pid=receipt["pid"])
                 self.save()
-                self.publish(
-                    f"**Runtime · {self.cycle_id} đang chạy.** PID {receipt['pid']}."
-                )
             return
-        result_path = self.folder / "results.json"
+        result_path = self.pilot_folder / "results.json"
         try:
             artifact = read_json(result_path, {})
         except ValueError:
             artifact = {}
-        split = self.reply(f"propose/{self.state['owner']}")["split"]
+        split = self.pilot_proposal()["split"]
         valid = (
             receipt["exit_code"] == 0
             and isinstance(artifact, dict)
@@ -740,7 +964,7 @@ class Supervisor:
         self.save()
         self.publish(
             f"**Runtime · Pilot {self.cycle_id} {job['status']}.** "
-            f"[Receipt]({self.relative(self.folder / 'job-receipt.json')}).",
+            f"[Receipt]({self.relative(self.pilot_folder / 'job-receipt.json')}).",
             handoff=True,
         )
 
@@ -750,19 +974,21 @@ class Supervisor:
             if job["status"] == "completed":
                 self.advance("analyze")
             elif job["status"] == "failed":
-                self.finish_cycle("Pilot failed or did not produce matching evidence")
+                self.recover_pilot()
             else:
-                self.transition(
-                    "WAITING_PILOT", "Đợi receipt của pilot. Không tự khởi chạy lại."
-                )
+                intent = datetime.fromisoformat(job["intent_at"])
+                overdue = (datetime.now(UTC) - intent).total_seconds() > 60
+                if overdue and not supervisor_running(self.pilot_folder, "job.lock"):
+                    self.recover_pilot()
+                else:
+                    self.transition("WAITING_PILOT", "Đợi receipt của pilot.")
             return
         if not self.config.get("runner"):
             self.transition(
                 "WAITING_RUNNER", "Chưa cấu hình lệnh runner được ủy quyền."
             )
             return
-        owner = self.state["owner"]
-        proposal = self.reply(f"propose/{owner}")
+        proposal = self.pilot_proposal()
         split = proposal["split"]
         if split not in self.config.get("runner_splits", ["TRAIN"]):
             self.transition(
@@ -770,15 +996,15 @@ class Supervisor:
             )
             return
         digest = self.state["digest"]
-        if pilot_digest(self.folder) != digest:
-            self.transition("WAITING_RECONCILE", "Pilot đã thay đổi sau phản biện.")
+        if pilot_digest(self.pilot_folder) != digest:
+            self.transition("BLOCKED_EXTERNAL", "Pilot digest changed after review.")
             return
         command = [
-            arg.replace("{pilot_dir}", str(self.folder))
+            arg.replace("{pilot_dir}", str(self.pilot_folder))
             for arg in self.config["runner"]
         ]
         write_json(
-            self.folder / "job-command.json",
+            self.pilot_folder / "job-command.json",
             {"argv": command, "split": split, "digest": digest},
         )
         self.state["job"] = {
@@ -792,13 +1018,8 @@ class Supervisor:
             split=split,
             hypothesis=proposal["hypothesis"],
             hypothesis_signature=self.state["hypothesis_signature"],
-            artifacts=[self.relative(self.folder / "protocol.md")],
+            artifacts=[self.relative(self.pilot_folder / "protocol.md")],
             digest=digest,
-        )
-        self.publish(
-            f"**Runtime · Khóa lượt chạy {self.cycle_id}.** "
-            f"[Giao thức]({self.relative(self.folder / 'protocol.md')}).",
-            handoff=True,
         )
         try:
             subprocess.Popen(
@@ -807,7 +1028,7 @@ class Supervisor:
                     "-m",
                     "tools.research_supervisor",
                     "_worker",
-                    str(self.folder),
+                    str(self.pilot_folder),
                 ],
                 cwd=self.root,
                 stdin=subprocess.DEVNULL,
@@ -815,11 +1036,64 @@ class Supervisor:
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
-        except OSError:
+        except OSError as error:
+            self.state["job"].update(status="failed", launch_error=str(error))
+            self.save()
             self.transition(
                 "WAITING_RECONCILE",
                 "Worker chưa báo receipt. Cần đối soát trước khi chạy lại.",
             )
+
+    def recover_pilot(self):
+        folder = self.pilot_folder
+        if supervisor_running(folder, "job.lock"):
+            self.transition("WAITING_PILOT", "Đợi worker trả receipt cuối.")
+            return
+        job = self.state["job"]
+        receipt = read_json(folder / "remote-receipt.json", {})
+        inputs = read_json(folder / "runner-inputs.json", {})
+        if (
+            "exit_code" not in receipt
+            and (job.get("launch_error") or inputs.get("run_id"))
+            and not self.state.get("worker_reattached")
+        ):
+            old = folder / "job-receipt.json"
+            if old.exists():
+                os.replace(old, folder / "job-receipt-before-reattach.json")
+            self.state["worker_reattached"] = True
+            self.state.pop("job")
+            self.advance("run")
+            return
+        local_receipt = read_json(folder / "job-receipt.json", {})
+        if "exit_code" not in receipt and (inputs or "exit_code" not in local_receipt):
+            self.transition(
+                "BLOCKED_EXTERNAL",
+                f"Remote outcome unverified. Reconcile {self.relative(folder)}.",
+            )
+            return
+        if self.state.get("pilot_attempt", 0):
+            self.finish_pilot_design("Pilot execution remediation exhausted")
+            return
+        self.state["pilot_recovery"] = {
+            "instruction": (
+                "Use the execution evidence to fix the concrete failure before "
+                "requesting independent preflight of a new digest. Preserve all gates."
+            ),
+            "artifacts": self.relative(folder),
+            "digest": self.state["digest"],
+        }
+        owner = self.state["owner"]
+        self.state["pilot_recovery"]["implementation"] = self.state["tasks"].pop(
+            f"prepare/{owner}"
+        )["result_path"]
+        self.state["pilot_recovery"]["review"] = self.state["tasks"].pop(
+            f"preflight/{PEER[owner]}"
+        )["result_path"]
+        self.state["pilot_attempt"] = 1
+        for key in ("job", "digest", "worker_reattached"):
+            self.state.pop(key, None)
+        self.advance("prepare")
+        self.persist_trace()
 
     def next_phase(self):
         stage = self.state["phase"]
@@ -830,32 +1104,149 @@ class Supervisor:
         elif stage == "propose":
             self.advance("review")
         elif stage == "review":
-            self.choose()
+            self.advance("synthesize")
+        elif stage == "synthesize":
+            self.advance("plan")
+        elif stage == "plan":
+            self.collaborative_plan()
         elif stage == "prepare":
             reply = self.reply(f"prepare/{owner}")
-            atomic_text(self.folder / "pilot.py", reply["pilot_code"])
-            atomic_text(self.folder / "protocol.md", reply["protocol"])
-            self.state["digest"] = pilot_digest(self.folder)
-            self.advance("preflight")
-        elif stage == "preflight":
-            review = self.reply(f"preflight/{PEER[owner]}")
-            if (
-                review["verdict"] != "approve"
-                or review["digest"] != self.state["digest"]
+            atomic_text(self.pilot_folder / "pilot.py", reply["pilot_code"])
+            atomic_text(self.pilot_folder / "protocol.md", reply["protocol"])
+            self.state["digest"] = pilot_digest(self.pilot_folder)
+            earlier = self.state.get("earlier_preflights", [])
+            failed_digest = self.state.get("pilot_recovery", {}).get("digest")
+            if failed_digest == self.state["digest"] or any(
+                item["digest"] == self.state["digest"] for item in earlier
             ):
-                self.finish_cycle(
-                    "Peer rejected the implementation or the evidence digest"
-                )
+                self.finish_pilot_design("Revision reproduced a rejected digest")
             else:
+                self.advance("preflight")
+        elif stage == "preflight":
+            review_key = f"preflight/{PEER[owner]}"
+            review = self.reply(review_key)
+            if review["digest"] != self.state["digest"]:
+                self.revise_preflight(review_key, "revise")
+            elif review["verdict"] == "external_blocker":
+                receipt = self.state["tasks"][review_key]["result_path"]
+                self.transition(
+                    "BLOCKED_EXTERNAL",
+                    f"Missing external input: {receipt}",
+                )
+            elif review["verdict"] == "approve":
                 self.advance("run")
+            else:
+                self.revise_preflight(review_key, review["verdict"])
         elif stage == "analyze":
-            verdicts = [self.reply(key)["verdict"] for key in self.tasks_for()]
+            self.advance("interpret")
+        elif stage == "interpret":
+            interpretation = self.reply(f"interpret/{self.collaboration_lead}")
+            findings = {agent: self.reply(f"analyze/{agent}") for agent in AGENTS}
+            verdicts = [reply["verdict"] for reply in findings.values()]
             decision = (
                 verdicts[0]
                 if len(set(verdicts)) == 1
                 else f"peer disagreement ({', '.join(verdicts)})"
             )
-            self.finish_cycle(decision)
+            action, instruction = {
+                "keep": (
+                    "validate",
+                    "Preserve the promising mechanism. Propose a stronger independent "
+                    "validation with a locked recipe and matched controls. The runner "
+                    "supports TRAIN only. Use an untouched eligible TRAIN partition if "
+                    "available; otherwise identify the required evidence and split "
+                    "without claiming confirmation or opening official TEST.",
+                ),
+                "discard": (
+                    "narrow",
+                    "Respect the scoped negative result. Carry forward the stronger "
+                    "baseline and test a distinct, still viable explanation.",
+                ),
+            }.get(
+                decision,
+                (
+                    "refine",
+                    "Preserve the supported part. Isolate the remaining limitation or "
+                    "reviewer disagreement with a small paired test.",
+                ),
+            )
+            self.finish_cycle(
+                decision,
+                {
+                    "action": action
+                    if interpretation["action"] == action
+                    else "refine",
+                    "instruction": (
+                        interpretation["instruction"]
+                        if interpretation["action"] == action
+                        else "Preserve disagreement and propose a targeted test."
+                    ),
+                    "evidence_policy": instruction,
+                    "joint_interpretation": self.state["tasks"][
+                        f"interpret/{self.collaboration_lead}"
+                    ]["result_path"],
+                    "hypothesis": self.pilot_proposal()["hypothesis"],
+                    "results": self.relative(self.pilot_folder / "results.json"),
+                    "protocol": self.relative(self.pilot_folder / "protocol.md"),
+                    "analyses": {
+                        agent: {
+                            "verdict": findings[agent]["verdict"],
+                            "receipt": self.state["tasks"][f"analyze/{agent}"][
+                                "result_path"
+                            ],
+                        }
+                        for agent in AGENTS
+                    },
+                },
+            )
+
+    def revise_preflight(self, review_key, verdict):
+        earlier = self.state.setdefault(
+            "earlier_preflights",
+            list(self.state.get("reopened_round", {}).get("earlier_preflights", [])),
+        )
+        if verdict in {"revise", "reject"} and len(earlier) < MAX_PILOT_REVISIONS:
+            owner = self.state["owner"]
+            draft = self.state["tasks"].pop(f"prepare/{owner}")
+            earlier.append(
+                {
+                    "review": self.state["tasks"].pop(review_key)["result_path"],
+                    "implementation": draft["result_path"],
+                    "digest": self.state.pop("digest"),
+                    "collaboration": [
+                        self.state["tasks"].pop(key)["result_path"]
+                        for key in tuple(self.state["tasks"])
+                        if key.startswith(("synthesize/", "plan/"))
+                    ],
+                }
+            )
+            self.state["synthesis_draft"] = draft
+            self.state.pop("joint_protocol", None)
+            self.advance("synthesize" if self.has_review_pair() else "prepare")
+            self.persist_trace()
+        else:
+            self.finish_pilot_design(
+                "Scientific design rejected at preflight"
+                if verdict == "scientific_reject"
+                else "Pilot revision budget exhausted without approval",
+                review_key,
+            )
+
+    def finish_pilot_design(self, decision, review_key=None):
+        self.finish_cycle(
+            decision,
+            {
+                "action": "resolve_preflight_limits",
+                "instruction": (
+                    "Test a materially different, supported contrast. Preserve the "
+                    "scope of the verdict. No retrieval result was measured."
+                ),
+                "review": self.state["tasks"][review_key]["result_path"]
+                if review_key
+                else None,
+                "attempts": self.state.get("earlier_preflights", []),
+            },
+        )
 
     def tick(self):
         if time.monotonic() >= self.next_probe and not self.want_stop:
@@ -867,11 +1258,16 @@ class Supervisor:
         # Reconcile the explicit terminal receipt from older client versions which
         # classified max-turn exhaustion as UNKNOWN. Never infer it from silence.
         for task in self.state["tasks"].values():
-            if task.get("agent") != "claude" or task.get("status") != "failed" or task.get("failure") != UNKNOWN:
+            if (
+                task.get("agent") != "claude"
+                or task.get("status") != "failed"
+                or task.get("failure") != UNKNOWN
+            ):
                 continue
             stream = Path(task.get("stream", ""))
-            if not stream.is_file():
+            if stream in self.checked_failed_streams or not stream.is_file():
                 continue
+            self.checked_failed_streams.add(stream)
             terminal = None
             for line in stream.read_text(errors="replace").splitlines():
                 try:
@@ -880,7 +1276,11 @@ class Supervisor:
                     continue
                 if packet.get("type") == "result":
                     terminal = packet
-            if terminal and terminal.get("session_id") == task.get("session") and terminal.get("subtype") == "error_max_turns":
+            if (
+                terminal
+                and terminal.get("session_id") == task.get("session")
+                and terminal.get("subtype") == "error_max_turns"
+            ):
                 task["failure"] = TURN_BUDGET
                 self.save()
         active = any(task["status"] in ACTIVE for task in self.state["tasks"].values())
@@ -927,6 +1327,8 @@ class Supervisor:
             self.state["revision"] = control["revision"]
             if self.state["phase"] != "smoke":
                 self.finish_cycle("User redirected research")
+        if self.continue_legacy_draft():
+            return True
         stage = self.state["phase"]
         if stage == "run":
             if self.control() == control:
@@ -938,14 +1340,34 @@ class Supervisor:
             or (k in self.recovering and t["status"] == "running")
             for k, t in tasks.items()
         ):
-            self.transition(
-                "WAITING_RECONCILE", "Đợi bằng chứng lượt đã cấp. Chưa cấp task mới."
+            uncertain = next(
+                (
+                    t
+                    for t in tasks.values()
+                    if t["status"] in ACTIVE and t.get("recovery_error")
+                ),
+                None,
             )
+            if uncertain:
+                self.transition(
+                    "BLOCKED_EXTERNAL",
+                    f"Ownership unverified for session {uncertain.get('session')}.",
+                )
+            else:
+                self.transition("WAITING_TASK", "Đợi receipt của lượt đã cấp.")
             return True
         participants = {
+            "plan": [self.collaboration_lead],
+            "interpret": [self.collaboration_lead],
             "prepare": [self.state["owner"]],
             "preflight": [PEER.get(self.state["owner"])],
         }
+        if stage == "synthesize":
+            lead = self.collaboration_lead
+            if tasks.get(f"synthesize/{lead}", {}).get("status") != "completed":
+                participants["synthesize"] = [lead]
+            else:
+                participants["synthesize"] = [lead, PEER[lead]]
         for agent in participants.get(stage, AGENTS):
             key = f"{stage}/{agent}"
             task = tasks.get(key)
@@ -955,7 +1377,9 @@ class Supervisor:
                 continue
             if task and (task.get("failure") not in RETRYABLE or task["attempt"] >= 3):
                 self.transition(
-                    "WAITING_RECONCILE", f"Task {key} chưa có kết quả hợp lệ."
+                    "BLOCKED_EXTERNAL",
+                    f"Task {key}: {task.get('failure')}. "
+                    f"Inspect {task['result_path']} before resetting the retry budget.",
                 )
                 return True
             if self.control() != control:
@@ -965,7 +1389,12 @@ class Supervisor:
             if self.state["tasks"][key]["status"] != "running":
                 return True
         tasks = self.tasks_for()
-        if tasks and all(task["status"] == "completed" for task in tasks.values()):
+        expected = (
+            {f"synthesize/{agent}" for agent in AGENTS}
+            if stage == "synthesize"
+            else {f"{stage}/{agent}" for agent in participants.get(stage, AGENTS)}
+        )
+        if all(tasks.get(key, {}).get("status") == "completed" for key in expected):
             self.next_phase()
         return True
 
@@ -1078,7 +1507,9 @@ def queue_objective(work, objective, after_cycle):
     with locked(work / "control.lock"):
         control = read_json(work / "control.json", DEFAULT_CONTROL.copy())
         control["pending_objective"] = {
-            "after_cycle": after_cycle, "objective": objective, "provenance": "user"
+            "after_cycle": after_cycle,
+            "objective": objective,
+            "provenance": "user",
         }
         write_json(work / "control.json", control)
 

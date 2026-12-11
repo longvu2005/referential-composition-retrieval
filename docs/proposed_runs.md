@@ -26,22 +26,33 @@ their image ID, detection boxes, head boxes, head mask and slot order match.
 
 `train` checks TRAIN cache coverage and VAL coverage when evaluation is
 enabled. It fits SubjectGrounding, identity D and the residual selector from
-newly initialized weights, then computes calibration using the full TRAIN
-split. The selector reserves an album bucket within TRAIN to select its epoch
-and NULL offset. The scoring settings under `recipe` apply to every seed.
-The workflow saves `best.pt`, `selected.yaml`,
-`selected/val/{rankings.pt,run.json,metrics.json}` and `validation.json`
-under `output.dir`.
+newly initialized weights. Grounding and selector advance by epochs, and the
+identity projection uses one block of optimizer steps. The terminal shows
+batch loss and `history.jsonl` and `performance.json` record the epoch metrics
+and timing.
 
-Completed stages are stored under `stages/` with a signature of the source,
-TRAIN data, caches, runtime and settings. Use a new output directory for each
-fresh run, or `train --resume` to continue matching stages in the same run.
+The selector uses held-out TRAIN albums to choose the NULL offset. VAL runs
+every `evaluation.every_epochs` selector epochs and at the final epoch, after
+confidence, margin and A4 calibration on the full TRAIN split. The highest
+VAL `checkpoint_score` selects `best.pt`, `selected.yaml`,
+`selected/val/{rankings.pt,run.json,metrics.json}` and `validation.json`.
+With evaluation disabled, the completed `last.pt` is the inference checkpoint.
+
+`checkpointing.every_steps` controls snapshots in `last.pt`. Resume restores
+the model, optimizer, batch order and random state, and verifies the source,
+data, settings and completed stages in the same run directory. Use a fresh
+output directory for a separate run.
 
 ```bash
 $PY tools/run.py train --config "$CONFIG" \
   --set "output.dir=runs/proposed-full-train-$(date +%Y%m%d-%H%M%S)"
 $PY tools/run.py train --config "$RUN/config.yaml" --resume
 ```
+
+W&B uses the configured project and logs step loss and gradient norm every
+`wandb.log_every_steps`, plus epoch and VAL metrics. Resume keeps the same run
+ID. Set `wandb.mode=offline` for offline tracking or `wandb.enabled=false`
+for local progress files.
 
 `calibrate --set checkpoint=PATH output.dir=DIR` refits the TRAIN calibration
 of an existing checkpoint without changing its weights.
