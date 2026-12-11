@@ -1,0 +1,6 @@
+{"arms": {
+ "list-loss": {"steps": 1000, "loss": "list"},
+ "L-rv": {"steps": 1000, "loss": "list", "columns": ["id", "body", "head", "rv"], "against": ["list-loss"]},
+ "L-idn-qe": {"steps": 1000, "loss": "list", "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh", "q1", "q2", "q3", "q4", "c1", "c2", "c3", "c4"], "against": ["list-loss"]},
+ "L-idn-qe-rv": {"steps": 1000, "loss": "list", "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh", "q1", "q2", "q3", "q4", "c1", "c2", "c3", "c4", "rv"], "against": ["list-loss", "L-idn-qe"]}
+}}

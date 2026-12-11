@@ -59,15 +59,6 @@ def positive_conflicts(samples: list[dict]) -> list[dict]:
     return conflicts
 
 
-def negative_exclusions(samples: list[dict]) -> dict[str, set[str]]:
-    """Do not turn another equivalent query's positive into a training negative.
-
-    Retain each query's reviewed positives. Disputed negative pairs are ignored;
-    no positives are merged and no evaluation labels are modified.
-    """
-    return _negative_exclusions(positive_conflicts(samples))
-
-
 def _negative_exclusions(conflicts):
     excluded = {}
     for group in conflicts:
@@ -146,7 +137,7 @@ def audit_detection(data, cache, *, settings=None) -> dict:
     It never changes a feature, detector box, label, or ranking.
     """
     cache.validate_gallery(data.gallery_ids)
-    from rcr.proposed.supervision import align_identities
+    from rcr.proposed.coarse.supervision import align_identities
 
     by_id = {image_id: i for i, image_id in enumerate(cache.image_ids)}
     detected = {}

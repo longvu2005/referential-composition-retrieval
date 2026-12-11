@@ -1,0 +1,60 @@
+{
+ "arms": {
+  "C-unbind": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "unbind": true,
+   "against": [
+    "C-core"
+   ]
+  },
+  "C-mean": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pool": "mean",
+   "against": [
+    "C-core"
+   ]
+  },
+  "C-r0": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "C-core"
+   ]
+  },
+  "C-pair": {
+   "steps": 1000,
+   "loss": "pair",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "C-core"
+   ]
+  }
+ }
+}

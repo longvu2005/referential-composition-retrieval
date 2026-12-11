@@ -60,6 +60,10 @@ where = ["src"]
 include = ["rcr*"]
 
 
+[tool.setuptools.package-data]
+"rcr.proposed" = ["evidence/README.md", "ablation/README.md"]
+
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]

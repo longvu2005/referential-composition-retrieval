@@ -1,0 +1,27 @@
+{
+ "arms": {
+  "C-unbind": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "unbind": true,
+   "against": [
+    "C-core"
+   ]
+  }
+ },
+ "locked": [
+  "C-unbind"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ]
+}

@@ -1,1 +1,2 @@
-"""Data, IO and runtime shared by every method."""
+"""Shared configuration, data, geometry and runtime support for dataset and method
+flows."""

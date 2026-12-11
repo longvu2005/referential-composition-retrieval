@@ -1,0 +1,13 @@
+{
+ "arms": {
+  "C-global": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05,
+               "supports": ["global"], "against": ["B1-sent"]},
+  "PGA-self": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05,
+               "supports": ["map_g1", "map_g1.5", "map_g2", "map_g3", "global"], "against": ["B1-sent", "C-global"]},
+  "PGA-anch": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05,
+               "supports": ["map_g1", "map_g1.5", "map_g2", "map_g3"], "against": ["B1-sent", "PGA-self"]},
+  "PGA-shuf": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05,
+               "supports": ["map_g1", "map_g1.5", "map_g2", "map_g3", "global"], "support_shuffle": true,
+               "against": ["B1-sent", "PGA-self"]}
+ }
+}

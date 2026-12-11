@@ -1,0 +1,43 @@
+{
+ "arms": {
+  "S-rho-raw": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "scene": {
+    "fusion": "rho"
+   },
+   "against": [
+    "Z-core"
+   ]
+  },
+  "S-rho": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "scene": {
+    "fusion": "rho",
+    "rank": 16
+   },
+   "against": [
+    "Z-core",
+    "S-rho-raw"
+   ]
+  },
+  "S-lin": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "scene": {
+    "fusion": "linear",
+    "rank": 16
+   },
+   "against": [
+    "Z-core"
+   ]
+  }
+ }
+}

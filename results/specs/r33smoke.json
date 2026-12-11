@@ -1,0 +1,40 @@
+{
+ "arms": {
+  "smoke-U": {
+   "steps": 20,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "match": {
+    "rank": 16
+   },
+   "probes": false,
+   "against": []
+  },
+  "smoke-S": {
+   "steps": 20,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "scene": {
+    "fusion": "gate",
+    "rank": 16,
+    "shuffle": true
+   },
+   "probes": false,
+   "against": []
+  },
+  "smoke-R": {
+   "steps": 20,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "scene": {
+    "fusion": "rho",
+    "rank": 16
+   },
+   "probes": false,
+   "against": []
+  }
+ }
+}

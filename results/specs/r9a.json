@@ -1,0 +1,38 @@
+{
+ "arms": {
+  "C-core-lr1e-5": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 1e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "C-core"
+   ]
+  },
+  "C-gs-r16-lr1e-5-s7": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 1e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "image_extra": [
+    "gs"
+   ],
+   "grank": 16,
+   "seed": 7,
+   "against": [
+    "C-core",
+    "C-core-lr1e-5"
+   ]
+  }
+ }
+}

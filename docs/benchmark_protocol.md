@@ -41,15 +41,19 @@ and macro-case Full-mAP with fixed calibration. Test evaluates the selected
 model and scoring settings. `selected.yaml` binds them to the checkpoint and
 validation fingerprints.
 
-For new trials after the current RCR-C0002 round, Full-mAP and macro-case
-Full-mAP govern model selection. Report identity metrics as diagnostics and
-flexible guardrails. Moderate identity degradation is acceptable with meaningful,
-reproducible end-to-end retrieval improvements; an identity decrease alone is not
-a rejection criterion. Keep the current round's recorded criteria unchanged.
-Scientific quality and subject-specific binding still govern interpretation.
+Full-mAP and macro-case Full-mAP govern model selection on VAL. Report identity
+metrics as diagnostics alongside end-to-end retrieval quality and subject-specific
+binding.
 Shortlist AP and Same-ID AP can diagnose mechanisms but do not replace
 complete-gallery Full-mAP and Macro-mAP for end-to-end model selection.
-Do not tune on TEST.
+Reserve TEST for the final locked evaluation. Stage 2 requires explicit
+`rerank.evaluate.allow_test=true`; building TEST evidence requires
+`evidence.allow_test=true` or that evaluation opt-in.
+Grounding TEST prediction requires `evidence.allow_test=true`, and full-TRAIN
+prediction cannot overwrite out-of-fold TRAIN membership. TEST banks are bound
+to the same coarse VAL selection as TEST retrieval. Stage-2 fitting reads only
+TRAIN split banks and their TRAIN labels. Connected album components are shared
+across grounding folds, bank partitions, TRAIN calibration and bootstrap groups.
 
 ## Reproducibility and saved runs
 

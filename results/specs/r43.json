@@ -1,0 +1,40 @@
+{
+ "arms": {
+  "Z-core-fs": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "against": [
+    "Z-core"
+   ]
+  },
+  "PCR-fs": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "pcr": {},
+   "against": [
+    "Z-core-fs",
+    "PCR-noperson"
+   ]
+  },
+  "PCR-shuf": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "pcr": {
+    "shuffle": true
+   },
+   "against": [
+    "Z-core-fs",
+    "PCR-fs"
+   ]
+  }
+ }
+}

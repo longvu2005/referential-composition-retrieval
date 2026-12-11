@@ -1,0 +1,69 @@
+{
+ "arms": {
+  "C-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "LX-rank16-lr3e-5"
+   ]
+  },
+  "C-as": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "as",
+    "ad",
+    "body",
+    "head"
+   ],
+   "against": [
+    "LX-rank16-lr3e-5",
+    "C-core"
+   ]
+  },
+  "C-as0": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "as",
+    "ad",
+    "body",
+    "head"
+   ],
+   "assign_iters": 0,
+   "against": [
+    "C-as",
+    "C-core"
+   ]
+  },
+  "C-pool": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pool": "assign",
+   "against": [
+    "C-as",
+    "C-core"
+   ]
+  }
+ }
+}

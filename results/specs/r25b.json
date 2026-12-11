@@ -1,0 +1,31 @@
+{
+ "arms": {
+  "TPA-joint": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "tpa": {
+    "rank": 48,
+    "ground": 1.0
+   },
+   "against": [
+    "B-sgts"
+   ]
+  },
+  "TPA-transfer": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "tpa": {
+    "rank": 48,
+    "ground": 1.0,
+    "ranking_grad": false
+   },
+   "against": [
+    "B-sgts"
+   ]
+  }
+ }
+}

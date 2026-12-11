@@ -1,0 +1,57 @@
+{
+ "arms": {
+  "U-cos16": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "match": {
+    "rank": 16
+   },
+   "against": [
+    "Z-core"
+   ]
+  },
+  "U-cos48": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "match": {
+    "rank": 48
+   },
+   "against": [
+    "Z-core",
+    "U-cos16"
+   ]
+  },
+  "S-gate": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "scene": {
+    "fusion": "gate",
+    "rank": 16
+   },
+   "against": [
+    "Z-core"
+   ]
+  },
+  "S-gate-shuf": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "scene": {
+    "fusion": "gate",
+    "rank": 16,
+    "shuffle": true
+   },
+   "against": [
+    "Z-core",
+    "S-gate"
+   ]
+  }
+ }
+}

@@ -1,0 +1,847 @@
+{
+  "train_queries": 4893,
+  "steps": 1000,
+  "D_seeds": [
+    0,
+    21
+  ],
+  "fit_seed": 0,
+  "device": "cuda",
+  "torch": "2.14.1+cu130",
+  "arms": {
+    "S_D": {
+      "all": {
+        "shortlist_full_ap": 58.767,
+        "shortlist_same_id_ap": 70.68,
+        "full_r1": 51.737,
+        "id_r1": 78.633
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": 57.77,
+        "shortlist_same_id_ap": 69.76,
+        "full_r1": 51.184,
+        "id_r1": 78.384
+      },
+      "GROUP": {
+        "shortlist_full_ap": 62.911,
+        "shortlist_same_id_ap": 75.152,
+        "full_r1": 55.743,
+        "id_r1": 80.068
+      },
+      "DUAL": {
+        "shortlist_full_ap": 61.044,
+        "shortlist_same_id_ap": 71.691,
+        "full_r1": 52.411,
+        "id_r1": 79.822
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": 60.579,
+        "shortlist_same_id_ap": 72.655,
+        "full_r1": 51.613,
+        "id_r1": 78.172
+      }
+    },
+    "base": {
+      "all": {
+        "shortlist_full_ap": 67.765,
+        "shortlist_same_id_ap": 78.48,
+        "full_r1": 62.15,
+        "id_r1": 81.279
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": 68.016,
+        "shortlist_same_id_ap": 78.819,
+        "full_r1": 62.939,
+        "id_r1": 81.24
+      },
+      "GROUP": {
+        "shortlist_full_ap": 69.396,
+        "shortlist_same_id_ap": 81.976,
+        "full_r1": 63.288,
+        "id_r1": 79.617
+      },
+      "DUAL": {
+        "shortlist_full_ap": 69.625,
+        "shortlist_same_id_ap": 78.143,
+        "full_r1": 62.563,
+        "id_r1": 84.645
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": 62.689,
+        "shortlist_same_id_ap": 72.808,
+        "full_r1": 54.624,
+        "id_r1": 80.323
+      }
+    },
+    "balanced": {
+      "all": {
+        "shortlist_full_ap": 64.236,
+        "shortlist_same_id_ap": 82.002,
+        "full_r1": 58.492,
+        "id_r1": 70.867
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": 65.876,
+        "shortlist_same_id_ap": 82.107,
+        "full_r1": 61.114,
+        "id_r1": 73.969
+      },
+      "GROUP": {
+        "shortlist_full_ap": 62.034,
+        "shortlist_same_id_ap": 87.191,
+        "full_r1": 54.054,
+        "id_r1": 60.811
+      },
+      "DUAL": {
+        "shortlist_full_ap": 65.483,
+        "shortlist_same_id_ap": 81.651,
+        "full_r1": 57.487,
+        "id_r1": 70.431
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": 52.616,
+        "shortlist_same_id_ap": 76.539,
+        "full_r1": 43.333,
+        "id_r1": 56.882
+      }
+    },
+    "a4": {
+      "all": {
+        "shortlist_full_ap": 67.99,
+        "shortlist_same_id_ap": 78.586,
+        "full_r1": 62.477,
+        "id_r1": 81.76
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": 67.9,
+        "shortlist_same_id_ap": 78.664,
+        "full_r1": 62.813,
+        "id_r1": 81.448
+      },
+      "GROUP": {
+        "shortlist_full_ap": 69.17,
+        "shortlist_same_id_ap": 81.77,
+        "full_r1": 62.95,
+        "id_r1": 80.293
+      },
+      "DUAL": {
+        "shortlist_full_ap": 72.082,
+        "shortlist_same_id_ap": 79.596,
+        "full_r1": 65.99,
+        "id_r1": 86.929
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": 64.095,
+        "shortlist_same_id_ap": 74.083,
+        "full_r1": 56.452,
+        "id_r1": 81.183
+      }
+    },
+    "a4_and_balanced": {
+      "all": {
+        "shortlist_full_ap": 64.537,
+        "shortlist_same_id_ap": 82.178,
+        "full_r1": 58.89,
+        "id_r1": 71.163
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": 65.781,
+        "shortlist_same_id_ap": 81.991,
+        "full_r1": 60.933,
+        "id_r1": 73.858
+      },
+      "GROUP": {
+        "shortlist_full_ap": 61.289,
+        "shortlist_same_id_ap": 87.083,
+        "full_r1": 52.815,
+        "id_r1": 60.023
+      },
+      "DUAL": {
+        "shortlist_full_ap": 68.83,
+        "shortlist_same_id_ap": 83.484,
+        "full_r1": 62.437,
+        "id_r1": 73.604
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": 54.399,
+        "shortlist_same_id_ap": 77.831,
+        "full_r1": 45.914,
+        "id_r1": 58.925
+      }
+    }
+  },
+  "paired_pp": {
+    "balanced - base": {
+      "all": {
+        "shortlist_full_ap": [
+          -3.529,
+          -4.886,
+          -2.493
+        ],
+        "shortlist_same_id_ap": [
+          3.522,
+          2.902,
+          4.23
+        ],
+        "full_r1": [
+          -3.658,
+          -5.279,
+          -2.401
+        ],
+        "id_r1": [
+          -10.413,
+          -12.689,
+          -8.618
+        ]
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": [
+          -2.14,
+          -3.221,
+          -1.282
+        ],
+        "shortlist_same_id_ap": [
+          3.287,
+          2.712,
+          3.961
+        ],
+        "full_r1": [
+          -1.825,
+          -3.167,
+          -0.715
+        ],
+        "id_r1": [
+          -7.27,
+          -9.172,
+          -5.756
+        ]
+      },
+      "GROUP": {
+        "shortlist_full_ap": [
+          -7.361,
+          -12.273,
+          -3.122
+        ],
+        "shortlist_same_id_ap": [
+          5.216,
+          2.874,
+          8.408
+        ],
+        "full_r1": [
+          -9.234,
+          -15.199,
+          -4.04
+        ],
+        "id_r1": [
+          -18.806,
+          -24.834,
+          -13.797
+        ]
+      },
+      "DUAL": {
+        "shortlist_full_ap": [
+          -4.142,
+          -6.759,
+          -2.014
+        ],
+        "shortlist_same_id_ap": [
+          3.507,
+          2.07,
+          5.284
+        ],
+        "full_r1": [
+          -5.076,
+          -9.023,
+          -1.654
+        ],
+        "id_r1": [
+          -14.213,
+          -18.538,
+          -10.559
+        ]
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": [
+          -10.073,
+          -14.493,
+          -6.285
+        ],
+        "shortlist_same_id_ap": [
+          3.731,
+          1.985,
+          5.282
+        ],
+        "full_r1": [
+          -11.29,
+          -16.272,
+          -7.0
+        ],
+        "id_r1": [
+          -23.441,
+          -28.499,
+          -18.975
+        ]
+      }
+    },
+    "a4 - base": {
+      "all": {
+        "shortlist_full_ap": [
+          0.225,
+          0.04,
+          0.418
+        ],
+        "shortlist_same_id_ap": [
+          0.105,
+          -0.078,
+          0.29
+        ],
+        "full_r1": [
+          0.327,
+          -0.022,
+          0.67
+        ],
+        "id_r1": [
+          0.48,
+          0.171,
+          0.822
+        ]
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": [
+          -0.117,
+          -0.234,
+          -0.01
+        ],
+        "shortlist_same_id_ap": [
+          -0.155,
+          -0.277,
+          -0.046
+        ],
+        "full_r1": [
+          -0.125,
+          -0.387,
+          0.124
+        ],
+        "id_r1": [
+          0.209,
+          -0.048,
+          0.462
+        ]
+      },
+      "GROUP": {
+        "shortlist_full_ap": [
+          -0.226,
+          -0.678,
+          0.188
+        ],
+        "shortlist_same_id_ap": [
+          -0.206,
+          -0.522,
+          0.133
+        ],
+        "full_r1": [
+          -0.338,
+          -1.559,
+          0.841
+        ],
+        "id_r1": [
+          0.676,
+          -0.443,
+          1.986
+        ]
+      },
+      "DUAL": {
+        "shortlist_full_ap": [
+          2.457,
+          1.297,
+          3.729
+        ],
+        "shortlist_same_id_ap": [
+          1.452,
+          0.347,
+          2.76
+        ],
+        "full_r1": [
+          3.426,
+          1.433,
+          5.672
+        ],
+        "id_r1": [
+          2.284,
+          0.781,
+          3.981
+        ]
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": [
+          1.407,
+          -0.077,
+          2.763
+        ],
+        "shortlist_same_id_ap": [
+          1.274,
+          0.077,
+          2.329
+        ],
+        "full_r1": [
+          1.828,
+          -0.78,
+          4.11
+        ],
+        "id_r1": [
+          0.86,
+          -1.157,
+          2.659
+        ]
+      }
+    },
+    "a4_and_balanced - base": {
+      "all": {
+        "shortlist_full_ap": [
+          -3.228,
+          -4.545,
+          -2.202
+        ],
+        "shortlist_same_id_ap": [
+          3.698,
+          3.026,
+          4.457
+        ],
+        "full_r1": [
+          -3.26,
+          -4.845,
+          -2.015
+        ],
+        "id_r1": [
+          -10.116,
+          -12.296,
+          -8.416
+        ]
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": [
+          -2.235,
+          -3.301,
+          -1.387
+        ],
+        "shortlist_same_id_ap": [
+          3.172,
+          2.589,
+          3.847
+        ],
+        "full_r1": [
+          -2.006,
+          -3.335,
+          -0.896
+        ],
+        "id_r1": [
+          -7.382,
+          -9.217,
+          -5.904
+        ]
+      },
+      "GROUP": {
+        "shortlist_full_ap": [
+          -8.107,
+          -13.077,
+          -3.866
+        ],
+        "shortlist_same_id_ap": [
+          5.107,
+          2.791,
+          8.227
+        ],
+        "full_r1": [
+          -10.473,
+          -16.528,
+          -5.187
+        ],
+        "id_r1": [
+          -19.595,
+          -25.772,
+          -14.673
+        ]
+      },
+      "DUAL": {
+        "shortlist_full_ap": [
+          -0.795,
+          -3.958,
+          1.933
+        ],
+        "shortlist_same_id_ap": [
+          5.341,
+          3.288,
+          7.644
+        ],
+        "full_r1": [
+          -0.127,
+          -4.587,
+          3.78
+        ],
+        "id_r1": [
+          -11.041,
+          -15.506,
+          -7.11
+        ]
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": [
+          -8.29,
+          -12.931,
+          -3.657
+        ],
+        "shortlist_same_id_ap": [
+          5.023,
+          2.936,
+          6.887
+        ],
+        "full_r1": [
+          -8.71,
+          -13.876,
+          -3.938
+        ],
+        "id_r1": [
+          -21.398,
+          -26.965,
+          -16.245
+        ]
+      }
+    },
+    "a4_and_balanced - a4": {
+      "all": {
+        "shortlist_full_ap": [
+          -3.453,
+          -4.794,
+          -2.423
+        ],
+        "shortlist_same_id_ap": [
+          3.592,
+          2.917,
+          4.335
+        ],
+        "full_r1": [
+          -3.587,
+          -5.184,
+          -2.33
+        ],
+        "id_r1": [
+          -10.597,
+          -12.921,
+          -8.785
+        ]
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": [
+          -2.119,
+          -3.142,
+          -1.29
+        ],
+        "shortlist_same_id_ap": [
+          3.327,
+          2.705,
+          4.055
+        ],
+        "full_r1": [
+          -1.88,
+          -3.157,
+          -0.784
+        ],
+        "id_r1": [
+          -7.591,
+          -9.44,
+          -6.122
+        ]
+      },
+      "GROUP": {
+        "shortlist_full_ap": [
+          -7.881,
+          -12.898,
+          -3.598
+        ],
+        "shortlist_same_id_ap": [
+          5.313,
+          2.914,
+          8.496
+        ],
+        "full_r1": [
+          -10.135,
+          -16.42,
+          -4.799
+        ],
+        "id_r1": [
+          -20.27,
+          -26.951,
+          -15.034
+        ]
+      },
+      "DUAL": {
+        "shortlist_full_ap": [
+          -3.252,
+          -6.392,
+          -0.689
+        ],
+        "shortlist_same_id_ap": [
+          3.889,
+          2.115,
+          5.614
+        ],
+        "full_r1": [
+          -3.553,
+          -8.171,
+          0.278
+        ],
+        "id_r1": [
+          -13.325,
+          -17.847,
+          -9.39
+        ]
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": [
+          -9.697,
+          -14.28,
+          -5.298
+        ],
+        "shortlist_same_id_ap": [
+          3.748,
+          1.798,
+          5.479
+        ],
+        "full_r1": [
+          -10.538,
+          -15.617,
+          -5.936
+        ],
+        "id_r1": [
+          -22.258,
+          -27.968,
+          -17.208
+        ]
+      }
+    },
+    "a4_and_balanced - balanced": {
+      "all": {
+        "shortlist_full_ap": [
+          0.301,
+          0.081,
+          0.524
+        ],
+        "shortlist_same_id_ap": [
+          0.176,
+          0.005,
+          0.35
+        ],
+        "full_r1": [
+          0.399,
+          -0.02,
+          0.809
+        ],
+        "id_r1": [
+          0.296,
+          -0.142,
+          0.75
+        ]
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": [
+          -0.095,
+          -0.262,
+          0.08
+        ],
+        "shortlist_same_id_ap": [
+          -0.116,
+          -0.216,
+          -0.012
+        ],
+        "full_r1": [
+          -0.181,
+          -0.526,
+          0.185
+        ],
+        "id_r1": [
+          -0.111,
+          -0.448,
+          0.248
+        ]
+      },
+      "GROUP": {
+        "shortlist_full_ap": [
+          -0.745,
+          -1.211,
+          -0.288
+        ],
+        "shortlist_same_id_ap": [
+          -0.109,
+          -0.331,
+          0.068
+        ],
+        "full_r1": [
+          -1.239,
+          -2.12,
+          -0.481
+        ],
+        "id_r1": [
+          -0.788,
+          -1.875,
+          0.179
+        ]
+      },
+      "DUAL": {
+        "shortlist_full_ap": [
+          3.347,
+          1.826,
+          4.713
+        ],
+        "shortlist_same_id_ap": [
+          1.833,
+          0.696,
+          2.878
+        ],
+        "full_r1": [
+          4.949,
+          2.368,
+          7.244
+        ],
+        "id_r1": [
+          3.173,
+          0.802,
+          5.492
+        ]
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": [
+          1.783,
+          -0.092,
+          3.593
+        ],
+        "shortlist_same_id_ap": [
+          1.292,
+          0.025,
+          2.507
+        ],
+        "full_r1": [
+          2.581,
+          0.0,
+          5.008
+        ],
+        "id_r1": [
+          2.043,
+          -1.14,
+          4.94
+        ]
+      }
+    },
+    "factorial interaction": {
+      "all": {
+        "shortlist_full_ap": [
+          0.076,
+          -0.152,
+          0.303
+        ],
+        "shortlist_same_id_ap": [
+          0.07,
+          -0.128,
+          0.28
+        ],
+        "full_r1": [
+          0.072,
+          -0.385,
+          0.518
+        ],
+        "id_r1": [
+          -0.184,
+          -0.661,
+          0.276
+        ]
+      },
+      "INDIVIDUAL": {
+        "shortlist_full_ap": [
+          0.021,
+          -0.175,
+          0.241
+        ],
+        "shortlist_same_id_ap": [
+          0.04,
+          -0.103,
+          0.19
+        ],
+        "full_r1": [
+          -0.056,
+          -0.464,
+          0.391
+        ],
+        "id_r1": [
+          -0.32,
+          -0.734,
+          0.139
+        ]
+      },
+      "GROUP": {
+        "shortlist_full_ap": [
+          -0.519,
+          -1.004,
+          -0.034
+        ],
+        "shortlist_same_id_ap": [
+          0.097,
+          -0.232,
+          0.403
+        ],
+        "full_r1": [
+          -0.901,
+          -2.308,
+          0.484
+        ],
+        "id_r1": [
+          -1.464,
+          -3.016,
+          -0.172
+        ]
+      },
+      "DUAL": {
+        "shortlist_full_ap": [
+          0.891,
+          -0.702,
+          2.266
+        ],
+        "shortlist_same_id_ap": [
+          0.381,
+          -0.856,
+          1.472
+        ],
+        "full_r1": [
+          1.523,
+          -1.899,
+          4.507
+        ],
+        "id_r1": [
+          0.888,
+          -2.066,
+          3.764
+        ]
+      },
+      "RELATIONAL": {
+        "shortlist_full_ap": [
+          0.376,
+          -1.321,
+          2.127
+        ],
+        "shortlist_same_id_ap": [
+          0.017,
+          -1.014,
+          1.087
+        ],
+        "full_r1": [
+          0.753,
+          -2.0,
+          3.614
+        ],
+        "id_r1": [
+          1.183,
+          -2.0,
+          4.054
+        ]
+      }
+    }
+  }
+}

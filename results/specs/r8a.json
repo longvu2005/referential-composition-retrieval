@@ -1,0 +1,40 @@
+{
+ "arms": {
+  "C-gs": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "image_extra": [
+    "gs"
+   ],
+   "against": [
+    "C-core"
+   ]
+  },
+  "C-gs-r16": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "image_extra": [
+    "gs"
+   ],
+   "grank": 16,
+   "against": [
+    "C-core",
+    "C-gs"
+   ]
+  }
+ }
+}

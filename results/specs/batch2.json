@@ -1,0 +1,8 @@
+{"arms": {
+ "native": {"steps": 1000, "columns": ["id", "body", "head", "nb", "nh"], "against": ["e010"]},
+ "idparts+native": {"steps": 1000, "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh"], "against": ["e010", "idparts"]},
+ "geo8": {"steps": 1000, "geo": 8, "against": ["e010"]},
+ "geo8-order": {"steps": 1000, "geo": 8, "geo_inputs": [0, 1, 2, 3, 4, 5], "against": ["e010"]},
+ "low+idparts+native": {"steps": 1000, "low": true, "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh"], "against": ["e010", "low"]},
+ "list-loss": {"steps": 1000, "loss": "list", "against": ["e010"]}
+}}

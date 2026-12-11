@@ -1,0 +1,7 @@
+{"arms": {
+ "e010": {"steps": 1000, "against": ["@rcr-sigir-e017b/e010"]},
+ "L": {"steps": 1000, "loss": "list", "against": ["e010", "@rcr-sigir-e017b/L"]},
+ "L-rv": {"steps": 1000, "loss": "list", "columns": ["id", "body", "head", "rv"], "against": ["L"]},
+ "L-idn-qe-rv": {"steps": 1000, "loss": "list", "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh", "q1", "q2", "q3", "q4", "c1", "c2", "c3", "c4", "rv"], "against": ["L", "L-rv", "@rcr-sigir-e017/L-idn-qe-rv"], "scores": true},
+ "L-idn-qe-rv-mw-high": {"steps": 1000, "loss": "list", "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh", "q1", "q2", "q3", "q4", "c1", "c2", "c3", "c4", "rv", "mw"], "high": true, "against": ["L", "L-idn-qe-rv"]}
+}}

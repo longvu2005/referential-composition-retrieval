@@ -1,0 +1,13 @@
+{
+ "arms": {
+  "smoke-B": {
+   "steps": 20,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "bii": {},
+   "probes": false,
+   "against": []
+  }
+ }
+}

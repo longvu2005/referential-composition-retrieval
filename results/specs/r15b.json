@@ -1,0 +1,29 @@
+{
+ "arms": {
+  "A-cap": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "cap": {
+    "refs": 4,
+    "people": 8
+   },
+   "against": []
+  },
+  "A-cap-gu": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "cap": {
+    "refs": 4,
+    "people": 8
+   },
+   "centre": "query",
+   "against": [
+    "A-cap"
+   ]
+  }
+ }
+}

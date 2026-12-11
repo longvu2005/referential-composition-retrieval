@@ -1,0 +1,91 @@
+{
+ "options": {
+  "count": true,
+  "geometry": false,
+  "bilinear": true
+ },
+ "tag": "E047-nogeo",
+ "unsplit": 0,
+ "membership": {
+  "ALL": {
+   "exact": 0.7985,
+   "precision": 0.8398,
+   "recall": 0.8286,
+   "role_swap": 0.0076,
+   "empty": 0.0,
+   "n": 5375
+  },
+  "DUAL | size 1": {
+   "exact": 0.826,
+   "precision": 0.8274,
+   "recall": 0.8301,
+   "role_swap": 0.0318,
+   "empty": 0.0,
+   "n": 724
+  },
+  "DUAL | size 2-3": {
+   "exact": 0.25,
+   "precision": 1.0,
+   "recall": 0.5833,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 4
+  },
+  "GROUP | size 1": {
+   "exact": 0.4,
+   "precision": 0.6,
+   "recall": 0.8,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 20
+  },
+  "GROUP | size 2-3": {
+   "exact": 0.4037,
+   "precision": 0.8432,
+   "recall": 0.6684,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 374
+  },
+  "GROUP | size 4+": {
+   "exact": 0.1463,
+   "precision": 0.8813,
+   "recall": 0.4984,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 41
+  },
+  "INDIVIDUAL | size 1": {
+   "exact": 0.8374,
+   "precision": 0.8411,
+   "recall": 0.8458,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 3340
+  },
+  "RELATIONAL | size 1": {
+   "exact": 0.8461,
+   "precision": 0.8486,
+   "recall": 0.8519,
+   "role_swap": 0.0197,
+   "empty": 0.0,
+   "n": 864
+  },
+  "RELATIONAL | size 2-3": {
+   "exact": 0.0,
+   "precision": 0.5714,
+   "recall": 0.3571,
+   "role_swap": 0.1429,
+   "empty": 0.0,
+   "n": 7
+  },
+  "RELATIONAL | size 4+": {
+   "exact": 0.0,
+   "precision": 1.0,
+   "recall": 0.25,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 1
+  }
+ }
+}

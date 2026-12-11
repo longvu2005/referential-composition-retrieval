@@ -1,0 +1,237 @@
+{
+ "options": {
+  "contrast": true,
+  "token": true,
+  "context": true,
+  "setcount": false,
+  "shuffle": false,
+  "unit_tokens": true,
+  "cosine_match": true
+ },
+ "membership": {
+  "ALL": {
+   "exact": 0.8311,
+   "precision": 0.8767,
+   "recall": 0.86,
+   "role_swap": 0.0071,
+   "empty": 0.0,
+   "n": 5375
+  },
+  "DUAL | size 1": {
+   "exact": 0.8771,
+   "precision": 0.8778,
+   "recall": 0.8785,
+   "role_swap": 0.0249,
+   "empty": 0.0,
+   "n": 724
+  },
+  "DUAL | size 2-3": {
+   "exact": 0.0,
+   "precision": 0.75,
+   "recall": 0.3333,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 4
+  },
+  "GROUP | size 1": {
+   "exact": 0.3,
+   "precision": 0.45,
+   "recall": 0.6,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 20
+  },
+  "GROUP | size 2-3": {
+   "exact": 0.377,
+   "precision": 0.877,
+   "recall": 0.6511,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 374
+  },
+  "GROUP | size 4+": {
+   "exact": 0.0244,
+   "precision": 0.8764,
+   "recall": 0.4301,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 41
+  },
+  "INDIVIDUAL | size 1": {
+   "exact": 0.8751,
+   "precision": 0.8787,
+   "recall": 0.8826,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 3340
+  },
+  "RELATIONAL | size 1": {
+   "exact": 0.8796,
+   "precision": 0.8802,
+   "recall": 0.8808,
+   "role_swap": 0.0231,
+   "empty": 0.0,
+   "n": 864
+  },
+  "RELATIONAL | size 2-3": {
+   "exact": 0.1429,
+   "precision": 0.6429,
+   "recall": 0.4286,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 7
+  },
+  "RELATIONAL | size 4+": {
+   "exact": 0.0,
+   "precision": 1.0,
+   "recall": 0.25,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 1
+  },
+  "fit albums | ALL": {
+   "exact": 0.8285,
+   "precision": 0.8761,
+   "recall": 0.859,
+   "role_swap": 0.0067,
+   "empty": 0.0,
+   "n": 4327
+  },
+  "fit albums | DUAL\u00b71": {
+   "exact": 0.8826,
+   "precision": 0.8835,
+   "recall": 0.8843,
+   "role_swap": 0.0231,
+   "empty": 0.0,
+   "n": 605
+  },
+  "fit albums | DUAL\u00b72-3": {
+   "exact": 0.0,
+   "precision": 0.6667,
+   "recall": 0.2778,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 3
+  },
+  "fit albums | GROUP\u00b71": {
+   "exact": 0.3333,
+   "precision": 0.5,
+   "recall": 0.6667,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 15
+  },
+  "fit albums | GROUP\u00b72-3": {
+   "exact": 0.3851,
+   "precision": 0.87,
+   "recall": 0.6505,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 309
+  },
+  "fit albums | GROUP\u00b74+": {
+   "exact": 0.025,
+   "precision": 0.8983,
+   "recall": 0.4409,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 40
+  },
+  "fit albums | INDIVIDUAL\u00b71": {
+   "exact": 0.8737,
+   "precision": 0.8778,
+   "recall": 0.8824,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 2669
+  },
+  "fit albums | RELATIONAL\u00b71": {
+   "exact": 0.8746,
+   "precision": 0.8754,
+   "recall": 0.8761,
+   "role_swap": 0.0221,
+   "empty": 0.0,
+   "n": 678
+  },
+  "fit albums | RELATIONAL\u00b72-3": {
+   "exact": 0.1429,
+   "precision": 0.6429,
+   "recall": 0.4286,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 7
+  },
+  "fit albums | RELATIONAL\u00b74+": {
+   "exact": 0.0,
+   "precision": 1.0,
+   "recall": 0.25,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 1
+  },
+  "held-out albums | ALL": {
+   "exact": 0.8416,
+   "precision": 0.8795,
+   "recall": 0.8645,
+   "role_swap": 0.0086,
+   "empty": 0.0,
+   "n": 1048
+  },
+  "held-out albums | DUAL\u00b71": {
+   "exact": 0.8487,
+   "precision": 0.8487,
+   "recall": 0.8487,
+   "role_swap": 0.0336,
+   "empty": 0.0,
+   "n": 119
+  },
+  "held-out albums | DUAL\u00b72-3": {
+   "exact": 0.0,
+   "precision": 1.0,
+   "recall": 0.5,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 1
+  },
+  "held-out albums | GROUP\u00b71": {
+   "exact": 0.2,
+   "precision": 0.3,
+   "recall": 0.4,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 5
+  },
+  "held-out albums | GROUP\u00b72-3": {
+   "exact": 0.3385,
+   "precision": 0.9103,
+   "recall": 0.6538,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 65
+  },
+  "held-out albums | GROUP\u00b74+": {
+   "exact": 0.0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 1
+  },
+  "held-out albums | INDIVIDUAL\u00b71": {
+   "exact": 0.8808,
+   "precision": 0.8823,
+   "recall": 0.8838,
+   "role_swap": 0.0,
+   "empty": 0.0,
+   "n": 671
+  },
+  "held-out albums | RELATIONAL\u00b71": {
+   "exact": 0.8978,
+   "precision": 0.8978,
+   "recall": 0.8978,
+   "role_swap": 0.0269,
+   "empty": 0.0,
+   "n": 186
+  }
+ }
+}

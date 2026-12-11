@@ -1,0 +1,52 @@
+{
+ "arms": {
+  "A8-sshuf": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "sshuf": true
+   },
+   "against": [
+    "Z-core-fs",
+    "A8"
+   ]
+  },
+  "A8-noperson": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "noperson": true
+   },
+   "against": [
+    "Z-core-fs",
+    "A8"
+   ]
+  },
+  "A8-noself": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "noself": true
+   },
+   "against": [
+    "Z-core-fs",
+    "A8"
+   ]
+  }
+ }
+}

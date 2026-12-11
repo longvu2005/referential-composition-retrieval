@@ -1,0 +1,434 @@
+{
+ "full": {
+  "fit | DUAL+REL": [
+   0.9232,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.9645,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.9595,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.9062,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.7926,
+   188
+  ],
+  "fit | GROUP": [
+   0.8,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.8827,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.9065,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   1.0,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.9587,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.8493,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.74,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.8674,
+   671
+  ]
+ },
+ "no cue": {
+  "fit | DUAL+REL": [
+   0.9141,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.9699,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.9429,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.8827,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.7979,
+   188
+  ],
+  "fit | GROUP": [
+   0.8,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.8715,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.8935,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   1.0,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.9008,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.8767,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.76,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.8554,
+   671
+  ]
+ },
+ "no MLP calibration": {
+  "fit | DUAL+REL": [
+   0.9255,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.9645,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.9571,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.9208,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.7872,
+   188
+  ],
+  "fit | GROUP": [
+   0.8,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.8913,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.8968,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   0.9697,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.9587,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.8493,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.72,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.8718,
+   671
+  ]
+ },
+ "no bilinear": {
+  "fit | DUAL+REL": [
+   0.8631,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.9508,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.9024,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.8416,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.6436,
+   188
+  ],
+  "fit | GROUP": [
+   0.4,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.8254,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.8355,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   0.8636,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.9174,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.8356,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.6,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.8212,
+   671
+  ]
+ },
+ "full prompt only": {
+  "fit | DUAL+REL": [
+   0.9194,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.9645,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.9548,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.9032,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.7819,
+   188
+  ],
+  "fit | GROUP": [
+   0.8,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.8831,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.9,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   1.0,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.9587,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.8356,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.72,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.8674,
+   671
+  ]
+ },
+ "no cue, no MLP": {
+  "fit | DUAL+REL": [
+   0.9148,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.9699,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.9429,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.8944,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.7819,
+   188
+  ],
+  "fit | GROUP": [
+   0.8,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.8764,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.8839,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   0.9697,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.9091,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.863,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.74,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.8539,
+   671
+  ]
+ },
+ "base (cos + cue)": {
+  "fit | DUAL+REL": [
+   0.8228,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.8989,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.8595,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.8123,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.6117,
+   188
+  ],
+  "fit | GROUP": [
+   0.4,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.8029,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.7935,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   0.8333,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.8512,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.8082,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.58,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.7869,
+   671
+  ]
+ },
+ "cosine only": {
+  "fit | DUAL+REL": [
+   0.8038,
+   1315
+  ],
+  "fit | DUAL+REL | people 2": [
+   0.8825,
+   366
+  ],
+  "fit | DUAL+REL | people 3-4": [
+   0.8238,
+   420
+  ],
+  "fit | DUAL+REL | people 5-8": [
+   0.7918,
+   341
+  ],
+  "fit | DUAL+REL | people 9+": [
+   0.6277,
+   188
+  ],
+  "fit | GROUP": [
+   0.4,
+   5
+  ],
+  "fit | INDIVIDUAL": [
+   0.7797,
+   2669
+  ],
+  "held-out | DUAL+REL": [
+   0.7581,
+   310
+  ],
+  "held-out | DUAL+REL | people 2": [
+   0.803,
+   66
+  ],
+  "held-out | DUAL+REL | people 3-4": [
+   0.7769,
+   121
+  ],
+  "held-out | DUAL+REL | people 5-8": [
+   0.7945,
+   73
+  ],
+  "held-out | DUAL+REL | people 9+": [
+   0.6,
+   50
+  ],
+  "held-out | INDIVIDUAL": [
+   0.769,
+   671
+  ]
+ }
+}

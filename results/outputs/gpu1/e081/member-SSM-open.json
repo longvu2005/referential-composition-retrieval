@@ -1,0 +1,46 @@
+{
+ "params": {
+  "mb_a": 11.56,
+  "mb_c": 1.46,
+  "mb_v3": 3.03,
+  "mb_beta": 3.599
+ },
+ "L norm": 1.2614,
+ "o norm": 1.8024,
+ "INDIVIDUAL": {
+  "columns kept": 3.71,
+  "v3 columns": 1.01,
+  "weight share off v3": 0.233,
+  "p v3 members": 0.808,
+  "weight share on gold (usable)": 0.715,
+  "gold recovered off v3 (p>0.5)": 0.0,
+  "gold missed by v3": 0.117
+ },
+ "GROUP": {
+  "columns kept": 5.15,
+  "v3 columns": 1.63,
+  "weight share off v3": 0.273,
+  "p v3 members": 0.779,
+  "weight share on gold (usable)": 0.744,
+  "gold recovered off v3 (p>0.5)": 0.0,
+  "gold missed by v3": 0.956
+ },
+ "DUAL": {
+  "columns kept": 8.44,
+  "v3 columns": 2.0,
+  "weight share off v3": 0.238,
+  "p v3 members": 0.774,
+  "weight share on gold (usable)": 0.704,
+  "gold recovered off v3 (p>0.5)": 0.0,
+  "gold missed by v3": 0.258
+ },
+ "RELATIONAL": {
+  "columns kept": 8.8,
+  "v3 columns": 2.0,
+  "weight share off v3": 0.246,
+  "p v3 members": 0.77,
+  "weight share on gold (usable)": 0.694,
+  "gold recovered off v3 (p>0.5)": 0.0,
+  "gold missed by v3": 0.261
+ }
+}

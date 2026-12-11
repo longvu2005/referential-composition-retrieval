@@ -1,5 +1,0 @@
-# Select a checkpoint from complete validation rankings with fixed TRAIN calibration.
-rankings:
-  - runs/proposed/selected/val/rankings.pt
-output_dir: runs/proposed-calibration
-selection_metric: checkpoint_score

@@ -1,0 +1,10 @@
+{"arms": {
+ "list-loss": {"steps": 1000, "loss": "list", "against": ["e010"]},
+ "L-low": {"steps": 1000, "loss": "list", "low": true, "against": ["list-loss"]},
+ "L-idn": {"steps": 1000, "loss": "list", "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh"], "against": ["list-loss"]},
+ "L-qe": {"steps": 1000, "loss": "list", "columns": ["id", "body", "head", "q1", "q2", "q3", "q4", "c1", "c2", "c3", "c4"], "against": ["list-loss"]},
+ "L-tau0.5": {"steps": 1000, "loss": "list", "tau": 0.5, "against": ["list-loss"]},
+ "L-tau2": {"steps": 1000, "loss": "list", "tau": 2.0, "against": ["list-loss"]},
+ "L-3000": {"steps": 3000, "loss": "list", "against": ["list-loss"]},
+ "L-rank16": {"steps": 1000, "loss": "list", "rank": 16, "against": ["list-loss"]}
+}}

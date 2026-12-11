@@ -1,0 +1,52 @@
+{
+ "arms": {
+  "BAE-identity": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_mode": "identity",
+   "against": [
+    "T-C-core"
+   ]
+  },
+  "BAE-free": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_bounded": false,
+   "against": [
+    "T-C-core"
+   ]
+  },
+  "BAE-tau0.3": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_tau": 0.3,
+   "against": [
+    "T-C-core"
+   ]
+  }
+ }
+}

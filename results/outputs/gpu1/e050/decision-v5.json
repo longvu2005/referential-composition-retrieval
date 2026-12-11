@@ -1,0 +1,37 @@
+{
+ "chosen": "E051-cab",
+ "best_micro": 0.8311,
+ "guards": {
+  "micro_heldout >= v3-0.01": [
+   0.8416,
+   0.8278,
+   true
+  ],
+  "DUAL1_heldout >= v3-0.03": [
+   0.8487,
+   0.886,
+   false
+  ],
+  "REL1_heldout >= v3-0.03": [
+   0.8978,
+   0.8678,
+   true
+  ],
+  "IND1_heldout >= v3-0.02": [
+   0.8808,
+   0.8474,
+   true
+  ],
+  "GROUP2-3 >= E040": [
+   0.377,
+   0.3877,
+   false
+  ],
+  "GROUP4+ >= E040": [
+   0.0244,
+   0.2195,
+   false
+  ]
+ },
+ "pass": false
+}

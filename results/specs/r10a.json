@@ -1,0 +1,48 @@
+{
+ "arms": {
+  "P-C-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "C-core"
+   ]
+  },
+  "CF-people": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "cf_people": 1.0,
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "CF-role-0.3": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "cf_role": 0.3,
+   "against": [
+    "P-C-core"
+   ]
+  }
+ }
+}

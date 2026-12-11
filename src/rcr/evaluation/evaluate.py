@@ -6,7 +6,6 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from statistics import fmean
 
-import numpy as np
 import torch
 
 from rcr.common.data import RCRData, required_identity_ids, split_image_ids
@@ -20,14 +19,6 @@ from rcr.evaluation.metrics import (
 RECALL_KS = (1, 5, 10)
 
 
-def candidate_cutoffs(cfg: dict) -> list[int]:
-    """Candidate-recall cutoffs: the configured ks plus the retrieval shortlist."""
-    cutoffs = set(cfg.get("candidate_ks", (500,)))
-    if "top_m" in cfg.get("retrieval", {}):
-        cutoffs.add(cfg["retrieval"]["top_m"])
-    return sorted(cutoffs)
-
-
 def selection_metrics(result: dict) -> dict[str, float]:
     """Validation criterion shared by checkpoint and shortlist selection."""
     full_map = float(result["overall"]["full_map"])
@@ -37,83 +28,6 @@ def selection_metrics(result: dict) -> dict[str, float]:
         "macro_full_map": macro,
         "checkpoint_score": 0.5 * (full_map + macro),
     }
-
-
-class TopMSelectionEvaluator:
-    """Reuse the fixed coarse tail while scoring complete-gallery validation AP.
-
-    The source artifact and labels must first pass evaluate_retrieval_output.
-    Candidate orders permute only the existing Top-M; no positive is discarded.
-    """
-
-    def __init__(self, samples: Sequence[dict], output: dict):
-        gallery = {image: index for index, image in enumerate(output["gallery_ids"])}
-        self.samples = samples
-        self.width = output["coarse_topm"].shape[1]
-        self.tails = []
-        self.denominators = []
-        masks = []
-        for sample, top, coarse in zip(
-            samples,
-            output["coarse_topm"].numpy(),
-            output["coarse_rankings"].numpy(),
-            strict=True,
-        ):
-            positives = {gallery[image] for image in sample["positive_image_ids"]}
-            self.denominators.append(len(positives))
-            positive_indices = np.fromiter(positives, dtype=np.int64)
-            masks.append(np.isin(top, positive_indices))
-            self.tails.append(
-                (
-                    np.flatnonzero(np.isin(coarse[self.width :], positive_indices))
-                    + self.width
-                    + 1
-                ).tolist()
-            )
-        self.positives = torch.from_numpy(np.stack(masks))
-        counts = self.positives.sum(1).numpy()
-        self._head_rows = self.positives.nonzero().numpy()[:, 0]
-        starts = counts.cumsum() - counts
-        self._head_slots = np.arange(len(self._head_rows)) - starts[self._head_rows]
-        self._head_hits = (self._head_slots + 1).astype(np.float64)
-        width = max(
-            int(count) + len(tail)
-            for count, tail in zip(counts, self.tails, strict=True)
-        )
-        self._precision = np.zeros((len(samples), width), dtype=np.float64)
-        for index, (count, tail) in enumerate(zip(counts, self.tails, strict=True)):
-            self._precision[index, count : count + len(tail)] = (
-                count + np.arange(1, len(tail) + 1, dtype=np.float64)
-            ) / np.asarray(tail)
-        self._denominators = np.asarray(self.denominators, dtype=np.float64)
-        self.cases = {
-            case: [i for i, row in enumerate(samples) if row["case_type"] == case]
-            for case in CASE_TYPES
-        }
-
-    def evaluate(self, order: torch.Tensor) -> dict:
-        """Use the official AP summation order for each shortlist permutation."""
-        if order.shape != self.positives.shape or order.device.type != "cpu":
-            raise ValueError("selection requires CPU orders aligned with coarse_topm")
-        positions = self.positives.gather(1, order).numpy().nonzero()[1] + 1
-        precision = self._precision.copy()
-        precision[self._head_rows, self._head_slots] = self._head_hits / positions
-        # Accumulate positives in official rank order, including the fixed tail.
-        # A separately reduced tail sum would change float64 rounding and ties.
-        aps = (
-            np.add.accumulate(precision, axis=1)[:, -1] / self._denominators
-        ).tolist()
-        return {
-            "overall": {"num_queries": len(aps), "full_map": fmean(aps)},
-            "by_case": {
-                case: {
-                    "num_queries": len(indices),
-                    "full_map": fmean(aps[index] for index in indices),
-                }
-                for case, indices in self.cases.items()
-                if indices
-            },
-        }
 
 
 def evaluate_retrieval_output(
@@ -225,6 +139,37 @@ def _identity_positive_set(sample, images_by_identity):
     return set.intersection(*pools) - {sample["query_image_id"]}
 
 
+def validate_gallery(gallery_ids):
+    """Return a unique gallery set shared by canonical and packed evaluation."""
+    gallery = set(gallery_ids)
+    if len(gallery_ids) != len(gallery):
+        raise ValueError("gallery_ids must be unique")
+    return gallery
+
+
+def validate_ranking(ranking, gallery, query_id, sample_id):
+    """Require every eligible gallery image exactly once, excluding the query."""
+    valid = gallery - {query_id}
+    if len(ranking) != len(valid) or set(ranking) != valid:
+        raise ValueError(
+            f"{sample_id}: ranking must contain the full gallery "
+            "except the query image, with each image exactly once"
+        )
+
+
+def positive_sets(sample, images_by_identity):
+    """The shared Full/Same-ID label contract for evaluation and evidence banks."""
+    full = set(sample["positive_image_ids"])
+    if not full:
+        raise ValueError(f"{sample['sample_id']}: no Full Positives")
+    same = _identity_positive_set(sample, images_by_identity)
+    if not full <= same:
+        raise ValueError(
+            f"{sample['sample_id']}: every Full Positive must also be an ID Positive"
+        )
+    return full, same
+
+
 def _mean(rows: Sequence[dict], key: str) -> float:
     return fmean(row[key] for row in rows)
 
@@ -284,9 +229,7 @@ def evaluate_rankings(
     Full Positives.
     """
 
-    gallery_set = set(gallery_ids)
-    if len(gallery_ids) != len(gallery_set):
-        raise ValueError("gallery_ids must be unique")
+    gallery_set = validate_gallery(gallery_ids)
     if any(k <= 0 for k in candidate_ks):
         raise ValueError("candidate_ks must be positive")
 
@@ -305,21 +248,8 @@ def evaluate_rankings(
         query_id = sample["query_image_id"]
         valid_gallery = gallery_set - {query_id}
         ranking = rankings[sample_id]
-        if len(ranking) != len(valid_gallery) or set(ranking) != valid_gallery:
-            raise ValueError(
-                f"{sample_id}: ranking must contain the full gallery "
-                "except the query image, with each image exactly once"
-            )
-
-        full_positives = set(sample["positive_image_ids"])
-        if not full_positives:
-            raise ValueError(f"{sample_id}: no Full Positives")
-
-        id_positives = _identity_positive_set(sample, images_by_identity)
-        if not full_positives <= id_positives:
-            raise ValueError(
-                f"{sample_id}: every Full Positive must also be an ID Positive"
-            )
+        validate_ranking(ranking, gallery_set, query_id, sample_id)
+        full_positives, id_positives = positive_sets(sample, images_by_identity)
 
         row = {
             "sample_id": sample_id,

@@ -1,0 +1,46 @@
+{
+ "locked": [
+  "F-r0",
+  "F-mean",
+  "F-noimg",
+  "F-moved"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ],
+ "arms": {
+  "F-r0": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "against": []
+  },
+  "F-mean": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "pool": "mean",
+   "against": []
+  },
+  "F-noimg": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "no_image": true,
+   "against": []
+  },
+  "F-moved": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "always_move": true,
+   "against": []
+  }
+ }
+}

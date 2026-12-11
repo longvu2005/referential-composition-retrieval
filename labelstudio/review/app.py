@@ -18,9 +18,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from rcr.common.io import image_relative_path as _image_relative_path
 from rcr.common.io import index_unique, load_jsonl, write_jsonl
-from rcr.dataset.cases import CASE_TYPES, EDITABLE_CASE_TYPES, ONE_SUBJECT_CASES
+from rcr.dataset.cases import CASE_TYPES, ONE_SUBJECT_CASES
 from rcr.dataset.review import normalize_review_assignment
 from rcr.dataset.text import validate_review_output
+
+EDITABLE_CASE_TYPES = ("INDIVIDUAL", "DUAL", "RELATIONAL")
 
 INPUT = Path("dataset/data/work/review/review_input.jsonl")
 OUTPUT = Path("dataset/data/work/review/reviewed.jsonl")

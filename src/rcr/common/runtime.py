@@ -1,9 +1,7 @@
 """Small runtime helpers shared by training and retrieval."""
 
-import hashlib
 import os
 import random
-from contextlib import contextmanager
 
 import numpy as np
 import torch
@@ -25,22 +23,6 @@ def resolve_device(cfg):
                 "or :16:8; set it before starting Python"
             )
     return device
-
-
-def derive_seed(seed: int, stream: str, index: int = 0) -> int:
-    """Map ``(run seed, named stream, index)`` to an independent 63-bit seed.
-
-    Adding an epoch to the run seed makes neighbouring seeds replay each other's
-    streams (seed 0 epoch 2 equals seed 1 epoch 1). Hashing keeps every triple
-    distinct and, unlike ``hash()``, is identical in every process.
-    """
-    digest = hashlib.sha256(f"{seed}:{stream}:{index}".encode()).digest()
-    return int.from_bytes(digest[:8], "big") >> 1
-
-
-def derived_generator(seed: int, stream: str, index: int = 0) -> torch.Generator:
-    """Return a fresh CPU generator for one named stream of a run."""
-    return torch.Generator().manual_seed(derive_seed(seed, stream, index))
 
 
 def configure_determinism(deterministic: bool = True) -> None:
@@ -90,16 +72,3 @@ def numerical_runtime(device) -> dict:
         if cuda
         else None,
     }
-
-
-@contextmanager
-def evaluating(*modules):
-    """Temporarily switch modules to eval mode and restore their state."""
-    modes = [module.training for module in modules]
-    try:
-        for module in modules:
-            module.eval()
-        yield
-    finally:
-        for module, mode in zip(modules, modes, strict=True):
-            module.train(mode)

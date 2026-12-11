@@ -1,0 +1,277 @@
+{
+ "S_D": {
+  "top_ap": 64.055,
+  "full_ap": 63.814,
+  "same_id_ap": 75.001,
+  "id_r1": 80.758,
+  "INDIVIDUAL": 64.198,
+  "GROUP": 68.051,
+  "DUAL": 60.959,
+  "RELATIONAL": 59.223,
+  "macro": 63.108
+ },
+ "arms": {
+  "Z-core-s3": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "seed": 3,
+    "against": [
+     "Z-core"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 69.59,
+    "probe_bind INDIVIDUAL": 71.29,
+    "probe_bind GROUP": 55.78,
+    "probe_bind DUAL": 77.5,
+    "probe_bind RELATIONAL": 66.8,
+    "probe_role": 62.12,
+    "probe_role DUAL": 75.69,
+    "probe_role RELATIONAL": 50.47,
+    "top_ap": 71.4,
+    "full_ap": 71.089,
+    "same_id_ap": 81.844,
+    "id_r1": 82.434,
+    "INDIVIDUAL": 71.807,
+    "GROUP": 73.573,
+    "DUAL": 72.072,
+    "RELATIONAL": 62.338,
+    "macro": 69.948,
+    "full_ap vs S_D": [
+     7.275,
+     6.208,
+     8.331
+    ],
+    "same_id_ap vs S_D": [
+     6.843,
+     5.919,
+     7.769
+    ],
+    "id_r1 vs S_D": [
+     1.676,
+     0.508,
+     2.873
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.609,
+     6.347,
+     8.895
+    ],
+    "GROUP vs S_D": [
+     5.522,
+     3.154,
+     8.111
+    ],
+    "DUAL vs S_D": [
+     11.113,
+     8.564,
+     13.573
+    ],
+    "RELATIONAL vs S_D": [
+     3.115,
+     0.963,
+     5.735
+    ],
+    "full_ap vs Z-core": [
+     0.108,
+     -0.294,
+     0.507
+    ],
+    "same_id_ap vs Z-core": [
+     0.412,
+     0.076,
+     0.735
+    ],
+    "id_r1 vs Z-core": [
+     -0.49,
+     -1.234,
+     0.245
+    ],
+    "INDIVIDUAL vs Z-core": [
+     0.071,
+     -0.365,
+     0.491
+    ],
+    "GROUP vs Z-core": [
+     -0.078,
+     -1.584,
+     1.427
+    ],
+    "DUAL vs Z-core": [
+     -0.08,
+     -1.622,
+     1.718
+    ],
+    "RELATIONAL vs Z-core": [
+     0.732,
+     -0.472,
+     1.939
+    ],
+    "probe_bind DUAL vs Z-core": [
+     -2.68,
+     -5.128,
+     -0.115
+    ],
+    "probe_bind RELATIONAL vs Z-core": [
+     0.021,
+     -3.619,
+     3.628
+    ],
+    "probe_bind INDIVIDUAL vs Z-core": [
+     3.405,
+     1.229,
+     5.667
+    ],
+    "probe_bind GROUP vs Z-core": [
+     -1.625,
+     -5.084,
+     1.523
+    ],
+    "probe_role DUAL vs Z-core": [
+     -5.0,
+     -7.696,
+     -2.36
+    ],
+    "probe_role RELATIONAL vs Z-core": [
+     -2.806,
+     -6.991,
+     1.631
+    ]
+   }
+  },
+  "Z-core-s11": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "seed": 11,
+    "against": [
+     "Z-core"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 70.88,
+    "probe_bind INDIVIDUAL": 72.68,
+    "probe_bind GROUP": 57.67,
+    "probe_bind DUAL": 77.33,
+    "probe_bind RELATIONAL": 68.13,
+    "probe_role": 63.11,
+    "probe_role DUAL": 76.73,
+    "probe_role RELATIONAL": 51.43,
+    "top_ap": 71.368,
+    "full_ap": 71.054,
+    "same_id_ap": 81.472,
+    "id_r1": 83.129,
+    "INDIVIDUAL": 71.84,
+    "GROUP": 73.519,
+    "DUAL": 71.654,
+    "RELATIONAL": 62.125,
+    "macro": 69.785,
+    "full_ap vs S_D": [
+     7.24,
+     6.176,
+     8.314
+    ],
+    "same_id_ap vs S_D": [
+     6.471,
+     5.535,
+     7.379
+    ],
+    "id_r1 vs S_D": [
+     2.371,
+     1.177,
+     3.654
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.642,
+     6.369,
+     8.959
+    ],
+    "GROUP vs S_D": [
+     5.468,
+     3.228,
+     7.826
+    ],
+    "DUAL vs S_D": [
+     10.696,
+     8.119,
+     12.971
+    ],
+    "RELATIONAL vs S_D": [
+     2.902,
+     0.877,
+     5.493
+    ],
+    "full_ap vs Z-core": [
+     0.073,
+     -0.365,
+     0.549
+    ],
+    "same_id_ap vs Z-core": [
+     0.039,
+     -0.384,
+     0.449
+    ],
+    "id_r1 vs Z-core": [
+     0.204,
+     -0.504,
+     0.973
+    ],
+    "INDIVIDUAL vs Z-core": [
+     0.104,
+     -0.389,
+     0.625
+    ],
+    "GROUP vs Z-core": [
+     -0.132,
+     -1.229,
+     1.189
+    ],
+    "DUAL vs Z-core": [
+     -0.498,
+     -1.76,
+     0.95
+    ],
+    "RELATIONAL vs Z-core": [
+     0.519,
+     -0.888,
+     1.957
+    ],
+    "probe_bind DUAL vs Z-core": [
+     -2.849,
+     -5.985,
+     0.424
+    ],
+    "probe_bind RELATIONAL vs Z-core": [
+     1.353,
+     -3.296,
+     5.49
+    ],
+    "probe_bind INDIVIDUAL vs Z-core": [
+     4.799,
+     2.884,
+     6.946
+    ],
+    "probe_bind GROUP vs Z-core": [
+     0.262,
+     -3.089,
+     3.477
+    ],
+    "probe_role DUAL vs Z-core": [
+     -3.962,
+     -6.763,
+     -0.84
+    ],
+    "probe_role RELATIONAL vs Z-core": [
+     -1.852,
+     -6.947,
+     2.843
+    ]
+   }
+  }
+ }
+}

@@ -1,0 +1,66 @@
+{
+ "arms": {
+  "S-duo": {
+   "steps": 5,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pairs": 8,
+   "against": []
+  },
+  "C-duo": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pairs": 8,
+   "against": [
+    "C-core"
+   ]
+  },
+  "C-duo-swap": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pairs": 8,
+   "pair_swap_eval": true,
+   "against": [
+    "C-duo",
+    "C-core"
+   ]
+  },
+  "C-duo-nogeo": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pairs": 8,
+   "pair_geo": false,
+   "against": [
+    "C-duo",
+    "C-core"
+   ]
+  }
+ }
+}

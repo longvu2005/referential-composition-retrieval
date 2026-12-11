@@ -1,0 +1,39 @@
+{
+ "arms": {
+  "LX-rank16-lr3e-5": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": [
+    "L-idn-qe-rv"
+   ]
+  }
+ },
+ "locked": [
+  "LX-rank16-lr3e-5"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ]
+}

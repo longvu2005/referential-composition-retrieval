@@ -1,0 +1,365 @@
+{
+ "S_D": {
+  "top_ap": 64.055,
+  "full_ap": 63.814,
+  "same_id_ap": 75.001,
+  "id_r1": 80.758,
+  "INDIVIDUAL": 64.198,
+  "GROUP": 68.051,
+  "DUAL": 60.959,
+  "RELATIONAL": 59.223,
+  "macro": 63.108
+ },
+ "arms": {
+  "SSM-open": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "fast_score": true,
+    "apsi": {
+     "grid": 8,
+     "R": 128,
+     "local": 1.0,
+     "noperson": true
+    },
+    "micro": 8,
+    "gate_lr": 0.0003,
+    "members": {
+     "mode": "soft",
+     "rank": 16,
+     "open": true
+    },
+    "against": [
+     "APSI-np-pt",
+     "SSM-noground"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 68.77,
+    "probe_bind INDIVIDUAL": 69.93,
+    "probe_bind GROUP": 57.35,
+    "probe_bind DUAL": 79.57,
+    "probe_bind RELATIONAL": 64.11,
+    "probe_role": 62.51,
+    "probe_role DUAL": 75.69,
+    "probe_role RELATIONAL": 51.21,
+    "top_ap": 72.304,
+    "full_ap": 71.951,
+    "same_id_ap": 82.093,
+    "id_r1": 83.895,
+    "INDIVIDUAL": 72.835,
+    "GROUP": 74.275,
+    "DUAL": 73.395,
+    "RELATIONAL": 61.685,
+    "macro": 70.547,
+    "full_ap vs S_D": [
+     8.137,
+     7.076,
+     9.208
+    ],
+    "same_id_ap vs S_D": [
+     7.093,
+     6.153,
+     7.99
+    ],
+    "id_r1 vs S_D": [
+     3.137,
+     1.886,
+     4.405
+    ],
+    "INDIVIDUAL vs S_D": [
+     8.637,
+     7.267,
+     10.01
+    ],
+    "GROUP vs S_D": [
+     6.224,
+     3.724,
+     9.398
+    ],
+    "DUAL vs S_D": [
+     12.437,
+     9.831,
+     14.792
+    ],
+    "RELATIONAL vs S_D": [
+     2.462,
+     0.029,
+     5.33
+    ],
+    "full_ap vs APSI-np-pt": [
+     0.167,
+     -0.218,
+     0.617
+    ],
+    "same_id_ap vs APSI-np-pt": [
+     -0.011,
+     -0.372,
+     0.365
+    ],
+    "id_r1 vs APSI-np-pt": [
+     0.49,
+     -0.075,
+     1.046
+    ],
+    "INDIVIDUAL vs APSI-np-pt": [
+     0.128,
+     -0.326,
+     0.62
+    ],
+    "GROUP vs APSI-np-pt": [
+     1.304,
+     0.092,
+     2.746
+    ],
+    "DUAL vs APSI-np-pt": [
+     0.514,
+     -0.889,
+     2.043
+    ],
+    "RELATIONAL vs APSI-np-pt": [
+     -0.915,
+     -1.992,
+     0.181
+    ],
+    "probe_bind DUAL vs APSI-np-pt": [
+     -0.991,
+     -3.48,
+     1.569
+    ],
+    "probe_bind RELATIONAL vs APSI-np-pt": [
+     -4.553,
+     -8.206,
+     -0.441
+    ],
+    "probe_bind INDIVIDUAL vs APSI-np-pt": [
+     -1.084,
+     -2.338,
+     0.352
+    ],
+    "probe_bind GROUP vs APSI-np-pt": [
+     3.893,
+     0.424,
+     6.932
+    ],
+    "probe_role DUAL vs APSI-np-pt": [
+     -3.863,
+     -8.081,
+     0.754
+    ],
+    "probe_role RELATIONAL vs APSI-np-pt": [
+     -0.732,
+     -4.577,
+     3.256
+    ]
+   }
+  },
+  "CAI-g": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "fast_score": true,
+    "apsi": {
+     "grid": 8,
+     "R": 128,
+     "local": 1.0,
+     "noperson": true
+    },
+    "gate_lr": 0.0003,
+    "cai": {},
+    "against": [
+     "APSI-np-pt",
+     "CAI"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 69.69,
+    "probe_bind INDIVIDUAL": 71.06,
+    "probe_bind GROUP": 53.04,
+    "probe_bind DUAL": 80.94,
+    "probe_bind RELATIONAL": 68.6,
+    "probe_role": 65.2,
+    "probe_role DUAL": 78.74,
+    "probe_role RELATIONAL": 53.58,
+    "top_ap": 72.18,
+    "full_ap": 71.818,
+    "same_id_ap": 82.041,
+    "id_r1": 83.558,
+    "INDIVIDUAL": 72.782,
+    "GROUP": 73.484,
+    "DUAL": 72.674,
+    "RELATIONAL": 62.062,
+    "macro": 70.251,
+    "full_ap vs S_D": [
+     8.004,
+     6.91,
+     9.008
+    ],
+    "same_id_ap vs S_D": [
+     7.04,
+     6.078,
+     7.947
+    ],
+    "id_r1 vs S_D": [
+     2.8,
+     1.573,
+     4.027
+    ],
+    "INDIVIDUAL vs S_D": [
+     8.584,
+     7.286,
+     9.82
+    ],
+    "GROUP vs S_D": [
+     5.433,
+     2.873,
+     8.34
+    ],
+    "DUAL vs S_D": [
+     11.715,
+     8.78,
+     14.342
+    ],
+    "RELATIONAL vs S_D": [
+     2.839,
+     0.172,
+     5.87
+    ],
+    "full_ap vs APSI-np-pt": [
+     0.034,
+     -0.171,
+     0.243
+    ],
+    "same_id_ap vs APSI-np-pt": [
+     -0.064,
+     -0.235,
+     0.12
+    ],
+    "id_r1 vs APSI-np-pt": [
+     0.153,
+     -0.168,
+     0.423
+    ],
+    "INDIVIDUAL vs APSI-np-pt": [
+     0.075,
+     -0.157,
+     0.3
+    ],
+    "GROUP vs APSI-np-pt": [
+     0.512,
+     -0.207,
+     1.223
+    ],
+    "DUAL vs APSI-np-pt": [
+     -0.207,
+     -0.948,
+     0.397
+    ],
+    "RELATIONAL vs APSI-np-pt": [
+     -0.537,
+     -1.411,
+     0.287
+    ],
+    "probe_bind DUAL vs APSI-np-pt": [
+     0.379,
+     -1.35,
+     2.387
+    ],
+    "probe_bind RELATIONAL vs APSI-np-pt": [
+     -0.06,
+     -2.56,
+     2.5
+    ],
+    "probe_bind INDIVIDUAL vs APSI-np-pt": [
+     0.052,
+     -0.974,
+     1.083
+    ],
+    "probe_bind GROUP vs APSI-np-pt": [
+     -0.423,
+     -3.266,
+     2.046
+    ],
+    "probe_role DUAL vs APSI-np-pt": [
+     -0.816,
+     -2.703,
+     1.396
+    ],
+    "probe_role RELATIONAL vs APSI-np-pt": [
+     1.637,
+     -0.701,
+     3.784
+    ],
+    "full_ap vs CAI": [
+     0.063,
+     -0.017,
+     0.156
+    ],
+    "same_id_ap vs CAI": [
+     0.032,
+     -0.04,
+     0.11
+    ],
+    "id_r1 vs CAI": [
+     -0.102,
+     -0.282,
+     0.076
+    ],
+    "INDIVIDUAL vs CAI": [
+     0.057,
+     -0.041,
+     0.17
+    ],
+    "GROUP vs CAI": [
+     0.17,
+     -0.12,
+     0.406
+    ],
+    "DUAL vs CAI": [
+     0.092,
+     -0.15,
+     0.296
+    ],
+    "RELATIONAL vs CAI": [
+     -0.011,
+     -0.258,
+     0.24
+    ],
+    "probe_bind DUAL vs CAI": [
+     -0.311,
+     -1.04,
+     0.369
+    ],
+    "probe_bind RELATIONAL vs CAI": [
+     -0.328,
+     -1.15,
+     0.461
+    ],
+    "probe_bind INDIVIDUAL vs CAI": [
+     0.105,
+     -0.249,
+     0.488
+    ],
+    "probe_bind GROUP vs CAI": [
+     -0.525,
+     -1.821,
+     0.628
+    ],
+    "probe_role DUAL vs CAI": [
+     0.194,
+     -1.409,
+     1.495
+    ],
+    "probe_role RELATIONAL vs CAI": [
+     -0.129,
+     -1.472,
+     1.09
+    ]
+   }
+  }
+ }
+}

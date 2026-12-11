@@ -1,0 +1,74 @@
+{
+ "S_D": {
+  "top_ap": 58.767,
+  "full_ap": 58.546,
+  "full_r1": 51.737,
+  "same_id_ap": 70.68,
+  "id_r1": 78.633,
+  "INDIVIDUAL": 57.546,
+  "GROUP": 62.843,
+  "DUAL": 60.852,
+  "RELATIONAL": 60.212,
+  "macro": 60.363
+ },
+ "arms": {
+  "list-loss": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list"
+   },
+   "train_crossfit": {
+    "top_ap": 68.731,
+    "full_ap": 68.439,
+    "full_r1": 63.581,
+    "same_id_ap": 79.125,
+    "id_r1": 81.525,
+    "INDIVIDUAL": 69.104,
+    "GROUP": 71.401,
+    "DUAL": 67.136,
+    "RELATIONAL": 61.574,
+    "macro": 67.304,
+    "top_ap vs S_D": [
+     9.964,
+     9.12,
+     10.826
+    ],
+    "full_ap vs S_D": [
+     9.892,
+     9.049,
+     10.752
+    ],
+    "same_id_ap vs S_D": [
+     8.445,
+     7.725,
+     9.223
+    ],
+    "id_r1 vs S_D": [
+     2.892,
+     1.566,
+     3.998
+    ],
+    "INDIVIDUAL vs S_D": [
+     11.558,
+     10.505,
+     12.665
+    ],
+    "GROUP vs S_D": [
+     8.558,
+     5.753,
+     11.8
+    ],
+    "DUAL vs S_D": [
+     6.285,
+     3.978,
+     8.359
+    ],
+    "RELATIONAL vs S_D": [
+     1.362,
+     -0.346,
+     3.24
+    ]
+   }
+  }
+ }
+}

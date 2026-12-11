@@ -76,7 +76,6 @@ train:
 retrieval:
   query_batch_size: 16
   selector_batch_size: 128
-  coarse_batch_size: 64
   fine_batch_size: 500
 evaluation:
   enabled: true
@@ -95,3 +94,112 @@ runtime:
 checkpoint: runs/proposed-full-train/best.pt
 output:
   dir: runs/proposed-full-train
+
+# Learned reference membership used by stage 2 (distinct from train.grounding).
+grounding:
+  output: runs/proposed/stage2/grounding/membership.pt
+  predict_splits: [val]  # TRAIN is predicted out of fold; add test only for the final run.
+  folds: 5              # Album folds for out-of-fold TRAIN predictions.
+  epochs: 15
+  batch_size: 32
+  lr: 0.001
+  weight_decay: 0.0001
+  match_weight_decay: 0.025
+  match_rank: 48
+  match_temperature: 4.0
+  match_dropout: 0.15
+  dropout: 0.1
+  tokens: 64
+  head_iou: 0.5         # TRAIN annotation-to-detection alignment.
+  seed: 0
+  device: cpu
+  threads: 8
+
+evidence:  # build-evidence outputs; frozen stage-2 inputs.
+  splits: [train, val]  # --split overrides this; TEST requires explicit permission.
+  allow_test: false
+  threads: 3
+  membership: null  # Defaults to grounding.output; can point to another predicted membership table.
+  bank:
+    top_k: 500
+    groups: 3
+    chunk_size: 400
+    reference_width: 128  # Storage capacity only; fail rather than truncate members.
+    scene_batch_size: 16
+    text_batch_size: 48
+  subject_views:
+    # Learned SGTS position ownership weights.
+    ownership_weights:
+      [1.8791476488113403, -5.922329425811768, -2.98441743850708,
+       0.035241443663835526, 2.3731865882873535, -4.27268123626709,
+       1.8753043413162231, -4.4225664138793945, -1.920123815536499]
+    length: 64
+    eos_id: 1
+    batch_size: 128
+  apsi_cache:
+    image_dir: null  # Optional final <image_id>.jpg inputs; no resize/JPEG round trip.
+    basis_type: joint
+    basis_rank: 128
+    basis_seed: 0  # Coarse bank seed for the joint TRAIN basis fit.
+    seed: 0
+    grid: 16
+    image_size: 256
+    patch_size: 16
+    jpeg_quality: 95  # Candidate JPEG transport; null uses lossless letterboxing.
+    batch_size: 32
+    projection_batch_size: 512
+    sample_images: 4000
+    sample_patches: 400000
+    crop_images: 6000
+    sample_crops: 100000
+  check:
+    crops: null     # Optional reference crop index for bank comparison.
+    geometry: null  # Optional geometry.pt outside the --check patches directory.
+  final_dir: dataset/data/final
+  bank_dir: cache/proposed/stage2/bank  # common.pt, multi-split and per-split banks.
+  crops: cache/proposed/stage2/crops/index.pt
+  views: cache/proposed/stage2/views/views.pt
+  views_index: cache/proposed/stage2/views/index.json
+  patches: cache/proposed/stage2/patches/z.pt
+  geometry: cache/proposed/stage2/patches/geometry.pt
+  scene: cache/scene-siglip2-roi/index.pt  # image-context ablation only.
+
+rerank:
+  coarse_seeds: [0, 21]  # D + A4 checkpoints; metrics are averaged over them.
+  coarse_checkpoint: checkpoints/coarse/seed-{seed}/best.pt
+  model:
+    width: 8             # phi output width.
+    phi_hidden: 16
+    hidden: 32           # rho hidden width.
+    reader_rank: 16
+    apsi:
+      grid: 8            # Pools the native 16 x 16 patch lattice.
+      basis_rank: 128
+      person_rank: 16    # person-term ablation.
+      locality: 1.0
+      text_scale: 0.5
+      initial_crop_share: 0.9
+      temperature: 112.9
+  train:
+    seeds: [0, 7, 21]    # One model per fit seed; metrics are averaged over them.
+    epochs: 20
+    batch_size: 96
+    lr: 0.003
+    reader_lr: 0.00003
+    weight_decay: 0.001
+    moment_queries: 1536
+    moment_batch_size: 64
+    log_every_steps: 10
+    overwrite: false
+  evaluate:
+    split: val
+    batch_size: 48
+    diagnostics: [moved, swapped]
+    checkpoints: []      # Defaults to seed-<seed>.pt for rerank.train.seeds.
+    reference: null      # Per-query .npz for a paired comparison.
+    allow_test: false    # Final locked evaluation only.
+  output_dir: runs/proposed/stage2/apsi
+  run_name: proposed-stage2-apsi
+  run_group: proposed-stage2
+
+ablation: null

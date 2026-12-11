@@ -6,7 +6,7 @@ import torch
 
 from rcr.common.data import load_rcr_data, split_fingerprint, split_samples
 from rcr.common.io import output_directory, sha256_file, write_json
-from rcr.evaluation.evaluate import candidate_cutoffs, evaluate_retrieval_output
+from rcr.evaluation.evaluate import evaluate_retrieval_output
 from rcr.evaluation.provenance import BENCHMARK_FIELDS
 
 
@@ -27,15 +27,11 @@ def save_evaluation(cfg, result, *, metadata=None):
     return result
 
 
-def evaluate_run(cfg, *, data=None, samples=None, output=None, max_queries=None):
+def evaluate_run(cfg):
     """Evaluate in-memory or saved rankings through the same official protocol."""
     directory = output_directory(cfg)
-    if data is None:
-        data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
-    if samples is None:
-        samples = split_samples(data, cfg["split"])
-        if max_queries is not None:
-            samples = samples[:max_queries]
+    data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
+    samples = split_samples(data, cfg["split"])
     metadata_path = directory / "run.json"
     metadata = None
     if metadata_path.is_file():
@@ -48,11 +44,10 @@ def evaluate_run(cfg, *, data=None, samples=None, output=None, max_queries=None)
                 "benchmark text/labels changed since retrieval; "
                 "retrieve again before evaluating"
             )
-    if output is None:
-        output = torch.load(
-            directory / "rankings.pt", map_location="cpu", weights_only=True
-        )
+    output = torch.load(
+        directory / "rankings.pt", map_location="cpu", weights_only=True
+    )
     result = evaluate_retrieval_output(
-        data, samples, output, candidate_cutoffs(cfg), split=cfg["split"]
+        data, samples, output, (500,), split=cfg["split"]
     )
     return save_evaluation(cfg, result, metadata=metadata)

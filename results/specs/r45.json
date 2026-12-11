@@ -1,0 +1,15 @@
+{
+ "arms": {
+  "Z-core-dump": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "against": [
+    "Z-core-fs"
+   ],
+   "dump": "Z-core-dump"
+  }
+ }
+}

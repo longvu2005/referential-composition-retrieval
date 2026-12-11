@@ -1,0 +1,1169 @@
+{
+  "fit_seeds": [
+    0,
+    7,
+    21
+  ],
+  "D_seeds": [
+    0,
+    21
+  ],
+  "permutation_seeds": [
+    11,
+    23,
+    47,
+    89
+  ],
+  "sham_max_abs_score_delta": 3.814697265625e-06,
+  "metrics": {
+    "bound": {
+      "full_map": 65.269,
+      "same_id_ap": 75.511,
+      "full_r1": 61.191,
+      "id_r1": 82.462,
+      "INDIVIDUAL": 68.249,
+      "GROUP": 60.158,
+      "DUAL": 56.26,
+      "RELATIONAL": 54.58,
+      "macro_full_map": 59.812
+    },
+    "legacy_padding": {
+      "full_map": 61.316,
+      "same_id_ap": 71.906,
+      "full_r1": 56.365,
+      "id_r1": 81.054,
+      "INDIVIDUAL": 63.83,
+      "GROUP": 57.286,
+      "DUAL": 51.685,
+      "RELATIONAL": 53.875,
+      "macro_full_map": 56.669
+    },
+    "sham": {
+      "full_map": 65.269,
+      "same_id_ap": 75.511,
+      "full_r1": 61.191,
+      "id_r1": 82.462,
+      "INDIVIDUAL": 68.249,
+      "GROUP": 60.158,
+      "DUAL": 56.26,
+      "RELATIONAL": 54.58,
+      "macro_full_map": 59.812
+    },
+    "valid_people_only": {
+      "full_map": 63.463,
+      "same_id_ap": 74.111,
+      "full_r1": 59.674,
+      "id_r1": 81.687,
+      "INDIVIDUAL": 66.489,
+      "GROUP": 59.493,
+      "DUAL": 51.639,
+      "RELATIONAL": 53.793,
+      "macro_full_map": 57.853
+    }
+  },
+  "bound_minus_control_pp": {
+    "valid_people_only": {
+      "all": {
+        "full_ap": [
+          1.807,
+          1.532,
+          2.149
+        ],
+        "same_id_ap": [
+          1.4,
+          1.067,
+          1.849
+        ],
+        "id_r1": [
+          0.776,
+          -0.095,
+          1.346
+        ]
+      },
+      "INDIVIDUAL": {
+        "full_ap": [
+          1.759,
+          1.377,
+          2.144
+        ],
+        "same_id_ap": [
+          1.283,
+          0.833,
+          1.756
+        ],
+        "id_r1": [
+          0.533,
+          -0.487,
+          1.232
+        ]
+      },
+      "GROUP": {
+        "full_ap": [
+          0.665,
+          -0.449,
+          1.626
+        ],
+        "same_id_ap": [
+          0.463,
+          -0.245,
+          1.887
+        ],
+        "id_r1": [
+          0.744,
+          -2.062,
+          3.415
+        ]
+      },
+      "DUAL": {
+        "full_ap": [
+          4.621,
+          2.498,
+          6.516
+        ],
+        "same_id_ap": [
+          4.59,
+          2.455,
+          8.037
+        ],
+        "id_r1": [
+          1.846,
+          0.272,
+          3.738
+        ]
+      },
+      "RELATIONAL": {
+        "full_ap": [
+          0.787,
+          -0.298,
+          3.719
+        ],
+        "same_id_ap": [
+          0.392,
+          -0.373,
+          2.05
+        ],
+        "id_r1": [
+          1.8,
+          0.152,
+          5.385
+        ]
+      }
+    },
+    "legacy_padding": {
+      "all": {
+        "full_ap": [
+          3.953,
+          3.106,
+          4.897
+        ],
+        "same_id_ap": [
+          3.606,
+          2.87,
+          4.579
+        ],
+        "id_r1": [
+          1.408,
+          0.144,
+          2.218
+        ]
+      },
+      "INDIVIDUAL": {
+        "full_ap": [
+          4.419,
+          3.27,
+          5.562
+        ],
+        "same_id_ap": [
+          3.912,
+          2.847,
+          5.003
+        ],
+        "id_r1": [
+          1.301,
+          -0.135,
+          2.22
+        ]
+      },
+      "GROUP": {
+        "full_ap": [
+          2.871,
+          1.41,
+          3.87
+        ],
+        "same_id_ap": [
+          1.808,
+          0.741,
+          3.533
+        ],
+        "id_r1": [
+          3.571,
+          1.126,
+          5.108
+        ]
+      },
+      "DUAL": {
+        "full_ap": [
+          4.575,
+          2.168,
+          6.046
+        ],
+        "same_id_ap": [
+          5.517,
+          3.2,
+          9.023
+        ],
+        "id_r1": [
+          1.119,
+          -0.225,
+          2.621
+        ]
+      },
+      "RELATIONAL": {
+        "full_ap": [
+          0.705,
+          -0.585,
+          1.819
+        ],
+        "same_id_ap": [
+          1.218,
+          -0.091,
+          2.266
+        ],
+        "id_r1": [
+          0.309,
+          -1.741,
+          2.778
+        ]
+      }
+    },
+    "sham": {
+      "all": {
+        "full_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "same_id_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "id_r1": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "INDIVIDUAL": {
+        "full_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "same_id_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "id_r1": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "GROUP": {
+        "full_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "same_id_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "id_r1": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "DUAL": {
+        "full_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "same_id_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "id_r1": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "RELATIONAL": {
+        "full_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "same_id_ap": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "id_r1": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  "E010_model_sha256": "d5e5389d8343150510a219127accc30219b5665d621b6e011f98692d17c0c391",
+  "E010_report_sha256": "e865c07b15e0906e4761f7274bb66262fa3fbba0f793240ad99c70770cdfed71",
+  "archives": [
+    {
+      "method": "proposed",
+      "config": {
+        "method": "proposed",
+        "split": "val",
+        "data": {
+          "final_dir": "/workspace/runs/rcr-acrr-20261207/inputs/dataset/data/final",
+          "image_root": "dataset/data/raw/images",
+          "detection_cache": "/workspace/runs/rcr-acrr-20261207/inputs/cache/detections",
+          "crop_cache": "/workspace/runs/rcr-acrr-20261207/inputs/crops",
+          "scene_cache": "/workspace/runs/rcr-acrr-20261207/inputs/scene-rois",
+          "text_cache": "/workspace/runs/rcr-acrr-20261207/inputs/d-tokens",
+          "native_text_cache": "/workspace/runs/rcr-acrr-20261207/inputs/d-native"
+        },
+        "detector": {
+          "model": "BPJDet-S-CrowdHuman-head",
+          "image_size": 1536,
+          "body_threshold": 0.3,
+          "head_threshold": 0.1,
+          "body_iou": 0.6,
+          "head_iou": 0.3,
+          "head_inside": 0.6
+        },
+        "image_encoder": {
+          "model": "google/siglip2-base-patch16-256",
+          "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+          "scene_size": [
+            256,
+            256
+          ]
+        },
+        "text_encoder": {
+          "model": "google/siglip2-base-patch16-256",
+          "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
+        },
+        "cache": {
+          "storage_dtype": "float16",
+          "splits": [
+            "train",
+            "val",
+            "test"
+          ],
+          "crop_batch_size": 48,
+          "scene_batch_size": 16,
+          "text_batch_size": 48,
+          "crop_sources": [],
+          "supervision_cache": "cache/train-supervision.json",
+          "lru_mib": 256,
+          "text_lru_mib": 256,
+          "mmap_shards": false
+        },
+        "supervision": {
+          "head_iou": 0.5,
+          "match_offset": 0.3
+        },
+        "model": {
+          "grounding_checkpoint": "checkpoints/grounding/siglip2-subject-grounding-seed0.pt",
+          "grounding_checkpoint_sha256": "398fa3ca10994ce6fdef911a28a691d0b527ddde492a94a499f016c87150ee26",
+          "grounding": {
+            "input_dim": 768,
+            "text_input_dim": 768,
+            "dim": 256,
+            "num_heads": 4,
+            "dropout": 0.1
+          }
+        },
+        "recipe": {
+          "top_m": 500,
+          "coarse_weights": [
+            0.25,
+            0.75
+          ],
+          "identity_weight": 0.48,
+          "context_weight": 1.44,
+          "seeds": {
+            "0": {
+              "identity_threshold": 0.28028127551078796,
+              "fine_weights": [
+                0.3839549720287323,
+                1.3221935033798218,
+                0.3250270485877991,
+                0.7490763664245605
+              ]
+            },
+            "21": {
+              "identity_threshold": 0.2777097225189209,
+              "fine_weights": [
+                0.3825848698616028,
+                1.3399953842163086,
+                0.3273046016693115,
+                0.7555996179580688
+              ]
+            }
+          }
+        },
+        "train": {
+          "seed": 0,
+          "identity": {
+            "steps": 450,
+            "lr": 0.001,
+            "temperature": 0.14,
+            "weight_decay": 0.02,
+            "identities": 32,
+            "crops_per_identity": 4
+          },
+          "selector": {
+            "epochs": 14,
+            "batch_size": 64,
+            "lr": 0.001,
+            "weight_decay": 0.025,
+            "null_offsets": [
+              -1.0,
+              -0.5,
+              0.0,
+              0.5,
+              1.0
+            ],
+            "holdout_album_modulus": 5
+          },
+          "calibration": {
+            "confidence_l2": 0.03,
+            "diagnostic_album_modulus": 5,
+            "margin_floor": 0.02,
+            "scale_floor": 0.2,
+            "scale_min_candidates": 4
+          }
+        },
+        "locked": {
+          "identity_lock": "runs/rcr-siglip2-identity-pilot-20261205/expanded-results/lock.json",
+          "projections": "runs/rcr-siglip2-identity-pilot-20261205/results/projections.pt",
+          "selectors": "runs/rcr-grounded-context-20261206/selectors.pt",
+          "selector_fit": "runs/rcr-grounded-context-20261206/selector-fit.json",
+          "confidence_lock": "runs/rcr-grounded-context-20261206/round3/selection-lock.json",
+          "margin_lock": "runs/rcr-grounded-context-20261206/round1/selection-lock.json",
+          "synchronized_lock": "runs/rcr-synchronized-arms-20261206/selection-lock.json",
+          "grounding_checkpoints": {
+            "0": "runs/rcr-siglip2-pilot-20261205/current-seed0/best.pt",
+            "21": "runs/rcr-siglip2-pilot-20261205/gate0-seed21/best.pt"
+          }
+        },
+        "retrieval": {
+          "query_batch_size": 16,
+          "selector_batch_size": 128,
+          "coarse_batch_size": 64,
+          "fine_batch_size": 500
+        },
+        "evaluation": {
+          "enabled": true
+        },
+        "runtime": {
+          "device": "cuda",
+          "deterministic": true
+        },
+        "checkpoint": "/workspace/runs/rcr-context-reasoner-20261206/checkpoints/seed-0/best.pt",
+        "output": {
+          "dir": "runs/proposed"
+        }
+      },
+      "retrieval": {
+        "query_batch_size": 16,
+        "selector_batch_size": 128,
+        "coarse_batch_size": 64,
+        "fine_batch_size": 500
+      },
+      "score_schema_version": 8,
+      "schema_version": 8,
+      "score_config": {
+        "recipe": {
+          "top_m": 500,
+          "coarse_weights": [
+            0.25,
+            0.75
+          ],
+          "fine_weights": [
+            0.3839549720287323,
+            1.3221935033798218,
+            0.3250270485877991,
+            0.7490763664245605
+          ],
+          "identity_threshold": 0.28028127551078796,
+          "identity_weight": 0.48,
+          "context_weight": 1.44
+        },
+        "calibration": {
+          "confidence": {
+            "center": [
+              0.46964699321496983,
+              0.523910247100376,
+              0.07239351964208773,
+              0.19818179479798725,
+              0.6912971847882089,
+              0.9982998454404945
+            ],
+            "scale": [
+              0.15768406252757367,
+              0.15080087398322894,
+              0.12342523020779327,
+              0.1559707792170937,
+              0.26908690877192043,
+              0.04119786443468851
+            ],
+            "coef": [
+              0.8089967396758964,
+              0.7559599939542185,
+              0.29267349572391393,
+              -0.21877071637737885,
+              0.2847379566740947,
+              0.07559611880213508
+            ],
+            "bias": -0.41714973687326645,
+            "train_known": 6470,
+            "calibration_known": 1377,
+            "calibration_positive": 265,
+            "calibration_auc": 0.8954051852857337,
+            "training_input_sha256": "3375d5a9a9ecb2d19b31ca93d5de5b513a257877f06ae725eb0ab5ec7fcea47f"
+          },
+          "identity_margin": 0.35983920097351074,
+          "context_scale": 0.35458990931510925
+        }
+      },
+      "recipe": {
+        "top_m": 500,
+        "coarse_weights": [
+          0.25,
+          0.75
+        ],
+        "fine_weights": [
+          0.3839549720287323,
+          1.3221935033798218,
+          0.3250270485877991,
+          0.7490763664245605
+        ],
+        "identity_threshold": 0.28028127551078796,
+        "identity_weight": 0.48,
+        "context_weight": 1.44
+      },
+      "calibration": {
+        "confidence": {
+          "center": [
+            0.46964699321496983,
+            0.523910247100376,
+            0.07239351964208773,
+            0.19818179479798725,
+            0.6912971847882089,
+            0.9982998454404945
+          ],
+          "scale": [
+            0.15768406252757367,
+            0.15080087398322894,
+            0.12342523020779327,
+            0.1559707792170937,
+            0.26908690877192043,
+            0.04119786443468851
+          ],
+          "coef": [
+            0.8089967396758964,
+            0.7559599939542185,
+            0.29267349572391393,
+            -0.21877071637737885,
+            0.2847379566740947,
+            0.07559611880213508
+          ],
+          "bias": -0.41714973687326645,
+          "train_known": 6470,
+          "calibration_known": 1377,
+          "calibration_positive": 265,
+          "calibration_auc": 0.8954051852857337,
+          "training_input_sha256": "3375d5a9a9ecb2d19b31ca93d5de5b513a257877f06ae725eb0ab5ec7fcea47f"
+        },
+        "identity_margin": 0.35983920097351074,
+        "context_scale": 0.35458990931510925
+      },
+      "checkpoint": "/workspace/runs/rcr-context-reasoner-20261206/checkpoints/seed-0/best.pt",
+      "checkpoint_sha256": "c1ad2770cfdf9b9f9efb6626c4b4e30651c5a9d07fb8d8bdbd28c0dc9e89cf1e",
+      "checkpoint_fingerprint": "8f62ba16229e18c27439e888744c7b67d8b27af75666b2c4497d14b2b32eda83",
+      "checkpoint_mode": "imported-locked",
+      "checkpoint_seed": 0,
+      "architecture_version": "siglip2-d-a4",
+      "checkpoint_provenance": {
+        "identity_lock_sha256": "f1e54a4374543917d8e4420ace6db818dd27e898a709274cd662fbb1a1870591",
+        "projections_sha256": "99adfa4f4a17d1c99a8b59a479e6b7d5a983aa99f8ec679348f21cb9f5eaf12b",
+        "projection_key": "0/3",
+        "grounding_checkpoint_sha256": "398fa3ca10994ce6fdef911a28a691d0b527ddde492a94a499f016c87150ee26",
+        "selectors_sha256": "88ecd6bb5ede699bf495560d37abf8621e523c3f777b830e06e18c37d175a86c",
+        "selector_fit_sha256": "ea18df76a93bb67b78416e3f99a0ec90cbf8c649bd024bed5b90405e1152ca56",
+        "confidence_lock_sha256": "b3c7b9e10f3e97db8f3e18d262d95ca370cb34ac45cab86b471993491be866c9",
+        "margin_lock_sha256": "624cae18a34d2d75e9f49faea8552f21e724519815fda56cb48952b24d703ee1",
+        "synchronized_lock_sha256": "172c84937435f3c775579559dba077d36e4bcb8df7a5dd4c46ed0ad216758c57"
+      },
+      "validation_sha256": "f7d03bfa85f5611850fb3e81a87fd96e6d459251b69905bc1a6af5ee9a7783c1",
+      "dataset_version": "0.1.0",
+      "dataset_sha256": "37e80d377a2e52ddbe9f37340adde011f8b362146d2eb40a56ca9d9ba31ef778",
+      "split": "val",
+      "split_sha256": "f7d03bfa85f5611850fb3e81a87fd96e6d459251b69905bc1a6af5ee9a7783c1",
+      "sample_ids_sha256": "a4128762405ae28382474eb3e02746bc779f0af54c4c6b82dd5cad418e13bbaf",
+      "gallery_ids_sha256": "6950a307164d154931a88b54d82995aefb173b1256dd403a5c11050311a117be",
+      "num_queries": 1799,
+      "num_gallery": 5684,
+      "case_counts": {
+        "INDIVIDUAL": 1320,
+        "GROUP": 168,
+        "DUAL": 149,
+        "RELATIONAL": 162
+      },
+      "evaluation_protocol": "rcr-id-full-v1",
+      "self_exclusion": "query_image",
+      "ranking_scope": "complete_split_gallery",
+      "created_at": "2026-12-07T11:33:29.496149+00:00",
+      "git_commit": null,
+      "git_dirty": null,
+      "runtime": {
+        "python": "3.12.16",
+        "platform": "Linux 5.15.0-204-generic x86_64",
+        "device": "cuda",
+        "cuda": "13.0",
+        "gpu": "NVIDIA GeForce RTX 4060",
+        "packages": {
+          "torch": "2.14.1+cu130",
+          "torchvision": "0.29.1+cu130",
+          "numpy": "2.4.6",
+          "Pillow": "11.3.0",
+          "transformers": "4.57.6",
+          "scipy": "1.15.2",
+          "PyYAML": "6.0.2"
+        }
+      },
+      "caches": {
+        "detection_cache_id": "12f87c03fab408b55ed59df620eeb1f41f8f3fc747c3936fdf4ea50d4ac6a6ba",
+        "detector": {
+          "model": "BPJDet-S-CrowdHuman-head",
+          "image_size": 1536,
+          "body_threshold": 0.3,
+          "head_threshold": 0.1,
+          "body_iou": 0.6,
+          "head_iou": 0.3,
+          "head_inside": 0.6
+        },
+        "crop": {
+          "cache_id": "37611f14781996f40ebb5a0effd355e98465e7b927f7c5ed332727cee5fec8a0",
+          "encoder": {
+            "model": "google/siglip2-base-patch16-256",
+            "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "scene_size": [
+              256,
+              256
+            ]
+          },
+          "preprocessing": {
+            "version": "bpjdet-pixel-crops-v1",
+            "source": "original RGB image (PIL convert)",
+            "crop": "PIL crop on BPJDet body/head pixel boxes",
+            "resize": "aspect-preserving BICUBIC letterbox to 256x256",
+            "processor": "SigLIP 2 slow image processor with do_resize=False",
+            "compute_dtype": "float32",
+            "storage_dtype": "float16",
+            "vector": "vision pooler_output",
+            "absent_head": "zero vector"
+          },
+          "detection_cache_id": "12f87c03fab408b55ed59df620eeb1f41f8f3fc747c3936fdf4ea50d4ac6a6ba"
+        },
+        "scene_cache_id": "26dd1f87a7709d282e8fad0b2803eca9",
+        "image_encoder": {
+          "model": "google/siglip2-base-patch16-256",
+          "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+          "scene_size": [
+            256,
+            256
+          ]
+        },
+        "token_text": {
+          "policy": {
+            "version": "siglip2-condition-spans-v1",
+            "model": "google/siglip2-base-patch16-256",
+            "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "context_length": 64,
+            "normalization": "casefold-and-anonymous-subject-markers",
+            "attention": "all-native-positions",
+            "long_text": "ordered-63-token-blocks"
+          },
+          "dim": 768,
+          "dtype": "float16",
+          "cache_id": "348b132013624bf8933693f3763c1f1e"
+        },
+        "native_text": {
+          "policy": {
+            "version": "siglip2-native-pooled-v1",
+            "model": "google/siglip2-base-patch16-256",
+            "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "tokenizer": "fast, add_special_tokens=False, truncation=False",
+            "blocks": "63 content tokens + EOS(1), right-padded with 0 to 64",
+            "pooling": "pooler_output per block, sum weighted by length incl. EOS, L2",
+            "dtype": "float32",
+            "empty_text": "zero vector"
+          },
+          "cache_id": "fa5b3dcfc7e74171a8baa6441dc34e5a"
+        },
+        "index_sha256": {
+          "detection_cache": "aae2f84058f54330c7e404c68f5fd865a3f72a88ef7848d9ff3ae3fab052f184",
+          "crop_cache": "4e5bac63a058fea3d529672436c277b073d3b4ff5316b3d098f177a671ef7acf",
+          "scene_cache": "73ba78e4939f2ada0cd7ef9623942d46757046dae87d5c671d358d002ad466a2",
+          "text_cache": "2ee814570e8105213467effa20378836e90e1071fb37ea77f832b5bee7c9fb60",
+          "native_text_cache": "e9f40ce0dcbdc73e888f22b769eb3a64f133e83029075684babb49c6c4c08448"
+        }
+      },
+      "routes": {
+        "fallback-unsupported": 1478,
+        "selector": 302,
+        "no-detections": 17,
+        "fallback-null": 2
+      },
+      "query_subset": false,
+      "elapsed_seconds": 90.99245084286667,
+      "timings_seconds": {
+        "grounding": 5.894242531852797,
+        "coarse": 4.378986592171714,
+        "fine": 74.94412313099019
+      },
+      "source_sha256": "ca13929e56e817e33f8ac781d5347f27381e7938066911296dacd3fcf4ec9642"
+    },
+    {
+      "method": "proposed",
+      "config": {
+        "method": "proposed",
+        "split": "val",
+        "data": {
+          "final_dir": "/workspace/runs/rcr-acrr-20261207/inputs/dataset/data/final",
+          "image_root": "dataset/data/raw/images",
+          "detection_cache": "/workspace/runs/rcr-acrr-20261207/inputs/cache/detections",
+          "crop_cache": "/workspace/runs/rcr-acrr-20261207/inputs/crops",
+          "scene_cache": "/workspace/runs/rcr-acrr-20261207/inputs/scene-rois",
+          "text_cache": "/workspace/runs/rcr-acrr-20261207/inputs/d-tokens",
+          "native_text_cache": "/workspace/runs/rcr-acrr-20261207/inputs/d-native"
+        },
+        "detector": {
+          "model": "BPJDet-S-CrowdHuman-head",
+          "image_size": 1536,
+          "body_threshold": 0.3,
+          "head_threshold": 0.1,
+          "body_iou": 0.6,
+          "head_iou": 0.3,
+          "head_inside": 0.6
+        },
+        "image_encoder": {
+          "model": "google/siglip2-base-patch16-256",
+          "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+          "scene_size": [
+            256,
+            256
+          ]
+        },
+        "text_encoder": {
+          "model": "google/siglip2-base-patch16-256",
+          "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
+        },
+        "cache": {
+          "storage_dtype": "float16",
+          "splits": [
+            "train",
+            "val",
+            "test"
+          ],
+          "crop_batch_size": 48,
+          "scene_batch_size": 16,
+          "text_batch_size": 48,
+          "crop_sources": [],
+          "supervision_cache": "cache/train-supervision.json",
+          "lru_mib": 256,
+          "text_lru_mib": 256,
+          "mmap_shards": false
+        },
+        "supervision": {
+          "head_iou": 0.5,
+          "match_offset": 0.3
+        },
+        "model": {
+          "grounding_checkpoint": "checkpoints/grounding/siglip2-subject-grounding-seed0.pt",
+          "grounding_checkpoint_sha256": "398fa3ca10994ce6fdef911a28a691d0b527ddde492a94a499f016c87150ee26",
+          "grounding": {
+            "input_dim": 768,
+            "text_input_dim": 768,
+            "dim": 256,
+            "num_heads": 4,
+            "dropout": 0.1
+          }
+        },
+        "recipe": {
+          "top_m": 500,
+          "coarse_weights": [
+            0.25,
+            0.75
+          ],
+          "identity_weight": 0.48,
+          "context_weight": 1.44,
+          "seeds": {
+            "0": {
+              "identity_threshold": 0.28028127551078796,
+              "fine_weights": [
+                0.3839549720287323,
+                1.3221935033798218,
+                0.3250270485877991,
+                0.7490763664245605
+              ]
+            },
+            "21": {
+              "identity_threshold": 0.2777097225189209,
+              "fine_weights": [
+                0.3825848698616028,
+                1.3399953842163086,
+                0.3273046016693115,
+                0.7555996179580688
+              ]
+            }
+          }
+        },
+        "train": {
+          "seed": 0,
+          "identity": {
+            "steps": 450,
+            "lr": 0.001,
+            "temperature": 0.14,
+            "weight_decay": 0.02,
+            "identities": 32,
+            "crops_per_identity": 4
+          },
+          "selector": {
+            "epochs": 14,
+            "batch_size": 64,
+            "lr": 0.001,
+            "weight_decay": 0.025,
+            "null_offsets": [
+              -1.0,
+              -0.5,
+              0.0,
+              0.5,
+              1.0
+            ],
+            "holdout_album_modulus": 5
+          },
+          "calibration": {
+            "confidence_l2": 0.03,
+            "diagnostic_album_modulus": 5,
+            "margin_floor": 0.02,
+            "scale_floor": 0.2,
+            "scale_min_candidates": 4
+          }
+        },
+        "locked": {
+          "identity_lock": "runs/rcr-siglip2-identity-pilot-20261205/expanded-results/lock.json",
+          "projections": "runs/rcr-siglip2-identity-pilot-20261205/results/projections.pt",
+          "selectors": "runs/rcr-grounded-context-20261206/selectors.pt",
+          "selector_fit": "runs/rcr-grounded-context-20261206/selector-fit.json",
+          "confidence_lock": "runs/rcr-grounded-context-20261206/round3/selection-lock.json",
+          "margin_lock": "runs/rcr-grounded-context-20261206/round1/selection-lock.json",
+          "synchronized_lock": "runs/rcr-synchronized-arms-20261206/selection-lock.json",
+          "grounding_checkpoints": {
+            "0": "runs/rcr-siglip2-pilot-20261205/current-seed0/best.pt",
+            "21": "runs/rcr-siglip2-pilot-20261205/gate0-seed21/best.pt"
+          }
+        },
+        "retrieval": {
+          "query_batch_size": 16,
+          "selector_batch_size": 128,
+          "coarse_batch_size": 64,
+          "fine_batch_size": 500
+        },
+        "evaluation": {
+          "enabled": true
+        },
+        "runtime": {
+          "device": "cuda",
+          "deterministic": true
+        },
+        "checkpoint": "/workspace/runs/rcr-context-reasoner-20261206/checkpoints/seed-21/best.pt",
+        "output": {
+          "dir": "runs/proposed"
+        }
+      },
+      "retrieval": {
+        "query_batch_size": 16,
+        "selector_batch_size": 128,
+        "coarse_batch_size": 64,
+        "fine_batch_size": 500
+      },
+      "score_schema_version": 8,
+      "schema_version": 8,
+      "score_config": {
+        "recipe": {
+          "top_m": 500,
+          "coarse_weights": [
+            0.25,
+            0.75
+          ],
+          "fine_weights": [
+            0.3825848698616028,
+            1.3399953842163086,
+            0.3273046016693115,
+            0.7555996179580688
+          ],
+          "identity_threshold": 0.2777097225189209,
+          "identity_weight": 0.48,
+          "context_weight": 1.44
+        },
+        "calibration": {
+          "confidence": {
+            "center": [
+              0.46582326190750095,
+              0.5202566811377115,
+              0.05959478419410051,
+              0.178433448677733,
+              0.7005263962101762,
+              0.9981021897810219
+            ],
+            "scale": [
+              0.15716939029576799,
+              0.15007367327856166,
+              0.12107803452917729,
+              0.1475908015775536,
+              0.25689778280774356,
+              0.04352250607847234
+            ],
+            "coef": [
+              0.7814028498721683,
+              0.7826426884655465,
+              0.2450299499487347,
+              -0.14372154604380744,
+              0.35043209948626153,
+              0.08640879307880436
+            ],
+            "bias": -0.47772711418305697,
+            "train_known": 6850,
+            "calibration_known": 1600,
+            "calibration_positive": 285,
+            "calibration_auc": 0.9143619505036356,
+            "training_input_sha256": "bd149e77ace039898132ce6dc2691df98bd4b44c3b21a21aceeeba115b351b58"
+          },
+          "identity_margin": 0.3781028389930725,
+          "context_scale": 0.3558959364891052
+        }
+      },
+      "recipe": {
+        "top_m": 500,
+        "coarse_weights": [
+          0.25,
+          0.75
+        ],
+        "fine_weights": [
+          0.3825848698616028,
+          1.3399953842163086,
+          0.3273046016693115,
+          0.7555996179580688
+        ],
+        "identity_threshold": 0.2777097225189209,
+        "identity_weight": 0.48,
+        "context_weight": 1.44
+      },
+      "calibration": {
+        "confidence": {
+          "center": [
+            0.46582326190750095,
+            0.5202566811377115,
+            0.05959478419410051,
+            0.178433448677733,
+            0.7005263962101762,
+            0.9981021897810219
+          ],
+          "scale": [
+            0.15716939029576799,
+            0.15007367327856166,
+            0.12107803452917729,
+            0.1475908015775536,
+            0.25689778280774356,
+            0.04352250607847234
+          ],
+          "coef": [
+            0.7814028498721683,
+            0.7826426884655465,
+            0.2450299499487347,
+            -0.14372154604380744,
+            0.35043209948626153,
+            0.08640879307880436
+          ],
+          "bias": -0.47772711418305697,
+          "train_known": 6850,
+          "calibration_known": 1600,
+          "calibration_positive": 285,
+          "calibration_auc": 0.9143619505036356,
+          "training_input_sha256": "bd149e77ace039898132ce6dc2691df98bd4b44c3b21a21aceeeba115b351b58"
+        },
+        "identity_margin": 0.3781028389930725,
+        "context_scale": 0.3558959364891052
+      },
+      "checkpoint": "/workspace/runs/rcr-context-reasoner-20261206/checkpoints/seed-21/best.pt",
+      "checkpoint_sha256": "39873e9c31c6147ea8d79e7f63c3bc122111f4a77646dfc733b0b401fbb48b0a",
+      "checkpoint_fingerprint": "a992ed41409e099cf2783891f209f27f9adcc75de4ccc5c617a4e501a5de7c1c",
+      "checkpoint_mode": "imported-locked",
+      "checkpoint_seed": 21,
+      "architecture_version": "siglip2-d-a4",
+      "checkpoint_provenance": {
+        "identity_lock_sha256": "f1e54a4374543917d8e4420ace6db818dd27e898a709274cd662fbb1a1870591",
+        "projections_sha256": "99adfa4f4a17d1c99a8b59a479e6b7d5a983aa99f8ec679348f21cb9f5eaf12b",
+        "projection_key": "21/3",
+        "grounding_checkpoint_sha256": "95ab8c5d06118f78bd5a25ff2a9be3e4423c6391f0e917b7d30338d12a933460",
+        "selectors_sha256": "88ecd6bb5ede699bf495560d37abf8621e523c3f777b830e06e18c37d175a86c",
+        "selector_fit_sha256": "ea18df76a93bb67b78416e3f99a0ec90cbf8c649bd024bed5b90405e1152ca56",
+        "confidence_lock_sha256": "b3c7b9e10f3e97db8f3e18d262d95ca370cb34ac45cab86b471993491be866c9",
+        "margin_lock_sha256": "624cae18a34d2d75e9f49faea8552f21e724519815fda56cb48952b24d703ee1",
+        "synchronized_lock_sha256": "172c84937435f3c775579559dba077d36e4bcb8df7a5dd4c46ed0ad216758c57"
+      },
+      "validation_sha256": "f7d03bfa85f5611850fb3e81a87fd96e6d459251b69905bc1a6af5ee9a7783c1",
+      "dataset_version": "0.1.0",
+      "dataset_sha256": "37e80d377a2e52ddbe9f37340adde011f8b362146d2eb40a56ca9d9ba31ef778",
+      "split": "val",
+      "split_sha256": "f7d03bfa85f5611850fb3e81a87fd96e6d459251b69905bc1a6af5ee9a7783c1",
+      "sample_ids_sha256": "a4128762405ae28382474eb3e02746bc779f0af54c4c6b82dd5cad418e13bbaf",
+      "gallery_ids_sha256": "6950a307164d154931a88b54d82995aefb173b1256dd403a5c11050311a117be",
+      "num_queries": 1799,
+      "num_gallery": 5684,
+      "case_counts": {
+        "INDIVIDUAL": 1320,
+        "GROUP": 168,
+        "DUAL": 149,
+        "RELATIONAL": 162
+      },
+      "evaluation_protocol": "rcr-id-full-v1",
+      "self_exclusion": "query_image",
+      "ranking_scope": "complete_split_gallery",
+      "created_at": "2026-12-07T11:35:15.066107+00:00",
+      "git_commit": null,
+      "git_dirty": null,
+      "runtime": {
+        "python": "3.12.16",
+        "platform": "Linux 5.15.0-204-generic x86_64",
+        "device": "cuda",
+        "cuda": "13.0",
+        "gpu": "NVIDIA GeForce RTX 4060",
+        "packages": {
+          "torch": "2.14.1+cu130",
+          "torchvision": "0.29.1+cu130",
+          "numpy": "2.4.6",
+          "Pillow": "11.3.0",
+          "transformers": "4.57.6",
+          "scipy": "1.15.2",
+          "PyYAML": "6.0.2"
+        }
+      },
+      "caches": {
+        "detection_cache_id": "12f87c03fab408b55ed59df620eeb1f41f8f3fc747c3936fdf4ea50d4ac6a6ba",
+        "detector": {
+          "model": "BPJDet-S-CrowdHuman-head",
+          "image_size": 1536,
+          "body_threshold": 0.3,
+          "head_threshold": 0.1,
+          "body_iou": 0.6,
+          "head_iou": 0.3,
+          "head_inside": 0.6
+        },
+        "crop": {
+          "cache_id": "37611f14781996f40ebb5a0effd355e98465e7b927f7c5ed332727cee5fec8a0",
+          "encoder": {
+            "model": "google/siglip2-base-patch16-256",
+            "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "scene_size": [
+              256,
+              256
+            ]
+          },
+          "preprocessing": {
+            "version": "bpjdet-pixel-crops-v1",
+            "source": "original RGB image (PIL convert)",
+            "crop": "PIL crop on BPJDet body/head pixel boxes",
+            "resize": "aspect-preserving BICUBIC letterbox to 256x256",
+            "processor": "SigLIP 2 slow image processor with do_resize=False",
+            "compute_dtype": "float32",
+            "storage_dtype": "float16",
+            "vector": "vision pooler_output",
+            "absent_head": "zero vector"
+          },
+          "detection_cache_id": "12f87c03fab408b55ed59df620eeb1f41f8f3fc747c3936fdf4ea50d4ac6a6ba"
+        },
+        "scene_cache_id": "26dd1f87a7709d282e8fad0b2803eca9",
+        "image_encoder": {
+          "model": "google/siglip2-base-patch16-256",
+          "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+          "scene_size": [
+            256,
+            256
+          ]
+        },
+        "token_text": {
+          "policy": {
+            "version": "siglip2-condition-spans-v1",
+            "model": "google/siglip2-base-patch16-256",
+            "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "context_length": 64,
+            "normalization": "casefold-and-anonymous-subject-markers",
+            "attention": "all-native-positions",
+            "long_text": "ordered-63-token-blocks"
+          },
+          "dim": 768,
+          "dtype": "float16",
+          "cache_id": "348b132013624bf8933693f3763c1f1e"
+        },
+        "native_text": {
+          "policy": {
+            "version": "siglip2-native-pooled-v1",
+            "model": "google/siglip2-base-patch16-256",
+            "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "tokenizer": "fast, add_special_tokens=False, truncation=False",
+            "blocks": "63 content tokens + EOS(1), right-padded with 0 to 64",
+            "pooling": "pooler_output per block, sum weighted by length incl. EOS, L2",
+            "dtype": "float32",
+            "empty_text": "zero vector"
+          },
+          "cache_id": "fa5b3dcfc7e74171a8baa6441dc34e5a"
+        },
+        "index_sha256": {
+          "detection_cache": "aae2f84058f54330c7e404c68f5fd865a3f72a88ef7848d9ff3ae3fab052f184",
+          "crop_cache": "4e5bac63a058fea3d529672436c277b073d3b4ff5316b3d098f177a671ef7acf",
+          "scene_cache": "73ba78e4939f2ada0cd7ef9623942d46757046dae87d5c671d358d002ad466a2",
+          "text_cache": "2ee814570e8105213467effa20378836e90e1071fb37ea77f832b5bee7c9fb60",
+          "native_text_cache": "e9f40ce0dcbdc73e888f22b769eb3a64f133e83029075684babb49c6c4c08448"
+        }
+      },
+      "routes": {
+        "fallback-unsupported": 1478,
+        "selector": 301,
+        "no-detections": 17,
+        "fallback-null": 3
+      },
+      "query_subset": false,
+      "elapsed_seconds": 91.48856625589542,
+      "timings_seconds": {
+        "grounding": 6.423191855894402,
+        "coarse": 5.631146179977804,
+        "fine": 73.56178389908746
+      },
+      "source_sha256": "ca13929e56e817e33f8ac781d5347f27381e7938066911296dacd3fcf4ec9642"
+    }
+  ]
+}

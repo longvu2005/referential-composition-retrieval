@@ -1,0 +1,667 @@
+{
+ "S_D": {
+  "top_ap": 63.928,
+  "full_ap": 63.686,
+  "full_r1": 58.706,
+  "same_id_ap": 74.52,
+  "id_r1": 81.055,
+  "INDIVIDUAL": 64.64,
+  "GROUP": 62.122,
+  "DUAL": 60.852,
+  "RELATIONAL": 60.212,
+  "macro": 61.957
+ },
+ "arms": {
+  "LX-rank16-lr3e-5-s7": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "columns": [
+     "idb",
+     "idh",
+     "hv",
+     "body",
+     "head",
+     "nb",
+     "nh",
+     "q1",
+     "q2",
+     "q3",
+     "q4",
+     "c1",
+     "c2",
+     "c3",
+     "c4",
+     "rv"
+    ],
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "against": [
+     "L-idn-qe-rv",
+     "LX-rank16-lr3e-5"
+    ],
+    "seed": 7
+   },
+   "train_crossfit": {
+    "top_ap": 72.409,
+    "full_ap": 72.069,
+    "full_r1": 67.27,
+    "same_id_ap": 81.592,
+    "id_r1": 83.916,
+    "INDIVIDUAL": 72.855,
+    "GROUP": 73.711,
+    "DUAL": 72.372,
+    "RELATIONAL": 64.182,
+    "macro": 70.78,
+    "top_ap vs S_D": [
+     8.481,
+     7.497,
+     9.581
+    ],
+    "full_ap vs S_D": [
+     8.384,
+     7.399,
+     9.477
+    ],
+    "same_id_ap vs S_D": [
+     7.073,
+     6.153,
+     8.087
+    ],
+    "id_r1 vs S_D": [
+     2.861,
+     1.876,
+     3.879
+    ],
+    "INDIVIDUAL vs S_D": [
+     8.215,
+     7.019,
+     9.51
+    ],
+    "GROUP vs S_D": [
+     11.589,
+     8.414,
+     15.229
+    ],
+    "DUAL vs S_D": [
+     11.52,
+     8.622,
+     14.255
+    ],
+    "RELATIONAL vs S_D": [
+     3.97,
+     2.037,
+     6.123
+    ],
+    "top_ap vs L-idn-qe-rv": [
+     0.934,
+     0.297,
+     1.601
+    ],
+    "full_ap vs L-idn-qe-rv": [
+     0.893,
+     0.26,
+     1.549
+    ],
+    "same_id_ap vs L-idn-qe-rv": [
+     1.331,
+     0.747,
+     1.942
+    ],
+    "id_r1 vs L-idn-qe-rv": [
+     -0.542,
+     -1.255,
+     0.169
+    ],
+    "INDIVIDUAL vs L-idn-qe-rv": [
+     0.692,
+     -0.021,
+     1.477
+    ],
+    "GROUP vs L-idn-qe-rv": [
+     1.794,
+     0.165,
+     3.577
+    ],
+    "DUAL vs L-idn-qe-rv": [
+     1.898,
+     -0.134,
+     3.984
+    ],
+    "RELATIONAL vs L-idn-qe-rv": [
+     0.726,
+     -1.43,
+     2.602
+    ],
+    "top_ap vs LX-rank16-lr3e-5": [
+     0.168,
+     -0.238,
+     0.601
+    ],
+    "full_ap vs LX-rank16-lr3e-5": [
+     0.172,
+     -0.228,
+     0.598
+    ],
+    "same_id_ap vs LX-rank16-lr3e-5": [
+     0.217,
+     -0.182,
+     0.628
+    ],
+    "id_r1 vs LX-rank16-lr3e-5": [
+     -0.603,
+     -1.14,
+     -0.108
+    ],
+    "INDIVIDUAL vs LX-rank16-lr3e-5": [
+     0.204,
+     -0.202,
+     0.669
+    ],
+    "GROUP vs LX-rank16-lr3e-5": [
+     0.751,
+     -0.357,
+     1.762
+    ],
+    "DUAL vs LX-rank16-lr3e-5": [
+     -0.506,
+     -2.054,
+     1.247
+    ],
+    "RELATIONAL vs LX-rank16-lr3e-5": [
+     -0.049,
+     -1.392,
+     1.139
+    ]
+   }
+  },
+  "LX-rank16-lr3e-5-s21": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "columns": [
+     "idb",
+     "idh",
+     "hv",
+     "body",
+     "head",
+     "nb",
+     "nh",
+     "q1",
+     "q2",
+     "q3",
+     "q4",
+     "c1",
+     "c2",
+     "c3",
+     "c4",
+     "rv"
+    ],
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "against": [
+     "L-idn-qe-rv",
+     "LX-rank16-lr3e-5"
+    ],
+    "seed": 21
+   },
+   "train_crossfit": {
+    "top_ap": 72.647,
+    "full_ap": 72.317,
+    "full_r1": 67.576,
+    "same_id_ap": 81.638,
+    "id_r1": 84.6,
+    "INDIVIDUAL": 73.324,
+    "GROUP": 73.646,
+    "DUAL": 71.293,
+    "RELATIONAL": 64.137,
+    "macro": 70.6,
+    "top_ap vs S_D": [
+     8.719,
+     7.827,
+     9.751
+    ],
+    "full_ap vs S_D": [
+     8.631,
+     7.75,
+     9.65
+    ],
+    "same_id_ap vs S_D": [
+     7.118,
+     6.297,
+     8.022
+    ],
+    "id_r1 vs S_D": [
+     3.546,
+     2.595,
+     4.57
+    ],
+    "INDIVIDUAL vs S_D": [
+     8.684,
+     7.564,
+     9.876
+    ],
+    "GROUP vs S_D": [
+     11.524,
+     8.25,
+     15.182
+    ],
+    "DUAL vs S_D": [
+     10.441,
+     7.719,
+     12.946
+    ],
+    "RELATIONAL vs S_D": [
+     3.926,
+     2.026,
+     6.156
+    ],
+    "top_ap vs L-idn-qe-rv": [
+     1.172,
+     0.669,
+     1.771
+    ],
+    "full_ap vs L-idn-qe-rv": [
+     1.14,
+     0.646,
+     1.728
+    ],
+    "same_id_ap vs L-idn-qe-rv": [
+     1.377,
+     0.92,
+     1.866
+    ],
+    "id_r1 vs L-idn-qe-rv": [
+     0.143,
+     -0.489,
+     0.816
+    ],
+    "INDIVIDUAL vs L-idn-qe-rv": [
+     1.162,
+     0.543,
+     1.856
+    ],
+    "GROUP vs L-idn-qe-rv": [
+     1.729,
+     0.026,
+     3.606
+    ],
+    "DUAL vs L-idn-qe-rv": [
+     0.819,
+     -1.077,
+     2.799
+    ],
+    "RELATIONAL vs L-idn-qe-rv": [
+     0.682,
+     -1.356,
+     2.62
+    ],
+    "top_ap vs LX-rank16-lr3e-5": [
+     0.406,
+     -0.013,
+     0.811
+    ],
+    "full_ap vs LX-rank16-lr3e-5": [
+     0.42,
+     0.009,
+     0.819
+    ],
+    "same_id_ap vs LX-rank16-lr3e-5": [
+     0.262,
+     -0.029,
+     0.548
+    ],
+    "id_r1 vs LX-rank16-lr3e-5": [
+     0.082,
+     -0.55,
+     0.676
+    ],
+    "INDIVIDUAL vs LX-rank16-lr3e-5": [
+     0.673,
+     0.257,
+     1.085
+    ],
+    "GROUP vs LX-rank16-lr3e-5": [
+     0.686,
+     -0.5,
+     1.909
+    ],
+    "DUAL vs LX-rank16-lr3e-5": [
+     -1.585,
+     -2.602,
+     -0.339
+    ],
+    "RELATIONAL vs LX-rank16-lr3e-5": [
+     -0.093,
+     -1.216,
+     1.001
+    ]
+   }
+  },
+  "LX-R4-slow": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "columns": [
+     "idb",
+     "idh",
+     "hv",
+     "body",
+     "head",
+     "nb",
+     "nh",
+     "q1",
+     "q2",
+     "q3",
+     "q4",
+     "c1",
+     "c2",
+     "c3",
+     "c4",
+     "rv"
+    ],
+    "relation": 4,
+    "against": [
+     "L-idn-qe-rv",
+     "LX-R4"
+    ],
+    "readout_lr": 3e-05
+   },
+   "train_crossfit": {
+    "top_ap": 71.447,
+    "full_ap": 71.143,
+    "full_r1": 66.411,
+    "same_id_ap": 80.414,
+    "id_r1": 84.417,
+    "INDIVIDUAL": 72.06,
+    "GROUP": 72.862,
+    "DUAL": 70.894,
+    "RELATIONAL": 62.634,
+    "macro": 69.612,
+    "top_ap vs S_D": [
+     7.519,
+     6.748,
+     8.376
+    ],
+    "full_ap vs S_D": [
+     7.457,
+     6.689,
+     8.308
+    ],
+    "same_id_ap vs S_D": [
+     5.894,
+     5.142,
+     6.758
+    ],
+    "id_r1 vs S_D": [
+     3.362,
+     2.43,
+     4.213
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.42,
+     6.493,
+     8.37
+    ],
+    "GROUP vs S_D": [
+     10.74,
+     8.03,
+     13.782
+    ],
+    "DUAL vs S_D": [
+     10.042,
+     7.546,
+     12.254
+    ],
+    "RELATIONAL vs S_D": [
+     2.423,
+     0.193,
+     5.151
+    ],
+    "top_ap vs L-idn-qe-rv": [
+     -0.028,
+     -0.312,
+     0.277
+    ],
+    "full_ap vs L-idn-qe-rv": [
+     -0.034,
+     -0.316,
+     0.268
+    ],
+    "same_id_ap vs L-idn-qe-rv": [
+     0.153,
+     -0.142,
+     0.456
+    ],
+    "id_r1 vs L-idn-qe-rv": [
+     -0.041,
+     -0.541,
+     0.396
+    ],
+    "INDIVIDUAL vs L-idn-qe-rv": [
+     -0.102,
+     -0.363,
+     0.17
+    ],
+    "GROUP vs L-idn-qe-rv": [
+     0.946,
+     -0.162,
+     2.232
+    ],
+    "DUAL vs L-idn-qe-rv": [
+     0.42,
+     -0.949,
+     1.819
+    ],
+    "RELATIONAL vs L-idn-qe-rv": [
+     -0.821,
+     -2.304,
+     0.755
+    ],
+    "top_ap vs LX-R4": [
+     0.681,
+     0.414,
+     0.987
+    ],
+    "full_ap vs LX-R4": [
+     0.684,
+     0.418,
+     0.99
+    ],
+    "same_id_ap vs LX-R4": [
+     0.262,
+     0.045,
+     0.523
+    ],
+    "id_r1 vs LX-R4": [
+     0.623,
+     0.266,
+     0.993
+    ],
+    "INDIVIDUAL vs LX-R4": [
+     0.013,
+     -0.139,
+     0.177
+    ],
+    "GROUP vs LX-R4": [
+     -0.274,
+     -0.777,
+     0.215
+    ],
+    "DUAL vs LX-R4": [
+     6.418,
+     4.352,
+     8.743
+    ],
+    "RELATIONAL vs LX-R4": [
+     1.924,
+     0.686,
+     3.155
+    ]
+   }
+  },
+  "LX-R4-slow-swap": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "columns": [
+     "idb",
+     "idh",
+     "hv",
+     "body",
+     "head",
+     "nb",
+     "nh",
+     "q1",
+     "q2",
+     "q3",
+     "q4",
+     "c1",
+     "c2",
+     "c3",
+     "c4",
+     "rv"
+    ],
+    "relation": 4,
+    "against": [
+     "L-idn-qe-rv",
+     "LX-R4-slow"
+    ],
+    "readout_lr": 3e-05,
+    "rel_swap_eval": true
+   },
+   "train_crossfit": {
+    "top_ap": 71.401,
+    "full_ap": 71.105,
+    "full_r1": 66.381,
+    "same_id_ap": 80.352,
+    "id_r1": 84.437,
+    "INDIVIDUAL": 72.06,
+    "GROUP": 72.862,
+    "DUAL": 70.2,
+    "RELATIONAL": 62.823,
+    "macro": 69.486,
+    "top_ap vs S_D": [
+     7.473,
+     6.711,
+     8.33
+    ],
+    "full_ap vs S_D": [
+     7.419,
+     6.663,
+     8.275
+    ],
+    "same_id_ap vs S_D": [
+     5.832,
+     5.093,
+     6.66
+    ],
+    "id_r1 vs S_D": [
+     3.382,
+     2.457,
+     4.259
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.42,
+     6.493,
+     8.37
+    ],
+    "GROUP vs S_D": [
+     10.74,
+     8.03,
+     13.782
+    ],
+    "DUAL vs S_D": [
+     9.348,
+     6.936,
+     11.503
+    ],
+    "RELATIONAL vs S_D": [
+     2.611,
+     0.364,
+     5.318
+    ],
+    "top_ap vs L-idn-qe-rv": [
+     -0.074,
+     -0.368,
+     0.24
+    ],
+    "full_ap vs L-idn-qe-rv": [
+     -0.071,
+     -0.363,
+     0.24
+    ],
+    "same_id_ap vs L-idn-qe-rv": [
+     0.091,
+     -0.213,
+     0.391
+    ],
+    "id_r1 vs L-idn-qe-rv": [
+     -0.02,
+     -0.485,
+     0.391
+    ],
+    "INDIVIDUAL vs L-idn-qe-rv": [
+     -0.102,
+     -0.363,
+     0.17
+    ],
+    "GROUP vs L-idn-qe-rv": [
+     0.946,
+     -0.162,
+     2.232
+    ],
+    "DUAL vs L-idn-qe-rv": [
+     -0.274,
+     -1.788,
+     1.302
+    ],
+    "RELATIONAL vs L-idn-qe-rv": [
+     -0.633,
+     -2.268,
+     1.043
+    ],
+    "top_ap vs LX-R4-slow": [
+     -0.046,
+     -0.17,
+     0.079
+    ],
+    "full_ap vs LX-R4-slow": [
+     -0.038,
+     -0.16,
+     0.087
+    ],
+    "same_id_ap vs LX-R4-slow": [
+     -0.063,
+     -0.164,
+     0.045
+    ],
+    "id_r1 vs LX-R4-slow": [
+     0.02,
+     -0.185,
+     0.218
+    ],
+    "INDIVIDUAL vs LX-R4-slow": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "GROUP vs LX-R4-slow": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "DUAL vs LX-R4-slow": [
+     -0.694,
+     -1.584,
+     0.22
+    ],
+    "RELATIONAL vs LX-R4-slow": [
+     0.188,
+     -0.777,
+     1.209
+    ]
+   }
+  }
+ }
+}

@@ -1,0 +1,757 @@
+{
+ "S_D": {
+  "top_ap": 63.928,
+  "full_ap": 63.686,
+  "same_id_ap": 74.52,
+  "id_r1": 81.055,
+  "INDIVIDUAL": 64.64,
+  "GROUP": 62.122,
+  "DUAL": 60.852,
+  "RELATIONAL": 60.212,
+  "macro": 61.957
+ },
+ "arms": {
+  "C-global": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "supports": [
+     "global"
+    ],
+    "against": [
+     "B1-sent"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 64.62,
+    "probe_bind INDIVIDUAL": 67.13,
+    "probe_bind GROUP": 55.61,
+    "probe_bind DUAL": 60.09,
+    "probe_bind RELATIONAL": 63.24,
+    "probe_role": 49.9,
+    "probe_role DUAL": 50.11,
+    "probe_role RELATIONAL": 49.72,
+    "top_ap": 71.971,
+    "full_ap": 71.627,
+    "same_id_ap": 82.002,
+    "id_r1": 83.722,
+    "INDIVIDUAL": 72.873,
+    "GROUP": 74.976,
+    "DUAL": 68.737,
+    "RELATIONAL": 61.256,
+    "macro": 69.46,
+    "full_ap vs S_D": [
+     7.941,
+     6.89,
+     8.978
+    ],
+    "same_id_ap vs S_D": [
+     7.482,
+     6.49,
+     8.449
+    ],
+    "id_r1 vs S_D": [
+     2.667,
+     1.581,
+     3.802
+    ],
+    "INDIVIDUAL vs S_D": [
+     8.233,
+     6.909,
+     9.489
+    ],
+    "GROUP vs S_D": [
+     12.853,
+     9.762,
+     16.418
+    ],
+    "DUAL vs S_D": [
+     7.885,
+     5.327,
+     10.388
+    ],
+    "RELATIONAL vs S_D": [
+     1.044,
+     -1.248,
+     3.498
+    ],
+    "full_ap vs B1-sent": [
+     0.417,
+     -0.21,
+     0.995
+    ],
+    "same_id_ap vs B1-sent": [
+     0.753,
+     0.137,
+     1.296
+    ],
+    "id_r1 vs B1-sent": [
+     0.0,
+     -0.728,
+     0.762
+    ],
+    "INDIVIDUAL vs B1-sent": [
+     0.632,
+     -0.077,
+     1.269
+    ],
+    "GROUP vs B1-sent": [
+     1.777,
+     0.08,
+     3.271
+    ],
+    "DUAL vs B1-sent": [
+     -1.087,
+     -3.196,
+     1.299
+    ],
+    "RELATIONAL vs B1-sent": [
+     -1.26,
+     -3.185,
+     0.541
+    ],
+    "probe_bind DUAL vs B1-sent": [
+     0.411,
+     -2.489,
+     3.502
+    ],
+    "probe_bind RELATIONAL vs B1-sent": [
+     2.143,
+     -0.968,
+     5.822
+    ],
+    "probe_bind INDIVIDUAL vs B1-sent": [
+     0.445,
+     -0.614,
+     1.399
+    ],
+    "probe_bind GROUP vs B1-sent": [
+     0.858,
+     -2.157,
+     3.776
+    ],
+    "probe_role DUAL vs B1-sent": [
+     -0.136,
+     -0.913,
+     0.697
+    ],
+    "probe_role RELATIONAL vs B1-sent": [
+     0.044,
+     -0.73,
+     0.767
+    ]
+   }
+  },
+  "PGA-self": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "supports": [
+     "map_g1",
+     "map_g1.5",
+     "map_g2",
+     "map_g3",
+     "global"
+    ],
+    "against": [
+     "B1-sent",
+     "C-global"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 64.63,
+    "probe_bind INDIVIDUAL": 66.99,
+    "probe_bind GROUP": 55.62,
+    "probe_bind DUAL": 62.76,
+    "probe_bind RELATIONAL": 61.83,
+    "probe_role": 49.95,
+    "probe_role DUAL": 50.09,
+    "probe_role RELATIONAL": 49.82,
+    "top_ap": 71.821,
+    "full_ap": 71.478,
+    "same_id_ap": 81.961,
+    "id_r1": 83.783,
+    "INDIVIDUAL": 72.641,
+    "GROUP": 74.125,
+    "DUAL": 69.686,
+    "RELATIONAL": 61.49,
+    "macro": 69.486,
+    "full_ap vs S_D": [
+     7.793,
+     6.718,
+     8.85
+    ],
+    "same_id_ap vs S_D": [
+     7.441,
+     6.467,
+     8.383
+    ],
+    "id_r1 vs S_D": [
+     2.728,
+     1.611,
+     3.847
+    ],
+    "INDIVIDUAL vs S_D": [
+     8.001,
+     6.649,
+     9.252
+    ],
+    "GROUP vs S_D": [
+     12.003,
+     8.911,
+     15.512
+    ],
+    "DUAL vs S_D": [
+     8.835,
+     6.223,
+     11.256
+    ],
+    "RELATIONAL vs S_D": [
+     1.279,
+     -0.97,
+     3.833
+    ],
+    "full_ap vs B1-sent": [
+     0.269,
+     -0.326,
+     0.796
+    ],
+    "same_id_ap vs B1-sent": [
+     0.712,
+     0.143,
+     1.228
+    ],
+    "id_r1 vs B1-sent": [
+     0.061,
+     -0.667,
+     0.784
+    ],
+    "INDIVIDUAL vs B1-sent": [
+     0.4,
+     -0.309,
+     1.025
+    ],
+    "GROUP vs B1-sent": [
+     0.926,
+     -0.921,
+     2.518
+    ],
+    "DUAL vs B1-sent": [
+     -0.138,
+     -1.981,
+     2.061
+    ],
+    "RELATIONAL vs B1-sent": [
+     -1.025,
+     -2.602,
+     0.437
+    ],
+    "probe_bind DUAL vs B1-sent": [
+     3.076,
+     0.112,
+     6.286
+    ],
+    "probe_bind RELATIONAL vs B1-sent": [
+     0.737,
+     -2.441,
+     4.176
+    ],
+    "probe_bind INDIVIDUAL vs B1-sent": [
+     0.304,
+     -0.717,
+     1.214
+    ],
+    "probe_bind GROUP vs B1-sent": [
+     0.861,
+     -2.551,
+     3.97
+    ],
+    "probe_role DUAL vs B1-sent": [
+     -0.154,
+     -0.819,
+     0.659
+    ],
+    "probe_role RELATIONAL vs B1-sent": [
+     0.151,
+     -0.659,
+     0.886
+    ],
+    "full_ap vs C-global": [
+     -0.148,
+     -0.445,
+     0.125
+    ],
+    "same_id_ap vs C-global": [
+     -0.041,
+     -0.333,
+     0.24
+    ],
+    "id_r1 vs C-global": [
+     0.061,
+     -0.401,
+     0.486
+    ],
+    "INDIVIDUAL vs C-global": [
+     -0.232,
+     -0.591,
+     0.098
+    ],
+    "GROUP vs C-global": [
+     -0.851,
+     -1.749,
+     -0.099
+    ],
+    "DUAL vs C-global": [
+     0.95,
+     -0.448,
+     2.21
+    ],
+    "RELATIONAL vs C-global": [
+     0.235,
+     -0.705,
+     1.333
+    ],
+    "probe_bind DUAL vs C-global": [
+     2.665,
+     0.024,
+     5.675
+    ],
+    "probe_bind RELATIONAL vs C-global": [
+     -1.406,
+     -4.777,
+     1.441
+    ],
+    "probe_bind INDIVIDUAL vs C-global": [
+     -0.14,
+     -1.165,
+     0.797
+    ],
+    "probe_bind GROUP vs C-global": [
+     0.003,
+     -2.979,
+     2.867
+    ],
+    "probe_role DUAL vs C-global": [
+     -0.019,
+     -0.804,
+     0.777
+    ],
+    "probe_role RELATIONAL vs C-global": [
+     0.107,
+     -0.493,
+     0.687
+    ]
+   }
+  },
+  "PGA-anch": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "supports": [
+     "map_g1",
+     "map_g1.5",
+     "map_g2",
+     "map_g3"
+    ],
+    "against": [
+     "B1-sent",
+     "PGA-self"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 65.68,
+    "probe_bind INDIVIDUAL": 67.85,
+    "probe_bind GROUP": 57.39,
+    "probe_bind DUAL": 63.89,
+    "probe_bind RELATIONAL": 63.16,
+    "probe_role": 50.25,
+    "probe_role DUAL": 50.49,
+    "probe_role RELATIONAL": 50.05,
+    "top_ap": 71.74,
+    "full_ap": 71.41,
+    "same_id_ap": 81.83,
+    "id_r1": 83.558,
+    "INDIVIDUAL": 72.627,
+    "GROUP": 74.397,
+    "DUAL": 68.796,
+    "RELATIONAL": 61.372,
+    "macro": 69.298,
+    "full_ap vs S_D": [
+     7.724,
+     6.621,
+     8.816
+    ],
+    "same_id_ap vs S_D": [
+     7.31,
+     6.265,
+     8.29
+    ],
+    "id_r1 vs S_D": [
+     2.504,
+     1.368,
+     3.673
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.987,
+     6.633,
+     9.258
+    ],
+    "GROUP vs S_D": [
+     12.274,
+     9.281,
+     15.771
+    ],
+    "DUAL vs S_D": [
+     7.944,
+     5.182,
+     10.456
+    ],
+    "RELATIONAL vs S_D": [
+     1.16,
+     -0.979,
+     3.565
+    ],
+    "full_ap vs B1-sent": [
+     0.2,
+     -0.42,
+     0.756
+    ],
+    "same_id_ap vs B1-sent": [
+     0.581,
+     -0.02,
+     1.119
+    ],
+    "id_r1 vs B1-sent": [
+     -0.163,
+     -0.907,
+     0.621
+    ],
+    "INDIVIDUAL vs B1-sent": [
+     0.386,
+     -0.317,
+     1.019
+    ],
+    "GROUP vs B1-sent": [
+     1.198,
+     -1.024,
+     3.268
+    ],
+    "DUAL vs B1-sent": [
+     -1.028,
+     -2.82,
+     1.051
+    ],
+    "RELATIONAL vs B1-sent": [
+     -1.143,
+     -2.878,
+     0.41
+    ],
+    "probe_bind DUAL vs B1-sent": [
+     4.204,
+     1.431,
+     7.392
+    ],
+    "probe_bind RELATIONAL vs B1-sent": [
+     2.069,
+     -1.551,
+     5.94
+    ],
+    "probe_bind INDIVIDUAL vs B1-sent": [
+     1.162,
+     0.106,
+     2.233
+    ],
+    "probe_bind GROUP vs B1-sent": [
+     2.637,
+     -0.867,
+     5.865
+    ],
+    "probe_role DUAL vs B1-sent": [
+     0.243,
+     -0.533,
+     1.053
+    ],
+    "probe_role RELATIONAL vs B1-sent": [
+     0.374,
+     -0.367,
+     1.135
+    ],
+    "full_ap vs PGA-self": [
+     -0.069,
+     -0.266,
+     0.13
+    ],
+    "same_id_ap vs PGA-self": [
+     -0.131,
+     -0.344,
+     0.101
+    ],
+    "id_r1 vs PGA-self": [
+     -0.225,
+     -0.556,
+     0.147
+    ],
+    "INDIVIDUAL vs PGA-self": [
+     -0.014,
+     -0.273,
+     0.251
+    ],
+    "GROUP vs PGA-self": [
+     0.272,
+     -0.569,
+     1.183
+    ],
+    "DUAL vs PGA-self": [
+     -0.891,
+     -1.898,
+     0.019
+    ],
+    "RELATIONAL vs PGA-self": [
+     -0.118,
+     -0.79,
+     0.503
+    ],
+    "probe_bind DUAL vs PGA-self": [
+     1.129,
+     -1.465,
+     3.529
+    ],
+    "probe_bind RELATIONAL vs PGA-self": [
+     1.332,
+     -1.645,
+     4.441
+    ],
+    "probe_bind INDIVIDUAL vs PGA-self": [
+     0.858,
+     -0.08,
+     1.892
+    ],
+    "probe_bind GROUP vs PGA-self": [
+     1.776,
+     -0.788,
+     4.367
+    ],
+    "probe_role DUAL vs PGA-self": [
+     0.397,
+     -0.436,
+     1.178
+    ],
+    "probe_role RELATIONAL vs PGA-self": [
+     0.223,
+     -0.349,
+     0.857
+    ]
+   }
+  },
+  "PGA-shuf": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "supports": [
+     "map_g1",
+     "map_g1.5",
+     "map_g2",
+     "map_g3",
+     "global"
+    ],
+    "support_shuffle": true,
+    "against": [
+     "B1-sent",
+     "PGA-self"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 63.91,
+    "probe_bind INDIVIDUAL": 66.48,
+    "probe_bind GROUP": 54.48,
+    "probe_bind DUAL": 58.66,
+    "probe_bind RELATIONAL": 63.22,
+    "probe_role": 49.76,
+    "probe_role DUAL": 50.1,
+    "probe_role RELATIONAL": 49.46,
+    "top_ap": 71.92,
+    "full_ap": 71.584,
+    "same_id_ap": 81.988,
+    "id_r1": 83.763,
+    "INDIVIDUAL": 72.621,
+    "GROUP": 75.026,
+    "DUAL": 69.588,
+    "RELATIONAL": 61.983,
+    "macro": 69.804,
+    "full_ap vs S_D": [
+     7.898,
+     6.828,
+     8.953
+    ],
+    "same_id_ap vs S_D": [
+     7.468,
+     6.479,
+     8.437
+    ],
+    "id_r1 vs S_D": [
+     2.708,
+     1.566,
+     3.858
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.981,
+     6.633,
+     9.234
+    ],
+    "GROUP vs S_D": [
+     12.904,
+     9.956,
+     16.348
+    ],
+    "DUAL vs S_D": [
+     8.736,
+     5.737,
+     11.4
+    ],
+    "RELATIONAL vs S_D": [
+     1.771,
+     -0.396,
+     4.201
+    ],
+    "full_ap vs B1-sent": [
+     0.375,
+     -0.225,
+     0.917
+    ],
+    "same_id_ap vs B1-sent": [
+     0.739,
+     0.183,
+     1.241
+    ],
+    "id_r1 vs B1-sent": [
+     0.041,
+     -0.747,
+     0.841
+    ],
+    "INDIVIDUAL vs B1-sent": [
+     0.38,
+     -0.314,
+     0.993
+    ],
+    "GROUP vs B1-sent": [
+     1.827,
+     0.134,
+     3.4
+    ],
+    "DUAL vs B1-sent": [
+     -0.236,
+     -2.115,
+     2.031
+    ],
+    "RELATIONAL vs B1-sent": [
+     -0.532,
+     -2.392,
+     1.13
+    ],
+    "probe_bind DUAL vs B1-sent": [
+     -1.025,
+     -4.146,
+     2.363
+    ],
+    "probe_bind RELATIONAL vs B1-sent": [
+     2.123,
+     -1.232,
+     5.773
+    ],
+    "probe_bind INDIVIDUAL vs B1-sent": [
+     -0.205,
+     -1.269,
+     0.801
+    ],
+    "probe_bind GROUP vs B1-sent": [
+     -0.277,
+     -2.952,
+     2.048
+    ],
+    "probe_role DUAL vs B1-sent": [
+     -0.147,
+     -0.879,
+     0.671
+    ],
+    "probe_role RELATIONAL vs B1-sent": [
+     -0.207,
+     -1.036,
+     0.511
+    ],
+    "full_ap vs PGA-self": [
+     0.106,
+     -0.204,
+     0.43
+    ],
+    "same_id_ap vs PGA-self": [
+     0.027,
+     -0.231,
+     0.288
+    ],
+    "id_r1 vs PGA-self": [
+     -0.02,
+     -0.514,
+     0.501
+    ],
+    "INDIVIDUAL vs PGA-self": [
+     -0.02,
+     -0.367,
+     0.334
+    ],
+    "GROUP vs PGA-self": [
+     0.901,
+     0.157,
+     1.891
+    ],
+    "DUAL vs PGA-self": [
+     -0.098,
+     -1.472,
+     1.256
+    ],
+    "RELATIONAL vs PGA-self": [
+     0.492,
+     -0.477,
+     1.409
+    ],
+    "probe_bind DUAL vs PGA-self": [
+     -4.1,
+     -7.083,
+     -1.489
+    ],
+    "probe_bind RELATIONAL vs PGA-self": [
+     1.386,
+     -1.57,
+     4.645
+    ],
+    "probe_bind INDIVIDUAL vs PGA-self": [
+     -0.509,
+     -1.407,
+     0.437
+    ],
+    "probe_bind GROUP vs PGA-self": [
+     -1.138,
+     -4.008,
+     1.695
+    ],
+    "probe_role DUAL vs PGA-self": [
+     0.008,
+     -0.831,
+     0.845
+    ],
+    "probe_role RELATIONAL vs PGA-self": [
+     -0.358,
+     -0.939,
+     0.212
+    ]
+   }
+  }
+ }
+}

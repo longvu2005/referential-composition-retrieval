@@ -1,4 +1,4 @@
-"""Coordinate transforms for full-image letterboxing; independent of encoders."""
+"""Transform pixel boxes into letterbox coordinates and normalized selector geometry."""
 
 import torch
 
@@ -32,3 +32,42 @@ def boxes_to_scene(
     size = boxes.new_tensor([scene_width, scene_height] * 2)
     clipped = torch.minimum(boxes.clamp_min(0), boxes.new_tensor([width, height] * 2))
     return (clipped * factors + offset) / size
+
+
+def relative_positions(boxes, heads, head_valid):
+    """Geometry from BPJDet boxes normalized to the whole image.
+
+    Columns: body center (2), body size (2), head size (2), anchor x,
+    relative left-right rank and head validity. The horizontal anchor is the
+    head center when the head is valid. Equal anchors share their rank.
+    """
+    center = (boxes[:, :2] + boxes[:, 2:]) * 0.5
+    sizes = boxes[:, 2:] - boxes[:, :2]
+    head_center = (heads[:, :2] + heads[:, 2:]) * 0.5
+    head_size = heads[:, 2:] - heads[:, :2]
+    x = torch.where(head_valid, head_center[:, 0], center[:, 0])
+    from_left = 1 + (x[:, None] > x[None, :]).sum(1)
+    from_right = 1 + (x[:, None] < x[None, :]).sum(1)
+    relative = (from_left - from_right) / max(len(x) - 1, 1)
+    geometry = torch.cat(
+        (
+            center,
+            sizes,
+            head_size,
+            x[:, None],
+            relative[:, None],
+            head_valid[:, None].float(),
+        ),
+        dim=1,
+    )
+    return geometry, torch.stack((from_left, from_right), 1)
+
+
+def image_positions(geometry):
+    """Normalize one image's BPJDet pixel geometry for selector/context cues."""
+    wh = torch.tensor(geometry["image_size"]).repeat(2)
+    return relative_positions(
+        geometry["boxes_pixel"].float() / wh,
+        geometry["head_boxes_pixel"].float() / wh,
+        geometry["head_valid"],
+    )

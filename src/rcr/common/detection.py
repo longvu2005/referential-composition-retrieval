@@ -1,4 +1,4 @@
-"""Shared, immutable pixel boxes; no scene encoder, text, or training labels."""
+"""Build and validate immutable BPJDet body/head slots from gallery image pixels."""
 
 import fcntl
 import gc
@@ -16,10 +16,7 @@ from rcr.common import bpjdet
 from rcr.common.runtime import numerical_runtime
 from rcr.common.torch_io import remove_shards, save_torch
 
-DETECTION_LAYOUT = "person-detections-v1"
-LEGACY_HEAD_LAYOUT = "bpjdet-body-head-v2"
 HEAD_LAYOUT = "bpjdet-body-head-v3"
-_HEAD_LAYOUTS = (LEGACY_HEAD_LAYOUT, HEAD_LAYOUT)
 
 
 def _validate_boxes(boxes):
@@ -44,7 +41,7 @@ def _cache_id(index):
         ).encode()
     )
     keys = ["image_sizes", "offsets", "boxes_pixel"]
-    if index["layout"] in _HEAD_LAYOUTS:
+    if index["layout"] == HEAD_LAYOUT:
         keys.extend(("head_boxes_pixel", "head_valid"))
         digest.update(json.dumps(index["source"], sort_keys=True).encode())
     for key in keys:
@@ -93,25 +90,19 @@ class DetectionCache:
             mmap=True,
         )
         self.layout = index.get("layout")
-        if (
-            self.layout not in (DETECTION_LAYOUT, *_HEAD_LAYOUTS)
-            or index.get("prompt") != "person"
-        ):
+        if self.layout != HEAD_LAYOUT or index.get("prompt") != "person":
             raise ValueError("unsupported detection cache layout; rebuild detections")
         self.image_ids = index["image_ids"]
         self.by_id = {name: i for i, name in enumerate(self.image_ids)}
         self.detector = index["detector"]
-        self.encoder_metadata = {"detector": self.detector}
         self.image_sizes = index["image_sizes"]
         self.offsets = index["offsets"]
         self.boxes = index["boxes_pixel"]
-        self.body_head = self.layout in _HEAD_LAYOUTS
-        self.head_boxes = index.get("head_boxes_pixel")
-        self.head_valid = index.get("head_valid")
-        if self.body_head:
-            if index.get("source") != _source():
-                raise ValueError("unexpected BPJDet source or weights")
-            _validate_heads(self.boxes, self.head_boxes, self.head_valid)
+        self.head_boxes = index["head_boxes_pixel"]
+        self.head_valid = index["head_valid"]
+        if index.get("source") != _source():
+            raise ValueError("unexpected BPJDet source or weights")
+        _validate_heads(self.boxes, self.head_boxes, self.head_valid)
         self.cache_id = index["cache_id"]
         count = len(self.image_ids)
         if (
@@ -140,12 +131,7 @@ class DetectionCache:
         if self.image_ids != image_ids:
             raise ValueError("detection gallery IDs/order differ from finalized data")
 
-    def check_config(self, detector, *, current=False):
-        if current and self.layout == LEGACY_HEAD_LAYOUT:
-            raise ValueError(
-                "BPJDet cache uses the previous body–head association. Use a new "
-                "data.detection_cache directory and build its FAFA caches."
-            )
+    def check_config(self, detector):
         if self.detector != detector:
             raise ValueError(
                 "detection cache detector provenance differs from configuration"
@@ -154,14 +140,8 @@ class DetectionCache:
     def load_geometry(self, index):
         start, stop = self.offsets[index : index + 2].tolist()
         return {
-            **(
-                {
-                    "head_boxes_pixel": self.head_boxes[start:stop],
-                    "head_valid": self.head_valid[start:stop],
-                }
-                if self.body_head
-                else {}
-            ),
+            "head_boxes_pixel": self.head_boxes[start:stop],
+            "head_valid": self.head_valid[start:stop],
             "boxes_pixel": self.boxes[start:stop],
             "image_size": tuple(self.image_sizes[index].tolist()),
         }
@@ -173,7 +153,6 @@ def build_detection_cache(
     root,
     detector_config,
     *,
-    model=None,
     device="cpu",
 ):
     """Resume per-image shards, then publish only validated boxes and image sizes."""
@@ -184,16 +163,14 @@ def build_detection_cache(
         with (root / ".detection.lock").open("a+b") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if not index.is_file() or building.exists():
-                return _build(
-                    image_ids, image_paths, root, detector_config, model, device
-                )
+                return _build(image_ids, image_paths, root, detector_config, device)
     cache = DetectionCache(root)
     cache.validate_gallery(image_ids)
-    cache.check_config(detector_config, current=True)
+    cache.check_config(detector_config)
     print(f"Using existing detection cache: {root}", flush=True)
 
 
-def _build(image_ids, image_paths, root, detector_config, model, device):
+def _build(image_ids, image_paths, root, detector_config, device):
     signature = {
         "image_ids": image_ids,
         "image_paths": [str(Path(p).resolve()) for p in image_paths],
@@ -216,8 +193,7 @@ def _build(image_ids, image_paths, root, detector_config, model, device):
     (root / ".building").write_text(manifest["build_id"], encoding="utf-8")
     shards = root / "features"
     shards.mkdir(exist_ok=True)
-    if model is None:
-        model = bpjdet.load_model(device)
+    model = bpjdet.load_model(device)
     model.eval()
     rows, head_rows, head_masks, sizes = [], [], [], []
     for i, (image_id, path) in enumerate(

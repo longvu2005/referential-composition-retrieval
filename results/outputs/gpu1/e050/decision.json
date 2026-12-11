@@ -1,0 +1,37 @@
+{
+ "chosen": "E050-c",
+ "best_micro": 0.8091,
+ "guards": {
+  "micro_heldout >= v3-0.01": [
+   0.8216,
+   0.8278,
+   false
+  ],
+  "DUAL1_heldout >= v3-0.03": [
+   0.8571,
+   0.886,
+   false
+  ],
+  "REL1_heldout >= v3-0.03": [
+   0.8602,
+   0.8678,
+   false
+  ],
+  "IND1_heldout >= v3-0.02": [
+   0.8525,
+   0.8474,
+   true
+  ],
+  "GROUP2-3 >= E040": [
+   0.4091,
+   0.3877,
+   true
+  ],
+  "GROUP4+ >= E040": [
+   0.1707,
+   0.2195,
+   false
+  ]
+ },
+ "pass": false
+}

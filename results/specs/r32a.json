@@ -1,0 +1,50 @@
+{
+ "locked": [
+  "Z-core",
+  "Z-r0",
+  "Z-moved"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ],
+ "arms": {
+  "Z-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": []
+  },
+  "Z-r0": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "against": [
+    "Z-core"
+   ]
+  },
+  "Z-moved": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "always_move": true,
+   "against": [
+    "Z-core"
+   ]
+  },
+  "Z-core-s7": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "seed": 7,
+   "against": [
+    "Z-core"
+   ]
+  }
+ }
+}

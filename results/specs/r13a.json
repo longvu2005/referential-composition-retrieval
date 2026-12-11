@@ -1,0 +1,51 @@
+{
+ "arms": {
+  "C-max": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pool": "max",
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "BAE": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "BAE-sup": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_sup": 1.0,
+   "against": [
+    "P-C-core",
+    "BAE"
+   ]
+  }
+ }
+}

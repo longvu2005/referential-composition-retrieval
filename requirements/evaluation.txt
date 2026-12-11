@@ -1,2 +1,2 @@
-# Evaluate saved rankings and export tables; no CLIP/FAFA/Transformers encoders.
+# Evaluate saved rankings and export tables; no model encoders.
 -e .[evaluation]

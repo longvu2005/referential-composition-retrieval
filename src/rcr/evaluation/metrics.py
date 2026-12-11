@@ -7,6 +7,20 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+import torch
+
+
+def masked_average_precision(order_keep, order_hit, tail_keep, tail_hit, total):
+    """Vectorized AP for packed rankings with an optional Same-ID restriction.
+
+    Callers validate complete, unique rankings and Full being a subset of Same-ID.
+    Keep the FP64 reduction order used by stage 2.
+    """
+    keep = torch.cat((order_keep, tail_keep), 1).double()
+    hit = torch.cat((order_hit, tail_hit), 1).double() * keep
+    rank = keep.cumsum(1).clamp_min(1)
+    return (hit.cumsum(1) / rank * hit).sum(1) / total.double().clamp_min(1)
+
 
 def _positive_set(positive_ids: Iterable[str]) -> set[str]:
     positives = set(positive_ids)

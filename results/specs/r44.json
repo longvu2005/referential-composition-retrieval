@@ -1,0 +1,78 @@
+{
+ "arms": {
+  "PAR": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "pcr": {
+    "noperson": true,
+    "partner": true
+   },
+   "against": [
+    "Z-core-fs",
+    "PCR-noperson"
+   ]
+  },
+  "PAR-shuf": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "pcr": {
+    "noperson": true,
+    "partner": true,
+    "partner_shuffle": true
+   },
+   "against": [
+    "Z-core-fs",
+    "PAR"
+   ]
+  },
+  "NP-mask": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "pcr": {
+    "noperson": true,
+    "mask_others": true
+   },
+   "against": [
+    "Z-core-fs",
+    "PCR-noperson"
+   ]
+  },
+  "NP-s7": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "seed": 7,
+   "pcr": {
+    "noperson": true
+   },
+   "against": [
+    "Z-core-s7"
+   ]
+  },
+  "NP-s21": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "seed": 21,
+   "pcr": {
+    "noperson": true
+   },
+   "against": [
+    "Z-core-s21"
+   ]
+  }
+ }
+}

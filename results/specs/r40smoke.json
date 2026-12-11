@@ -1,0 +1,13 @@
+{
+ "arms": {
+  "smoke-P": {
+   "steps": 20,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "pcr": {},
+   "probes": false,
+   "against": []
+  }
+ }
+}

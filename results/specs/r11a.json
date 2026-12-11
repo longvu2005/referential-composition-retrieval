@@ -1,0 +1,48 @@
+{
+ "arms": {
+  "T-C-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "T-C-unbind": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "unbind": true,
+   "against": [
+    "T-C-core"
+   ]
+  },
+  "CFT-0.3": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "cf_text": 0.3,
+   "against": [
+    "T-C-core"
+   ]
+  }
+ }
+}

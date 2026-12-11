@@ -35,9 +35,9 @@ venv/
 /requirements/modal-gpu-constraints.txt
 /tests/test_modal_tools.py
 
-# Editors
-.vscode/
-.idea/
+# Machine-local hidden directories
+/.*/
+!/.github/
 
 # Runtime artifacts
 /cache/
@@ -60,17 +60,12 @@ dataset/data/raw/images/*
 /dataset/data/final_partial/
 /dataset/reports/
 
-# Orchestra AI Research Skills
-/.orchestra-skills.json
-/.orchestra/
-/.agents/
-/.claude/
-/.codex/
-
-/ara/
-/ara-output/
-/ORCHESTRA_LOG.md
-
-# Local AI research instructions
-/AGENTS.md
-/CLAUDE.md
+# AI assistant files (local agent instructions, skills and settings)
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.agents/
+.claude/
+.codex/
+.cursor/
+.gemini/

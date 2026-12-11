@@ -1,0 +1,125 @@
+{
+ "S_D": {
+  "top_ap": 64.055,
+  "full_ap": 63.814,
+  "same_id_ap": 75.001,
+  "id_r1": 80.758,
+  "INDIVIDUAL": 64.198,
+  "GROUP": 68.051,
+  "DUAL": 60.959,
+  "RELATIONAL": 59.223,
+  "macro": 63.108
+ },
+ "arms": {
+  "Z-sent": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "against": []
+   },
+   "train_crossfit": {
+    "probe_bind": 64.21,
+    "probe_bind INDIVIDUAL": 67.03,
+    "probe_bind GROUP": 56.09,
+    "probe_bind DUAL": 58.85,
+    "probe_bind RELATIONAL": 61.03,
+    "probe_role": 50.22,
+    "probe_role DUAL": 50.35,
+    "probe_role RELATIONAL": 50.1,
+    "top_ap": 71.199,
+    "full_ap": 70.879,
+    "same_id_ap": 81.391,
+    "id_r1": 83.068,
+    "INDIVIDUAL": 71.801,
+    "GROUP": 74.343,
+    "DUAL": 69.372,
+    "RELATIONAL": 61.729,
+    "macro": 69.311,
+    "full_ap vs S_D": [
+     7.065,
+     6.053,
+     8.03
+    ],
+    "same_id_ap vs S_D": [
+     6.39,
+     5.456,
+     7.357
+    ],
+    "id_r1 vs S_D": [
+     2.309,
+     1.204,
+     3.303
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.603,
+     6.411,
+     8.766
+    ],
+    "GROUP vs S_D": [
+     6.292,
+     3.886,
+     9.003
+    ],
+    "DUAL vs S_D": [
+     8.414,
+     5.381,
+     10.994
+    ],
+    "RELATIONAL vs S_D": [
+     2.506,
+     0.217,
+     5.019
+    ]
+   },
+   "canonical_val": {
+    "val_full_map_by_fit_seed": [
+     69.851,
+     69.85,
+     70.079
+    ],
+    "val": {
+     "full_map": 69.927,
+     "same_id_ap": 79.722,
+     "full_r1": 67.954,
+     "id_r1": 85.112,
+     "INDIVIDUAL": 73.028,
+     "GROUP": 63.615,
+     "DUAL": 59.792,
+     "RELATIONAL": 60.522,
+     "macro_full_map": 64.239
+    },
+    "val, condition moved to another person": {
+     "full_map": 66.242,
+     "same_id_ap": 77.22,
+     "full_r1": 64.462,
+     "id_r1": 82.777,
+     "INDIVIDUAL": 69.378,
+     "GROUP": 61.455,
+     "DUAL": 53.078,
+     "RELATIONAL": 57.759,
+     "macro_full_map": 60.417
+    },
+    "bound_minus_moved_full": [
+     3.685,
+     2.743,
+     4.768
+    ]
+   }
+  }
+ },
+ "canonical_val": {
+  "S_D of this bank": {
+   "full_map": 61.788,
+   "same_id_ap": 71.803,
+   "full_r1": 58.866,
+   "id_r1": 82.713,
+   "INDIVIDUAL": 65.258,
+   "GROUP": 55.974,
+   "DUAL": 48.88,
+   "RELATIONAL": 51.416,
+   "macro_full_map": 55.382
+  }
+ }
+}

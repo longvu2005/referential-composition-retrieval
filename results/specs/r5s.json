@@ -1,0 +1,31 @@
+{
+ "arms": {
+  "S-as": {
+   "steps": 5,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "as",
+    "ad",
+    "body",
+    "head"
+   ],
+   "against": []
+  },
+  "S-pool": {
+   "steps": 5,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "pool": "assign",
+   "against": []
+  }
+ }
+}

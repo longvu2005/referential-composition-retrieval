@@ -1,0 +1,46 @@
+{
+  "python": "3.12.2",
+  "torch": "2.5.1",
+  "device": "cpu",
+  "seed": 0,
+  "epochs": 2,
+  "coarse_seeds": [
+    0,
+    21
+  ],
+  "variants": [
+    null,
+    "no-apsi",
+    "image-context",
+    "sentence-views",
+    "reader-rank0",
+    "pool-mean",
+    "no-image-scores",
+    "binding-moved",
+    "scene-shuffled",
+    "apsi-channel",
+    "no-position",
+    "person-term"
+  ],
+  "tensors_per_variant": [
+    "fresh",
+    "trained",
+    "moved",
+    "role",
+    "pair_mean",
+    "pair_std"
+  ],
+  "baseline_sources": {
+    "model.py": "98aef468dacf38404e763e83fef471f5029c898c4586739fd17d4eaa7a644ff3",
+    "evidence.py": "eda86c671e67becad0ac0083a4e1dd78c408ee44603ec8b4b5995bd484629f17"
+  },
+  "golden_sha256": "00ae29ec1381ef5d582e1ad9317358f1899498b112a36b003f1a16f313116cbb",
+  "fair_initialization_regenerated": [
+    "no-apsi",
+    "image-context",
+    "apsi-channel",
+    "person-term"
+  ],
+  "main_tensors_unchanged": true,
+  "main_tensor_sha256": "5cda12ee73faec3281d4a44ea24941b75d929c96fdd55a6add1a05f0fa9ad148"
+}

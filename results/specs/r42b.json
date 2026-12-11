@@ -1,0 +1,17 @@
+{
+ "arms": {
+  "PCR-unanch": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "pcr": {
+    "unanchored": true
+   },
+   "against": [
+    "Z-core"
+   ]
+  }
+ }
+}

@@ -1,0 +1,242 @@
+{
+ "S_D": {
+  "top_ap": 63.928,
+  "full_ap": 63.686,
+  "same_id_ap": 74.52,
+  "id_r1": 81.055,
+  "INDIVIDUAL": 64.64,
+  "GROUP": 62.122,
+  "DUAL": 60.852,
+  "RELATIONAL": 60.212,
+  "macro": 61.957
+ },
+ "arms": {
+  "TPA-ctx-slow": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 0,
+    "readout_lr": 3e-05,
+    "tpa": {
+     "rank": 48,
+     "ground": 0.0,
+     "lr": 3e-05,
+     "decay": 0.001
+    },
+    "against": [
+     "B-sgts",
+     "TPA-ctx"
+    ]
+   },
+   "train_crossfit": {
+    "probe_ground": 71.19,
+    "probe_ground INDIVIDUAL": 71.11,
+    "probe_ground GROUP": 40.0,
+    "probe_ground DUAL": 73.08,
+    "probe_ground RELATIONAL": 71.67,
+    "probe_bind": 68.09,
+    "probe_bind INDIVIDUAL": 69.63,
+    "probe_bind GROUP": 56.64,
+    "probe_bind DUAL": 74.26,
+    "probe_bind RELATIONAL": 65.35,
+    "probe_role": 62.81,
+    "probe_role DUAL": 72.92,
+    "probe_role RELATIONAL": 54.06,
+    "top_ap": 65.545,
+    "full_ap": 65.262,
+    "same_id_ap": 78.641,
+    "id_r1": 77.795,
+    "INDIVIDUAL": 66.033,
+    "GROUP": 66.632,
+    "DUAL": 66.315,
+    "RELATIONAL": 57.106,
+    "macro": 64.022,
+    "full_ap vs S_D": [
+     1.576,
+     0.445,
+     2.685
+    ],
+    "same_id_ap vs S_D": [
+     4.121,
+     3.098,
+     5.172
+    ],
+    "id_r1 vs S_D": [
+     -3.26,
+     -4.587,
+     -1.897
+    ],
+    "INDIVIDUAL vs S_D": [
+     1.393,
+     -0.088,
+     2.798
+    ],
+    "GROUP vs S_D": [
+     4.509,
+     0.887,
+     8.591
+    ],
+    "DUAL vs S_D": [
+     5.463,
+     2.729,
+     8.395
+    ],
+    "RELATIONAL vs S_D": [
+     -3.106,
+     -5.503,
+     -0.172
+    ],
+    "full_ap vs B-sgts": [
+     -6.01,
+     -6.741,
+     -5.36
+    ],
+    "same_id_ap vs B-sgts": [
+     -2.498,
+     -3.179,
+     -1.875
+    ],
+    "id_r1 vs B-sgts": [
+     -6.223,
+     -7.175,
+     -5.26
+    ],
+    "INDIVIDUAL vs B-sgts": [
+     -6.11,
+     -7.017,
+     -5.368
+    ],
+    "GROUP vs B-sgts": [
+     -6.31,
+     -8.251,
+     -4.344
+    ],
+    "DUAL vs B-sgts": [
+     -5.835,
+     -8.514,
+     -2.78
+    ],
+    "RELATIONAL vs B-sgts": [
+     -5.106,
+     -7.213,
+     -3.054
+    ],
+    "probe_bind DUAL vs B-sgts": [
+     -5.446,
+     -9.346,
+     -1.831
+    ],
+    "probe_bind RELATIONAL vs B-sgts": [
+     -1.608,
+     -5.187,
+     1.737
+    ],
+    "probe_bind INDIVIDUAL vs B-sgts": [
+     1.755,
+     -0.178,
+     3.689
+    ],
+    "probe_bind GROUP vs B-sgts": [
+     0.713,
+     -2.257,
+     4.022
+    ],
+    "probe_role DUAL vs B-sgts": [
+     -6.943,
+     -12.095,
+     -2.188
+    ],
+    "probe_role RELATIONAL vs B-sgts": [
+     -0.062,
+     -4.831,
+     4.411
+    ],
+    "full_ap vs TPA-ctx": [
+     3.096,
+     2.119,
+     4.031
+    ],
+    "same_id_ap vs TPA-ctx": [
+     1.673,
+     0.883,
+     2.396
+    ],
+    "id_r1 vs TPA-ctx": [
+     2.79,
+     1.364,
+     4.085
+    ],
+    "INDIVIDUAL vs TPA-ctx": [
+     3.18,
+     2.051,
+     4.194
+    ],
+    "GROUP vs TPA-ctx": [
+     1.397,
+     -1.145,
+     4.231
+    ],
+    "DUAL vs TPA-ctx": [
+     4.14,
+     1.415,
+     6.911
+    ],
+    "RELATIONAL vs TPA-ctx": [
+     3.189,
+     0.267,
+     6.299
+    ],
+    "probe_ground DUAL vs TPA-ctx": [
+     -5.357,
+     -9.247,
+     -1.781
+    ],
+    "probe_ground RELATIONAL vs TPA-ctx": [
+     -6.193,
+     -11.652,
+     -1.923
+    ],
+    "probe_ground INDIVIDUAL vs TPA-ctx": [
+     -6.557,
+     -9.133,
+     -4.155
+    ],
+    "probe_ground GROUP vs TPA-ctx": [
+     5.0,
+     -11.765,
+     20.833
+    ],
+    "probe_bind DUAL vs TPA-ctx": [
+     3.431,
+     -1.0,
+     7.833
+    ],
+    "probe_bind RELATIONAL vs TPA-ctx": [
+     3.825,
+     -0.967,
+     9.23
+    ],
+    "probe_bind INDIVIDUAL vs TPA-ctx": [
+     1.827,
+     0.218,
+     3.264
+    ],
+    "probe_bind GROUP vs TPA-ctx": [
+     0.459,
+     -2.956,
+     4.035
+    ],
+    "probe_role DUAL vs TPA-ctx": [
+     6.904,
+     3.448,
+     11.15
+    ],
+    "probe_role RELATIONAL vs TPA-ctx": [
+     2.431,
+     -2.656,
+     7.731
+    ]
+   }
+  }
+ }
+}

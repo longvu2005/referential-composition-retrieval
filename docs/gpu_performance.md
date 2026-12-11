@@ -1,4 +1,4 @@
-# Single-GPU execution and measurement
+# Single-GPU execution
 
 Training and retrieval read frozen caches; SigLIP 2 runs only in cache
 preparation. Retrieval projects every split-gallery detection once into the D
@@ -25,13 +25,4 @@ Use one GPU per run with `CUDA_VISIBLE_DEVICES`. Keep
 `runtime.deterministic=true` and the same inputs, seed, batch sizes, backend
 versions and GPU for bitwise reproducibility.
 
-```bash
-.venv-proposed/bin/python tools/diagnose_gpu.py --config "$CONFIG" --caches --split val
-.venv-proposed/bin/python tools/diagnose_gpu.py --config "$CONFIG" --checkpoint "$RUN_DIR/best.pt"
-.venv-proposed/bin/python tools/profile_gpu.py --config "$RUN_DIR/selected.yaml" --max-queries 16
-```
-
 Retrieval records grounding, coarse and fine time and CUDA peaks in `run.json`.
-On the RTX 4060, DEV 128 against a 1,899-image gallery takes about 6–7 s with a
-1.2 GiB CUDA peak; training on TRAIN 480 with a 3,053-image gallery takes about
-36 s including TRAIN calibration.

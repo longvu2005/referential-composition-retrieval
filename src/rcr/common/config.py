@@ -95,27 +95,6 @@ def training_operation_settings(cfg: dict) -> dict:
 
 def validate_training_schedule(cfg: dict) -> None:
     """Validate the current configuration before training writes any stages."""
-    obsolete = {
-        "train": (
-            "epochs",
-            "context_warmup_epochs",
-            "candidates",
-            "identity_sampling",
-            "sampling",
-            "context_batch_size",
-        ),
-        "data": ("fafa_image_cache", "fafa_query_cache", "positive_catalog"),
-        None: ("person_encoder", "loss", "optimizer"),
-    }
-    for section, keys in obsolete.items():
-        settings = cfg if section is None else cfg.get(section, {})
-        for key in keys:
-            if key in settings:
-                label = key if section is None else f"{section}.{key}"
-                raise ValueError(
-                    f"{label} belongs to the archived siglip2-subject-aligned "
-                    "architecture. Use configs/proposed.yaml."
-                )
     seed = cfg["train"].get("seed")
     if type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("train.seed must be a nonnegative integer")
@@ -124,11 +103,11 @@ def validate_training_schedule(cfg: dict) -> None:
         raise ValueError("runtime.deterministic must be true or false")
     supervision_settings(cfg.get("supervision", {}))
     training_operation_settings(cfg)
-    from rcr.proposed.calibration import calibration_training_settings
-    from rcr.proposed.contracts import recipe_values
-    from rcr.proposed.grounding_training import grounding_training_settings
-    from rcr.proposed.identity import identity_training_settings
-    from rcr.proposed.selector_training import selector_training_settings
+    from rcr.proposed.coarse.calibration import calibration_training_settings
+    from rcr.proposed.coarse.contracts import recipe_values
+    from rcr.proposed.coarse.grounding import grounding_training_settings
+    from rcr.proposed.coarse.identity import identity_training_settings
+    from rcr.proposed.coarse.selector import selector_training_settings
 
     grounding_training_settings(cfg["train"]["grounding"])
     identity_training_settings(cfg["train"]["identity"])

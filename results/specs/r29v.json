@@ -1,0 +1,21 @@
+{
+ "locked": [
+  "G-core"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ],
+ "arms": {
+  "G-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": [
+    "v3all-F-core"
+   ]
+  }
+ }
+}

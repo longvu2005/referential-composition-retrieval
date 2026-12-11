@@ -1,0 +1,8 @@
+{"arms": {
+ "list-loss": {"steps": 1000, "loss": "list"},
+ "L-scene": {"steps": 1000, "loss": "list", "image_extra": ["gs", "gr"], "against": ["list-loss"]},
+ "L-balance": {"steps": 1000, "loss": "list", "balance": true, "against": ["list-loss"]},
+ "L-wide": {"steps": 1000, "loss": "list", "width": 16, "hidden": 64, "against": ["list-loss"]},
+ "L-idn-qe": {"steps": 1000, "loss": "list", "columns": ["idb", "idh", "hv", "body", "head", "nb", "nh", "q1", "q2", "q3", "q4", "c1", "c2", "c3", "c4"], "against": ["list-loss", "L-idn"]},
+ "L-scene-rank16": {"steps": 1000, "loss": "list", "image_extra": ["gs", "gr"], "grank": 16, "against": ["list-loss", "L-scene"]}
+}}

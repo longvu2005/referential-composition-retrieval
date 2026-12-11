@@ -1,0 +1,21 @@
+{
+ "arms": {
+  "PGA-rel": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "supports": [
+    "map_g1",
+    "map_g1.5",
+    "map_g2",
+    "map_g3"
+   ],
+   "support_relative": true,
+   "against": [
+    "B1-sent",
+    "PGA-anch"
+   ]
+  }
+ }
+}

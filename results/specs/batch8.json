@@ -1,0 +1,5 @@
+{"arms": {
+ "list-loss": {"steps": 1000, "loss": "list"},
+ "L-rank16-lr1e-4": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 1e-4, "against": ["list-loss"]},
+ "L-rank16-lr3e-5": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-5, "against": ["list-loss"]}
+}}

@@ -1,0 +1,8 @@
+{"arms": {
+ "e010": {"steps": 1000},
+ "low": {"steps": 1000, "low": true, "against": ["e010"]},
+ "refcentre": {"steps": 1000, "centre": "ref", "against": ["e010"]},
+ "idparts": {"steps": 1000, "columns": ["idb", "idh", "hv", "body", "head"], "against": ["e010"]},
+ "id-repeat": {"steps": 1000, "columns": ["id", "id", "id", "body", "head"], "against": ["e010"]},
+ "rank16": {"steps": 1000, "rank": 16, "against": ["e010"]}
+}}

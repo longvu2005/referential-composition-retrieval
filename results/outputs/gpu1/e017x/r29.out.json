@@ -1,0 +1,145 @@
+{
+ "S_D": {
+  "top_ap": 64.055,
+  "full_ap": 63.814,
+  "same_id_ap": 75.001,
+  "id_r1": 80.758,
+  "INDIVIDUAL": 64.198,
+  "GROUP": 68.051,
+  "DUAL": 60.959,
+  "RELATIONAL": 59.223,
+  "macro": 63.108
+ },
+ "arms": {
+  "G-core": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "against": [
+     "v3all-F-core"
+    ]
+   },
+   "train_crossfit": {
+    "probe_bind": 67.74,
+    "probe_bind INDIVIDUAL": 67.83,
+    "probe_bind GROUP": 57.47,
+    "probe_bind DUAL": 80.02,
+    "probe_bind RELATIONAL": 66.67,
+    "probe_role": 65.8,
+    "probe_role DUAL": 80.82,
+    "probe_role RELATIONAL": 52.91,
+    "top_ap": 71.302,
+    "full_ap": 70.965,
+    "same_id_ap": 81.436,
+    "id_r1": 82.863,
+    "INDIVIDUAL": 71.735,
+    "GROUP": 73.602,
+    "DUAL": 72.13,
+    "RELATIONAL": 61.51,
+    "macro": 69.744,
+    "full_ap vs S_D": [
+     7.151,
+     6.109,
+     8.197
+    ],
+    "same_id_ap vs S_D": [
+     6.435,
+     5.474,
+     7.429
+    ],
+    "id_r1 vs S_D": [
+     2.105,
+     1.034,
+     3.236
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.537,
+     6.268,
+     8.833
+    ],
+    "GROUP vs S_D": [
+     5.551,
+     3.064,
+     8.159
+    ],
+    "DUAL vs S_D": [
+     11.172,
+     8.685,
+     13.4
+    ],
+    "RELATIONAL vs S_D": [
+     2.287,
+     -0.004,
+     4.943
+    ],
+    "full_ap vs v3all-F-core": [
+     -0.327,
+     -0.805,
+     0.134
+    ],
+    "same_id_ap vs v3all-F-core": [
+     0.294,
+     -0.053,
+     0.628
+    ],
+    "id_r1 vs v3all-F-core": [
+     -1.155,
+     -1.768,
+     -0.5
+    ],
+    "INDIVIDUAL vs v3all-F-core": [
+     -0.395,
+     -0.832,
+     0.04
+    ],
+    "GROUP vs v3all-F-core": [
+     0.391,
+     -1.388,
+     2.037
+    ],
+    "DUAL vs v3all-F-core": [
+     -0.035,
+     -1.203,
+     1.143
+    ],
+    "RELATIONAL vs v3all-F-core": [
+     -0.74,
+     -2.58,
+     0.831
+    ],
+    "probe_bind DUAL vs v3all-F-core": [
+     0.167,
+     -2.566,
+     2.618
+    ],
+    "probe_bind RELATIONAL vs v3all-F-core": [
+     0.273,
+     -2.335,
+     3.031
+    ],
+    "probe_bind INDIVIDUAL vs v3all-F-core": [
+     -0.217,
+     -1.325,
+     0.834
+    ],
+    "probe_bind GROUP vs v3all-F-core": [
+     2.016,
+     -2.711,
+     7.19
+    ],
+    "probe_role DUAL vs v3all-F-core": [
+     1.44,
+     -1.246,
+     4.193
+    ],
+    "probe_role RELATIONAL vs v3all-F-core": [
+     -1.321,
+     -4.67,
+     2.063
+    ]
+   }
+  }
+ }
+}

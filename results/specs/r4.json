@@ -1,0 +1,119 @@
+{
+ "arms": {
+  "LX-rank16-lr3e-5-s7": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": [
+    "L-idn-qe-rv",
+    "LX-rank16-lr3e-5"
+   ],
+   "seed": 7
+  },
+  "LX-rank16-lr3e-5-s21": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": [
+    "L-idn-qe-rv",
+    "LX-rank16-lr3e-5"
+   ],
+   "seed": 21
+  },
+  "LX-R4-slow": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "relation": 4,
+   "against": [
+    "L-idn-qe-rv",
+    "LX-R4"
+   ],
+   "readout_lr": 3e-05
+  },
+  "LX-R4-slow-swap": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "relation": 4,
+   "against": [
+    "L-idn-qe-rv",
+    "LX-R4-slow"
+   ],
+   "readout_lr": 3e-05,
+   "rel_swap_eval": true
+  }
+ }
+}

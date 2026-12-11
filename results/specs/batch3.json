@@ -1,0 +1,5 @@
+{"arms": {
+ "e010": {"steps": 1000},
+ "qe": {"steps": 1000, "columns": ["id", "body", "head", "q1", "q2", "q3", "q4", "c1", "c2", "c3", "c4"], "against": ["e010"]},
+ "qe-sims": {"steps": 1000, "columns": ["id", "body", "head", "q1", "q2", "q3", "q4"], "against": ["e010"]}
+}}

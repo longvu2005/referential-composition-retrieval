@@ -1,0 +1,67 @@
+{
+ "arms": {
+  "S-bae": {
+   "steps": 5,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_sup": 1.0,
+   "against": []
+  },
+  "BAE": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "against": [
+    "T-C-core"
+   ]
+  },
+  "BAE-sup": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_sup": 1.0,
+   "against": [
+    "T-C-core",
+    "BAE"
+   ]
+  },
+  "BAE-rows": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_mode": "rows",
+   "against": [
+    "T-C-core",
+    "BAE"
+   ]
+  }
+ }
+}

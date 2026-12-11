@@ -1,0 +1,1 @@
+{"arms": {"APSI-np-2k": {"steps": 2000, "loss": "list", "rank": 16, "readout_lr": 3e-05, "fast_score": true, "apsi": {"grid": 8, "R": 128, "local": 1.0, "noperson": true}, "against": ["APSI-np-pt"]}}}

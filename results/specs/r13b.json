@@ -1,0 +1,81 @@
+{
+ "arms": {
+  "S-simp": {
+   "steps": 5,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "views": "sentence",
+   "centre": "none",
+   "no_image": true,
+   "pool": "max",
+   "against": []
+  },
+  "C-sent": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "views": "sentence",
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "C-noimg": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "no_image": true,
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "C-nocentre": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "centre": "none",
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "BAE-rows": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "bae": true,
+   "bae_mode": "rows",
+   "against": [
+    "P-C-core"
+   ]
+  }
+ }
+}

@@ -1,0 +1,114 @@
+{
+ "errors": {
+  "E050": {
+   "correct": [
+    1359,
+    0.8623
+   ],
+   "unannotated detection": [
+    83,
+    0.0527
+   ],
+   "third annotated person": [
+    77,
+    0.0489
+   ],
+   "the other Subject's person": [
+    23,
+    0.0146
+   ],
+   "the other Subject's person (IoU>0.5 with gold)": [
+    10,
+    0.0063
+   ],
+   "third annotated person (IoU>0.5 with gold)": [
+    9,
+    0.0057
+   ],
+   "unannotated detection (IoU>0.5 with gold)": [
+    8,
+    0.0051
+   ],
+   "not one person": [
+    7,
+    0.0044
+   ]
+  },
+  "v3": {
+   "correct": [
+    1451,
+    0.9207
+   ],
+   "unannotated detection": [
+    63,
+    0.04
+   ],
+   "unannotated detection (IoU>0.5 with gold)": [
+    21,
+    0.0133
+   ],
+   "third annotated person": [
+    20,
+    0.0127
+   ],
+   "the other Subject's person": [
+    15,
+    0.0095
+   ],
+   "the other Subject's person (IoU>0.5 with gold)": [
+    3,
+    0.0019
+   ],
+   "empty": [
+    1,
+    0.0006
+   ],
+   "not one person": [
+    1,
+    0.0006
+   ],
+   "third annotated person (IoU>0.5 with gold)": [
+    1,
+    0.0006
+   ]
+  }
+ },
+ "joint (E050 ok, v3 ok)": {
+  "(False, True)": 161,
+  "(False, False)": 56,
+  "(True, True)": 1290,
+  "(True, False)": 69
+ },
+ "E050 wrong where v3 right": {
+  "iou_with_gold": {
+   "mean": 0.216,
+   "median": 0.153
+  },
+  "log_area_ratio": {
+   "mean": 0.05,
+   "median": 0.06
+  }
+ },
+ "accuracy by people in the image (E050, v3, n)": {
+  "2": [
+   0.971,
+   0.976,
+   414
+  ],
+  "3-4": [
+   0.884,
+   0.958,
+   528
+  ],
+  "5-8": [
+   0.776,
+   0.896,
+   402
+  ],
+  "9+": [
+   0.767,
+   0.78,
+   232
+  ]
+ }
+}

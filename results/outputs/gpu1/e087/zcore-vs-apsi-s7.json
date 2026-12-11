@@ -1,0 +1,233 @@
+{
+ "Z-core-cdump-s7": {
+  "ALL": {
+   "AP": 71.17,
+   "AP lost when condition moved (binding used)": [
+    3.341,
+    2.805,
+    3.97
+   ],
+   "AP lost when roles swapped": [
+    0.285,
+    0.15,
+    0.442
+   ],
+   "median effect on positives (score sd units)": 0.1172,
+   "share of positives whose order vs IC negatives changes": 0.2765,
+   "learned-term share of score variance": 0.601,
+   "AUC pos vs IC: base / final": [
+    0.8767,
+    0.928
+   ]
+  },
+  "INDIVIDUAL": {
+   "AP": 71.83,
+   "AP lost when condition moved (binding used)": [
+    3.168,
+    2.581,
+    3.841
+   ],
+   "AP lost when roles swapped": [
+    0.007,
+    0.0,
+    0.023
+   ],
+   "median effect on positives (score sd units)": 0.1567,
+   "share of positives whose order vs IC negatives changes": 0.3024,
+   "learned-term share of score variance": 0.617,
+   "AUC pos vs IC: base / final": [
+    0.8876,
+    0.9425
+   ]
+  },
+  "GROUP": {
+   "AP": 74.24,
+   "AP lost when condition moved (binding used)": [
+    2.922,
+    1.381,
+    4.647
+   ],
+   "AP lost when roles swapped": [
+    -0.0,
+    -0.0,
+    0.0
+   ],
+   "median effect on positives (score sd units)": 0.0153,
+   "share of positives whose order vs IC negatives changes": 0.1822,
+   "learned-term share of score variance": 0.599,
+   "AUC pos vs IC: base / final": [
+    0.8722,
+    0.9275
+   ]
+  },
+  "DUAL": {
+   "AP": 72.75,
+   "AP lost when condition moved (binding used)": [
+    5.797,
+    4.191,
+    7.679
+   ],
+   "AP lost when roles swapped": [
+    3.034,
+    1.847,
+    4.33
+   ],
+   "median effect on positives (score sd units)": 0.1831,
+   "share of positives whose order vs IC negatives changes": 0.248,
+   "learned-term share of score variance": 0.545,
+   "AUC pos vs IC: base / final": [
+    0.8299,
+    0.9027
+   ]
+  },
+  "RELATIONAL": {
+   "AP": 61.83,
+   "AP lost when condition moved (binding used)": [
+    2.993,
+    1.508,
+    4.75
+   ],
+   "AP lost when roles swapped": [
+    0.373,
+    -0.665,
+    1.592
+   ],
+   "median effect on positives (score sd units)": 0.0608,
+   "share of positives whose order vs IC negatives changes": 0.2482,
+   "learned-term share of score variance": 0.533,
+   "AUC pos vs IC: base / final": [
+    0.8324,
+    0.8313
+   ]
+  }
+ },
+ "APSI-np-cdump-s7": {
+  "ALL": {
+   "AP": 71.73,
+   "AP lost when condition moved (binding used)": [
+    3.552,
+    2.974,
+    4.233
+   ],
+   "AP lost when roles swapped": [
+    0.347,
+    0.149,
+    0.553
+   ],
+   "median effect on positives (score sd units)": 0.1555,
+   "share of positives whose order vs IC negatives changes": 0.2832,
+   "learned-term share of score variance": 0.608,
+   "AUC pos vs IC: base / final": [
+    0.8767,
+    0.9303
+   ]
+  },
+  "INDIVIDUAL": {
+   "AP": 72.55,
+   "AP lost when condition moved (binding used)": [
+    3.297,
+    2.627,
+    4.068
+   ],
+   "AP lost when roles swapped": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "median effect on positives (score sd units)": 0.1947,
+   "share of positives whose order vs IC negatives changes": 0.3026,
+   "learned-term share of score variance": 0.62,
+   "AUC pos vs IC: base / final": [
+    0.8876,
+    0.9452
+   ]
+  },
+  "GROUP": {
+   "AP": 73.09,
+   "AP lost when condition moved (binding used)": [
+    1.924,
+    0.64,
+    3.394
+   ],
+   "AP lost when roles swapped": [
+    -0.0,
+    -0.0,
+    0.0
+   ],
+   "median effect on positives (score sd units)": 0.0205,
+   "share of positives whose order vs IC negatives changes": 0.1867,
+   "learned-term share of score variance": 0.605,
+   "AUC pos vs IC: base / final": [
+    0.8722,
+    0.9212
+   ]
+  },
+  "DUAL": {
+   "AP": 73.11,
+   "AP lost when condition moved (binding used)": [
+    7.321,
+    5.489,
+    9.551
+   ],
+   "AP lost when roles swapped": [
+    3.466,
+    1.862,
+    5.008
+   ],
+   "median effect on positives (score sd units)": 0.2458,
+   "share of positives whose order vs IC negatives changes": 0.2746,
+   "learned-term share of score variance": 0.583,
+   "AUC pos vs IC: base / final": [
+    0.8299,
+    0.9041
+   ]
+  },
+  "RELATIONAL": {
+   "AP": 62.89,
+   "AP lost when condition moved (binding used)": [
+    3.885,
+    2.27,
+    5.734
+   ],
+   "AP lost when roles swapped": [
+    0.713,
+    -0.636,
+    2.05
+   ],
+   "median effect on positives (score sd units)": 0.0868,
+   "share of positives whose order vs IC negatives changes": 0.2762,
+   "learned-term share of score variance": 0.536,
+   "AUC pos vs IC: base / final": [
+    0.8324,
+    0.8399
+   ]
+  }
+ },
+ "binding use: second - first": {
+  "ALL": [
+   0.211,
+   -0.133,
+   0.544
+  ],
+  "INDIVIDUAL": [
+   0.129,
+   -0.348,
+   0.594
+  ],
+  "GROUP": [
+   -0.998,
+   -2.297,
+   0.424
+  ],
+  "DUAL": [
+   1.525,
+   -0.03,
+   3.046
+  ],
+  "RELATIONAL": [
+   0.892,
+   -0.151,
+   1.929
+  ]
+ }
+}

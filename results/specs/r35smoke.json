@@ -1,0 +1,26 @@
+{
+ "arms": {
+  "smoke-X": {
+   "steps": 20,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "exclusive": true,
+   "relative": true,
+   "probes": false,
+   "against": []
+  },
+  "smoke-Us": {
+   "steps": 20,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "match": {
+    "rank": 16,
+    "slow_gain": true
+   },
+   "probes": false,
+   "against": []
+  }
+ }
+}

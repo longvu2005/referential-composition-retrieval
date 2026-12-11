@@ -1,0 +1,294 @@
+{
+ "S_D": {
+  "top_ap": 63.928,
+  "full_ap": 63.686,
+  "same_id_ap": 74.52,
+  "id_r1": 81.055,
+  "INDIVIDUAL": 64.64,
+  "GROUP": 62.122,
+  "DUAL": 60.852,
+  "RELATIONAL": 60.212,
+  "macro": 61.957
+ },
+ "arms": {
+  "TPA-ctx": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 0,
+    "readout_lr": 3e-05,
+    "tpa": {
+     "rank": 48,
+     "ground": 0.0
+    },
+    "against": [
+     "B-sgts"
+    ]
+   },
+   "train_crossfit": {
+    "probe_ground": 77.55,
+    "probe_ground INDIVIDUAL": 77.66,
+    "probe_ground GROUP": 35.0,
+    "probe_ground DUAL": 78.43,
+    "probe_ground RELATIONAL": 77.87,
+    "probe_bind": 66.03,
+    "probe_bind INDIVIDUAL": 67.81,
+    "probe_bind GROUP": 56.18,
+    "probe_bind DUAL": 70.83,
+    "probe_bind RELATIONAL": 61.52,
+    "probe_role": 58.31,
+    "probe_role DUAL": 66.02,
+    "probe_role RELATIONAL": 51.63,
+    "top_ap": 62.43,
+    "full_ap": 62.165,
+    "same_id_ap": 76.969,
+    "id_r1": 75.005,
+    "INDIVIDUAL": 62.853,
+    "GROUP": 65.235,
+    "DUAL": 62.174,
+    "RELATIONAL": 53.917,
+    "macro": 61.045,
+    "full_ap vs S_D": [
+     -1.52,
+     -2.85,
+     -0.07
+    ],
+    "same_id_ap vs S_D": [
+     2.449,
+     1.37,
+     3.679
+    ],
+    "id_r1 vs S_D": [
+     -6.049,
+     -7.799,
+     -4.299
+    ],
+    "INDIVIDUAL vs S_D": [
+     -1.787,
+     -3.454,
+     -0.033
+    ],
+    "GROUP vs S_D": [
+     3.113,
+     -0.739,
+     7.164
+    ],
+    "DUAL vs S_D": [
+     1.322,
+     -1.508,
+     4.451
+    ],
+    "RELATIONAL vs S_D": [
+     -6.295,
+     -9.144,
+     -3.589
+    ],
+    "full_ap vs B-sgts": [
+     -9.107,
+     -9.965,
+     -8.222
+    ],
+    "same_id_ap vs B-sgts": [
+     -4.171,
+     -4.899,
+     -3.379
+    ],
+    "id_r1 vs B-sgts": [
+     -9.013,
+     -10.314,
+     -7.666
+    ],
+    "INDIVIDUAL vs B-sgts": [
+     -9.289,
+     -10.236,
+     -8.331
+    ],
+    "GROUP vs B-sgts": [
+     -7.707,
+     -10.245,
+     -5.304
+    ],
+    "DUAL vs B-sgts": [
+     -9.975,
+     -12.778,
+     -6.616
+    ],
+    "RELATIONAL vs B-sgts": [
+     -8.295,
+     -11.414,
+     -5.569
+    ],
+    "probe_bind DUAL vs B-sgts": [
+     -8.877,
+     -13.135,
+     -5.11
+    ],
+    "probe_bind RELATIONAL vs B-sgts": [
+     -5.433,
+     -10.582,
+     -1.026
+    ],
+    "probe_bind INDIVIDUAL vs B-sgts": [
+     -0.071,
+     -2.118,
+     1.999
+    ],
+    "probe_bind GROUP vs B-sgts": [
+     0.253,
+     -3.359,
+     3.957
+    ],
+    "probe_role DUAL vs B-sgts": [
+     -13.847,
+     -19.553,
+     -9.097
+    ],
+    "probe_role RELATIONAL vs B-sgts": [
+     -2.493,
+     -7.905,
+     2.45
+    ]
+   }
+  },
+  "TPA-gonly": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 0,
+    "readout_lr": 3e-05,
+    "tpa": {
+     "rank": 48,
+     "ground": 1.0
+    },
+    "rank_weight": 0.0,
+    "against": [
+     "B-sgts"
+    ]
+   },
+   "train_crossfit": {
+    "probe_ground": 85.52,
+    "probe_ground INDIVIDUAL": 85.63,
+    "probe_ground GROUP": 60.0,
+    "probe_ground DUAL": 86.4,
+    "probe_ground RELATIONAL": 85.09,
+    "probe_bind": 50.0,
+    "probe_bind INDIVIDUAL": 50.0,
+    "probe_bind GROUP": 50.0,
+    "probe_bind DUAL": 50.0,
+    "probe_bind RELATIONAL": 50.0,
+    "probe_role": 50.0,
+    "probe_role DUAL": 50.0,
+    "probe_role RELATIONAL": 50.0,
+    "top_ap": 63.928,
+    "full_ap": 63.686,
+    "same_id_ap": 74.52,
+    "id_r1": 81.055,
+    "INDIVIDUAL": 64.64,
+    "GROUP": 62.122,
+    "DUAL": 60.852,
+    "RELATIONAL": 60.212,
+    "macro": 61.957,
+    "full_ap vs S_D": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "same_id_ap vs S_D": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "id_r1 vs S_D": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "INDIVIDUAL vs S_D": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "GROUP vs S_D": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "DUAL vs S_D": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "RELATIONAL vs S_D": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "full_ap vs B-sgts": [
+     -7.586,
+     -8.61,
+     -6.689
+    ],
+    "same_id_ap vs B-sgts": [
+     -6.619,
+     -7.564,
+     -5.76
+    ],
+    "id_r1 vs B-sgts": [
+     -2.963,
+     -3.979,
+     -1.983
+    ],
+    "INDIVIDUAL vs B-sgts": [
+     -7.502,
+     -8.663,
+     -6.399
+    ],
+    "GROUP vs B-sgts": [
+     -10.82,
+     -14.164,
+     -7.731
+    ],
+    "DUAL vs B-sgts": [
+     -11.297,
+     -13.754,
+     -8.477
+    ],
+    "RELATIONAL vs B-sgts": [
+     -2.0,
+     -4.935,
+     0.501
+    ],
+    "probe_bind DUAL vs B-sgts": [
+     -29.707,
+     -33.616,
+     -25.893
+    ],
+    "probe_bind RELATIONAL vs B-sgts": [
+     -16.956,
+     -20.929,
+     -13.622
+    ],
+    "probe_bind INDIVIDUAL vs B-sgts": [
+     -17.878,
+     -20.291,
+     -15.27
+    ],
+    "probe_bind GROUP vs B-sgts": [
+     -5.924,
+     -10.5,
+     -1.234
+    ],
+    "probe_role DUAL vs B-sgts": [
+     -29.863,
+     -34.337,
+     -25.127
+    ],
+    "probe_role RELATIONAL vs B-sgts": [
+     -4.12,
+     -8.523,
+     -0.06
+    ]
+   }
+  }
+ }
+}

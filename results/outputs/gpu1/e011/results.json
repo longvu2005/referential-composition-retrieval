@@ -1,0 +1,170 @@
+{
+  "steps": 300,
+  "batch_per_seed": 96,
+  "fit_seed": 0,
+  "D_seeds": [
+    0,
+    21
+  ],
+  "permutation_seeds": [
+    11,
+    23,
+    47,
+    89
+  ],
+  "torch": "2.14.1+cu130",
+  "device": "cuda",
+  "train_crossfit": {
+    "metrics": {
+      "bound": {
+        "full_map": 73.989,
+        "same_id_ap": 81.024,
+        "full_r1": 66.875,
+        "id_r1": 89.062,
+        "INDIVIDUAL": 75.051,
+        "GROUP": 76.685,
+        "DUAL": 71.859,
+        "RELATIONAL": 72.362,
+        "macro_full_map": 73.989
+      },
+      "legacy_padding": {
+        "full_map": 70.789,
+        "same_id_ap": 78.164,
+        "full_r1": 62.292,
+        "id_r1": 87.708,
+        "INDIVIDUAL": 71.597,
+        "GROUP": 73.392,
+        "DUAL": 66.179,
+        "RELATIONAL": 71.987,
+        "macro_full_map": 70.789
+      },
+      "sham": {
+        "full_map": 73.989,
+        "same_id_ap": 81.024,
+        "full_r1": 66.875,
+        "id_r1": 89.062,
+        "INDIVIDUAL": 75.051,
+        "GROUP": 76.685,
+        "DUAL": 71.859,
+        "RELATIONAL": 72.362,
+        "macro_full_map": 73.989
+      },
+      "valid_people_only": {
+        "full_map": 71.404,
+        "same_id_ap": 79.236,
+        "full_r1": 63.828,
+        "id_r1": 86.745,
+        "INDIVIDUAL": 72.841,
+        "GROUP": 75.356,
+        "DUAL": 66.541,
+        "RELATIONAL": 70.88,
+        "macro_full_map": 71.404
+      }
+    },
+    "per_rotation_full_map": [
+      71.32029886880726,
+      71.42960028259185,
+      71.6092408996399,
+      71.25789579184485
+    ],
+    "bound_minus_control_pp": {
+      "valid_people_only": {
+        "Full AP": [
+          2.585,
+          1.484,
+          3.764
+        ],
+        "Same-ID AP": [
+          1.788,
+          0.775,
+          2.794
+        ],
+        "INDIVIDUAL": [
+          2.211,
+          0.002,
+          4.629
+        ],
+        "GROUP": [
+          1.33,
+          -0.182,
+          2.865
+        ],
+        "DUAL": [
+          5.319,
+          2.931,
+          8.019
+        ],
+        "RELATIONAL": [
+          1.482,
+          -0.604,
+          3.754
+        ]
+      },
+      "legacy_padding": {
+        "Full AP": [
+          3.201,
+          1.798,
+          4.66
+        ],
+        "Same-ID AP": [
+          2.86,
+          1.435,
+          4.225
+        ],
+        "INDIVIDUAL": [
+          3.454,
+          0.854,
+          6.406
+        ],
+        "GROUP": [
+          3.293,
+          1.251,
+          5.341
+        ],
+        "DUAL": [
+          5.681,
+          2.435,
+          8.814
+        ],
+        "RELATIONAL": [
+          0.375,
+          -2.869,
+          3.332
+        ]
+      },
+      "sham": {
+        "Full AP": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Same-ID AP": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "INDIVIDUAL": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "GROUP": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "DUAL": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "RELATIONAL": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "sham_max_abs_score_delta": 1.9073486328125e-06
+  }
+}

@@ -1,0 +1,45 @@
+{
+ "arms": {
+  "LX-bind": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "pool": "bind",
+   "against": [
+    "L-idn-qe-rv"
+   ]
+  },
+  "L-bind": {
+   "steps": 1000,
+   "loss": "list",
+   "pool": "bind",
+   "against": [
+    "L"
+   ]
+  },
+  "e010-bind": {
+   "steps": 1000,
+   "pool": "bind",
+   "against": [
+    "e010"
+   ]
+  }
+ }
+}

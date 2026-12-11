@@ -1,0 +1,18 @@
+{
+ "arms": {
+  "S-rho-raw-cdump": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "scene": {
+    "fusion": "rho"
+   },
+   "dump": "S-rho-raw-cdump",
+   "against": [
+    "Z-core-fs"
+   ]
+  }
+ }
+}

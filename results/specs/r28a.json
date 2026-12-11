@@ -1,0 +1,50 @@
+{
+ "locked": [
+  "F-core"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ],
+ "arms": {
+  "F-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": [
+    "B-sgts"
+   ]
+  },
+  "F-r0": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 0,
+   "readout_lr": 3e-05,
+   "against": [
+    "F-core"
+   ]
+  },
+  "F-moved": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "always_move": true,
+   "against": [
+    "F-core"
+   ]
+  },
+  "F-core-s7": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "seed": 7,
+   "against": [
+    "F-core"
+   ]
+  }
+ }
+}

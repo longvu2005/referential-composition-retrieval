@@ -1,0 +1,10 @@
+{"arms": {
+ "e010": {"steps": 1000},
+ "L": {"steps": 1000, "loss": "list", "against": ["e010"]},
+ "L-mw": {"steps": 1000, "loss": "list", "columns": ["id", "body", "head", "mw"], "against": ["L"]},
+ "L-wpool": {"steps": 1000, "loss": "list", "ref_pool": "weight", "against": ["L"]},
+ "L-mw-wpool": {"steps": 1000, "loss": "list", "columns": ["id", "body", "head", "mw"], "ref_pool": "weight", "against": ["L"]},
+ "L-mw-high": {"steps": 1000, "loss": "list", "columns": ["id", "body", "head", "mw"], "high": true, "against": ["L"]},
+ "L-sg": {"steps": 1000, "loss": "list", "views": "singular", "against": ["L"]},
+ "L-mw-wpool-sg": {"steps": 1000, "loss": "list", "columns": ["id", "body", "head", "mw"], "ref_pool": "weight", "views": "singular", "against": ["L", "L-mw-wpool"]}
+}}

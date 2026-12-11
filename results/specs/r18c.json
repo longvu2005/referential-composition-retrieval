@@ -1,0 +1,29 @@
+{
+ "arms": {
+  "B-learned-cf-sel": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "learned_views": true,
+   "cf_text": 1.0,
+   "sel_sup": 0.5,
+   "against": [
+    "B-sent",
+    "B-learned-cf"
+   ]
+  },
+  "B-learned-sel": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "learned_views": true,
+   "sel_sup": 0.5,
+   "against": [
+    "B-sent",
+    "B-learned"
+   ]
+  }
+ }
+}

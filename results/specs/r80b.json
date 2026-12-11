@@ -1,0 +1,2 @@
+{"arms": {"APSI-np-cft": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05, "fast_score": true, "cf_text": 1.0,
+  "apsi": {"grid": 8, "R": 128, "local": 1.0, "noperson": true}, "against": ["Z-core-fs", "A8gl-noperson"]}}}

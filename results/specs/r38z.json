@@ -1,0 +1,14 @@
+{
+ "arms": {
+  "Z-core-s21": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "seed": 21,
+   "against": [
+    "Z-core"
+   ]
+  }
+ }
+}

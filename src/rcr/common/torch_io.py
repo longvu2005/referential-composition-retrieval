@@ -1,6 +1,8 @@
-"""Atomic tensor files with a disk-space check before allocating a temporary."""
+"""Save tensor artifacts atomically, check disk space and hash nested tensor content."""
 
 import errno
+import hashlib
+import json
 import shutil
 from pathlib import Path
 
@@ -57,3 +59,30 @@ def remove_shards(directory: Path) -> None:
         # macOS can remove a shard's AppleDouble sidecar with the shard.
         shard.unlink(missing_ok=True)
     directory.rmdir()
+
+
+def tensor_digest(value):
+    """Stable digest of nested tensors and JSON values, independent of paths."""
+    digest = hashlib.sha256()
+
+    def visit(item):
+        if isinstance(item, torch.Tensor):
+            tensor = item.detach().cpu().contiguous().reshape(-1)
+            digest.update(f"T{tensor.dtype}{tuple(item.shape)}".encode())
+            digest.update(tensor.view(torch.uint8).numpy().tobytes())
+        elif isinstance(item, dict):
+            digest.update(b"{")
+            for key in sorted(item):
+                digest.update(json.dumps(str(key)).encode())
+                visit(item[key])
+            digest.update(b"}")
+        elif isinstance(item, list | tuple):
+            digest.update(b"[")
+            for element in item:
+                visit(element)
+            digest.update(b"]")
+        else:
+            digest.update(json.dumps(item, sort_keys=True).encode())
+
+    visit(value)
+    return digest.hexdigest()

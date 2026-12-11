@@ -29,7 +29,7 @@ def main():
     )
     parser.add_argument(
         "--detection-cache",
-        help="Shared pixel-box cache; no scene or FAFA features needed",
+        help="Shared BPJDet pixel-box cache",
     )
     parser.add_argument("--config", help="YAML settings for detection coverage")
     parser.add_argument("--output", default="runs/data_audit.json")

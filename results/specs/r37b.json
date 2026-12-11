@@ -1,0 +1,22 @@
+{
+ "locked": [
+  "BII"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ],
+ "arms": {
+  "BII": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "bii": {},
+   "against": [
+    "Z-core"
+   ]
+  }
+ }
+}

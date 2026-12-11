@@ -1,0 +1,419 @@
+{
+ "S_D": {
+  "top_ap": 63.928,
+  "full_ap": 63.686,
+  "same_id_ap": 74.52,
+  "id_r1": 81.055,
+  "INDIVIDUAL": 64.64,
+  "GROUP": 62.122,
+  "DUAL": 60.852,
+  "RELATIONAL": 60.212,
+  "macro": 61.957
+ },
+ "arms": {
+  "F-r0": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 0,
+    "readout_lr": 3e-05,
+    "against": []
+   },
+   "train_crossfit": {
+    "probe_bind": 63.01,
+    "probe_bind INDIVIDUAL": 64.73,
+    "probe_bind GROUP": 51.45,
+    "probe_bind DUAL": 76.4,
+    "probe_bind RELATIONAL": 53.02,
+    "probe_role": 65.17,
+    "probe_role DUAL": 80.36,
+    "probe_role RELATIONAL": 52.05,
+    "top_ap": 70.126,
+    "full_ap": 69.838,
+    "same_id_ap": 79.749,
+    "id_r1": 83.691,
+    "INDIVIDUAL": 70.832,
+    "GROUP": 70.612,
+    "DUAL": 68.675,
+    "RELATIONAL": 62.402,
+    "macro": 68.13,
+    "full_ap vs S_D": [
+     6.152,
+     5.394,
+     6.853
+    ],
+    "same_id_ap vs S_D": [
+     5.229,
+     4.513,
+     5.91
+    ],
+    "id_r1 vs S_D": [
+     2.636,
+     1.749,
+     3.383
+    ],
+    "INDIVIDUAL vs S_D": [
+     6.192,
+     5.226,
+     7.119
+    ],
+    "GROUP vs S_D": [
+     8.49,
+     6.369,
+     10.983
+    ],
+    "DUAL vs S_D": [
+     7.823,
+     5.835,
+     9.612
+    ],
+    "RELATIONAL vs S_D": [
+     2.19,
+     0.624,
+     4.089
+    ]
+   },
+   "canonical_val": {
+    "val_full_map_by_fit_seed": [
+     67.811,
+     67.588,
+     67.497
+    ],
+    "val": {
+     "full_map": 67.632,
+     "same_id_ap": 77.211,
+     "full_r1": 64.767,
+     "id_r1": 83.5,
+     "INDIVIDUAL": 71.367,
+     "GROUP": 58.315,
+     "DUAL": 58.339,
+     "RELATIONAL": 55.402,
+     "macro_full_map": 60.856
+    },
+    "val, condition moved to another person": {
+     "full_map": 63.74,
+     "same_id_ap": 74.091,
+     "full_r1": 60.636,
+     "id_r1": 82.444,
+     "INDIVIDUAL": 67.305,
+     "GROUP": 56.634,
+     "DUAL": 50.977,
+     "RELATIONAL": 53.795,
+     "macro_full_map": 57.178
+    },
+    "bound_minus_moved_full": [
+     3.892,
+     3.034,
+     4.951
+    ]
+   }
+  },
+  "F-mean": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "pool": "mean",
+    "against": []
+   },
+   "train_crossfit": {
+    "probe_bind": 62.68,
+    "probe_bind INDIVIDUAL": 63.59,
+    "probe_bind GROUP": 54.65,
+    "probe_bind DUAL": 70.53,
+    "probe_bind RELATIONAL": 58.66,
+    "probe_role": 61.23,
+    "probe_role DUAL": 73.89,
+    "probe_role RELATIONAL": 50.28,
+    "top_ap": 71.231,
+    "full_ap": 70.897,
+    "same_id_ap": 80.721,
+    "id_r1": 83.671,
+    "INDIVIDUAL": 71.967,
+    "GROUP": 72.868,
+    "DUAL": 69.295,
+    "RELATIONAL": 62.113,
+    "macro": 69.061,
+    "full_ap vs S_D": [
+     7.211,
+     6.384,
+     8.088
+    ],
+    "same_id_ap vs S_D": [
+     6.201,
+     5.399,
+     7.06
+    ],
+    "id_r1 vs S_D": [
+     2.616,
+     1.649,
+     3.582
+    ],
+    "INDIVIDUAL vs S_D": [
+     7.327,
+     6.266,
+     8.407
+    ],
+    "GROUP vs S_D": [
+     10.746,
+     8.321,
+     13.617
+    ],
+    "DUAL vs S_D": [
+     8.443,
+     6.03,
+     10.445
+    ],
+    "RELATIONAL vs S_D": [
+     1.901,
+     -0.074,
+     4.122
+    ]
+   },
+   "canonical_val": {
+    "val_full_map_by_fit_seed": [
+     68.888,
+     68.743,
+     68.88
+    ],
+    "val": {
+     "full_map": 68.837,
+     "same_id_ap": 78.624,
+     "full_r1": 66.935,
+     "id_r1": 84.788,
+     "INDIVIDUAL": 72.488,
+     "GROUP": 60.989,
+     "DUAL": 57.986,
+     "RELATIONAL": 57.209,
+     "macro_full_map": 62.168
+    },
+    "val, condition moved to another person": {
+     "full_map": 65.826,
+     "same_id_ap": 76.496,
+     "full_r1": 63.619,
+     "id_r1": 82.805,
+     "INDIVIDUAL": 69.415,
+     "GROUP": 59.522,
+     "DUAL": 52.579,
+     "RELATIONAL": 55.31,
+     "macro_full_map": 59.206
+    },
+    "bound_minus_moved_full": [
+     3.011,
+     2.029,
+     4.269
+    ]
+   }
+  },
+  "F-noimg": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "no_image": true,
+    "against": []
+   },
+   "train_crossfit": {
+    "probe_bind": 69.01,
+    "probe_bind INDIVIDUAL": 71.06,
+    "probe_bind GROUP": 53.91,
+    "probe_bind DUAL": 78.27,
+    "probe_bind RELATIONAL": 64.29,
+    "probe_role": 62.92,
+    "probe_role DUAL": 77.17,
+    "probe_role RELATIONAL": 50.6,
+    "top_ap": 70.283,
+    "full_ap": 69.969,
+    "same_id_ap": 80.272,
+    "id_r1": 83.109,
+    "INDIVIDUAL": 70.628,
+    "GROUP": 71.565,
+    "DUAL": 71.087,
+    "RELATIONAL": 62.418,
+    "macro": 68.924,
+    "full_ap vs S_D": [
+     6.284,
+     5.328,
+     7.371
+    ],
+    "same_id_ap vs S_D": [
+     5.752,
+     4.867,
+     6.749
+    ],
+    "id_r1 vs S_D": [
+     2.054,
+     0.818,
+     3.39
+    ],
+    "INDIVIDUAL vs S_D": [
+     5.988,
+     4.789,
+     7.332
+    ],
+    "GROUP vs S_D": [
+     9.442,
+     6.729,
+     12.697
+    ],
+    "DUAL vs S_D": [
+     10.235,
+     7.284,
+     12.903
+    ],
+    "RELATIONAL vs S_D": [
+     2.206,
+     -0.37,
+     5.17
+    ]
+   },
+   "canonical_val": {
+    "val_full_map_by_fit_seed": [
+     69.05,
+     68.809,
+     68.956
+    ],
+    "val": {
+     "full_map": 68.938,
+     "same_id_ap": 78.338,
+     "full_r1": 66.861,
+     "id_r1": 85.019,
+     "INDIVIDUAL": 71.674,
+     "GROUP": 62.802,
+     "DUAL": 62.834,
+     "RELATIONAL": 58.628,
+     "macro_full_map": 63.984
+    },
+    "val, condition moved to another person": {
+     "full_map": 63.05,
+     "same_id_ap": 73.831,
+     "full_r1": 61.469,
+     "id_r1": 81.962,
+     "INDIVIDUAL": 65.855,
+     "GROUP": 59.17,
+     "DUAL": 52.03,
+     "RELATIONAL": 54.347,
+     "macro_full_map": 57.851
+    },
+    "bound_minus_moved_full": [
+     5.889,
+     4.169,
+     7.97
+    ]
+   }
+  },
+  "F-moved": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 16,
+    "readout_lr": 3e-05,
+    "always_move": true,
+    "against": []
+   },
+   "train_crossfit": {
+    "probe_bind": 50.04,
+    "probe_bind INDIVIDUAL": 50.08,
+    "probe_bind GROUP": 49.79,
+    "probe_bind DUAL": 49.91,
+    "probe_bind RELATIONAL": 50.2,
+    "probe_role": 55.63,
+    "probe_role DUAL": 60.8,
+    "probe_role RELATIONAL": 51.17,
+    "top_ap": 70.449,
+    "full_ap": 70.144,
+    "same_id_ap": 80.229,
+    "id_r1": 83.19,
+    "INDIVIDUAL": 71.23,
+    "GROUP": 70.856,
+    "DUAL": 68.456,
+    "RELATIONAL": 62.512,
+    "macro": 68.264,
+    "full_ap vs S_D": [
+     6.458,
+     5.562,
+     7.346
+    ],
+    "same_id_ap vs S_D": [
+     5.709,
+     4.947,
+     6.532
+    ],
+    "id_r1 vs S_D": [
+     2.136,
+     1.103,
+     3.035
+    ],
+    "INDIVIDUAL vs S_D": [
+     6.59,
+     5.515,
+     7.628
+    ],
+    "GROUP vs S_D": [
+     8.734,
+     6.212,
+     11.33
+    ],
+    "DUAL vs S_D": [
+     7.604,
+     4.896,
+     9.879
+    ],
+    "RELATIONAL vs S_D": [
+     2.3,
+     0.317,
+     4.68
+    ]
+   },
+   "canonical_val": {
+    "val_full_map_by_fit_seed": [
+     68.124,
+     67.55,
+     67.78
+    ],
+    "val": {
+     "full_map": 67.818,
+     "same_id_ap": 77.568,
+     "full_r1": 65.416,
+     "id_r1": 84.519,
+     "INDIVIDUAL": 71.416,
+     "GROUP": 59.253,
+     "DUAL": 56.71,
+     "RELATIONAL": 57.596,
+     "macro_full_map": 61.244
+    },
+    "val, condition moved to another person": {
+     "full_map": 67.983,
+     "same_id_ap": 77.757,
+     "full_r1": 65.74,
+     "id_r1": 84.593,
+     "INDIVIDUAL": 71.512,
+     "GROUP": 60.149,
+     "DUAL": 56.821,
+     "RELATIONAL": 57.616,
+     "macro_full_map": 61.525
+    },
+    "bound_minus_moved_full": [
+     -0.165,
+     -0.501,
+     0.16
+    ]
+   }
+  }
+ },
+ "canonical_val": {
+  "S_D of this bank": {
+   "full_map": 61.175,
+   "same_id_ap": 71.607,
+   "full_r1": 58.199,
+   "id_r1": 82.046,
+   "INDIVIDUAL": 65.081,
+   "GROUP": 51.191,
+   "DUAL": 48.512,
+   "RELATIONAL": 51.348,
+   "macro_full_map": 54.033
+  }
+ }
+}

@@ -1,0 +1,78 @@
+{
+ "arms": {
+  "S-cf": {
+   "steps": 5,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "cf_role": 1.0,
+   "cf_people": 1.0,
+   "against": []
+  },
+  "P-C-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "C-core"
+   ]
+  },
+  "P-C-unbind": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "unbind": true,
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "CF-role": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "cf_role": 1.0,
+   "against": [
+    "P-C-core"
+   ]
+  },
+  "CF-both": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "cf_role": 1.0,
+   "cf_people": 1.0,
+   "against": [
+    "P-C-core"
+   ]
+  }
+ }
+}

@@ -1,0 +1,28 @@
+{
+ "arms": {
+  "BII-iso": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "bii": {
+    "iso": true
+   },
+   "against": [
+    "Z-core"
+   ]
+  },
+  "BII-fixed": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "bii": {
+    "fixed": true
+   },
+   "against": [
+    "Z-core"
+   ]
+  }
+ }
+}

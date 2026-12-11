@@ -1,0 +1,26 @@
+{
+ "arms": {
+  "C-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "columns": [
+    "id",
+    "body",
+    "head"
+   ],
+   "against": [
+    "LX-rank16-lr3e-5"
+   ]
+  }
+ },
+ "locked": [
+  "C-core"
+ ],
+ "fit_seeds": [
+  0,
+  7,
+  21
+ ]
+}

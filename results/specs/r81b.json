@@ -1,0 +1,4 @@
+{"arms": {
+ "SSM": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05, "fast_score": true, "apsi": {"grid": 8, "R": 128, "local": 1.0, "noperson": true}, "micro": 4, "members": {"mode": "soft", "ground": 1.0, "rank": 16}, "against": ["APSI-np-pt"]},
+ "SSM-noground": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05, "fast_score": true, "apsi": {"grid": 8, "R": 128, "local": 1.0, "noperson": true}, "micro": 4, "members": {"mode": "soft", "rank": 16}, "against": ["APSI-np-pt", "SSM"]},
+ "SSM-fixed": {"steps": 1000, "loss": "list", "rank": 16, "readout_lr": 3e-05, "fast_score": true, "apsi": {"grid": 8, "R": 128, "local": 1.0, "noperson": true}, "micro": 4, "members": {"mode": "soft", "fixed": true}, "against": ["APSI-np-pt", "SSM"]}}}

@@ -1,0 +1,241 @@
+{
+ "S_D": {
+  "top_ap": 63.928,
+  "full_ap": 63.686,
+  "same_id_ap": 74.52,
+  "id_r1": 81.055,
+  "INDIVIDUAL": 64.64,
+  "GROUP": 62.122,
+  "DUAL": 60.852,
+  "RELATIONAL": 60.212,
+  "macro": 61.957
+ },
+ "arms": {
+  "TPA-res": {
+   "arm": {
+    "steps": 1000,
+    "loss": "list",
+    "rank": 0,
+    "readout_lr": 3e-05,
+    "tpa": {
+     "rank": 48,
+     "ground": 1.0,
+     "mode": "residual"
+    },
+    "against": [
+     "B-sgts",
+     "TPA-gonly"
+    ]
+   },
+   "train_crossfit": {
+    "probe_ground": 85.47,
+    "probe_ground INDIVIDUAL": 85.6,
+    "probe_ground GROUP": 60.0,
+    "probe_ground DUAL": 85.03,
+    "probe_ground RELATIONAL": 86.01,
+    "probe_bind": 66.9,
+    "probe_bind INDIVIDUAL": 68.74,
+    "probe_bind GROUP": 53.79,
+    "probe_bind DUAL": 78.96,
+    "probe_bind RELATIONAL": 58.98,
+    "probe_role": 65.96,
+    "probe_role DUAL": 79.2,
+    "probe_role RELATIONAL": 54.49,
+    "top_ap": 70.369,
+    "full_ap": 70.075,
+    "same_id_ap": 80.114,
+    "id_r1": 83.548,
+    "INDIVIDUAL": 71.068,
+    "GROUP": 71.174,
+    "DUAL": 67.934,
+    "RELATIONAL": 63.171,
+    "macro": 68.337,
+    "full_ap vs S_D": [
+     6.389,
+     5.557,
+     7.192
+    ],
+    "same_id_ap vs S_D": [
+     5.594,
+     4.853,
+     6.351
+    ],
+    "id_r1 vs S_D": [
+     2.493,
+     1.534,
+     3.296
+    ],
+    "INDIVIDUAL vs S_D": [
+     6.428,
+     5.415,
+     7.467
+    ],
+    "GROUP vs S_D": [
+     9.052,
+     6.841,
+     11.456
+    ],
+    "DUAL vs S_D": [
+     7.082,
+     5.068,
+     8.978
+    ],
+    "RELATIONAL vs S_D": [
+     2.959,
+     1.563,
+     4.7
+    ],
+    "full_ap vs B-sgts": [
+     -1.197,
+     -1.8,
+     -0.664
+    ],
+    "same_id_ap vs B-sgts": [
+     -1.025,
+     -1.504,
+     -0.598
+    ],
+    "id_r1 vs B-sgts": [
+     -0.47,
+     -1.398,
+     0.348
+    ],
+    "INDIVIDUAL vs B-sgts": [
+     -1.075,
+     -1.702,
+     -0.481
+    ],
+    "GROUP vs B-sgts": [
+     -1.768,
+     -3.706,
+     -0.06
+    ],
+    "DUAL vs B-sgts": [
+     -4.215,
+     -6.154,
+     -2.098
+    ],
+    "RELATIONAL vs B-sgts": [
+     0.959,
+     -1.486,
+     3.121
+    ],
+    "probe_bind DUAL vs B-sgts": [
+     -0.744,
+     -3.491,
+     2.149
+    ],
+    "probe_bind RELATIONAL vs B-sgts": [
+     -7.979,
+     -11.948,
+     -4.132
+    ],
+    "probe_bind INDIVIDUAL vs B-sgts": [
+     0.863,
+     -0.461,
+     2.347
+    ],
+    "probe_bind GROUP vs B-sgts": [
+     -2.134,
+     -5.366,
+     0.961
+    ],
+    "probe_role DUAL vs B-sgts": [
+     -0.658,
+     -3.062,
+     1.757
+    ],
+    "probe_role RELATIONAL vs B-sgts": [
+     0.373,
+     -3.445,
+     4.992
+    ],
+    "full_ap vs TPA-gonly": [
+     6.389,
+     5.557,
+     7.192
+    ],
+    "same_id_ap vs TPA-gonly": [
+     5.594,
+     4.853,
+     6.351
+    ],
+    "id_r1 vs TPA-gonly": [
+     2.493,
+     1.534,
+     3.296
+    ],
+    "INDIVIDUAL vs TPA-gonly": [
+     6.428,
+     5.415,
+     7.467
+    ],
+    "GROUP vs TPA-gonly": [
+     9.052,
+     6.841,
+     11.456
+    ],
+    "DUAL vs TPA-gonly": [
+     7.082,
+     5.068,
+     8.978
+    ],
+    "RELATIONAL vs TPA-gonly": [
+     2.959,
+     1.563,
+     4.7
+    ],
+    "probe_ground DUAL vs TPA-gonly": [
+     -1.374,
+     -2.772,
+     -0.109
+    ],
+    "probe_ground RELATIONAL vs TPA-gonly": [
+     0.917,
+     -0.223,
+     2.083
+    ],
+    "probe_ground INDIVIDUAL vs TPA-gonly": [
+     -0.03,
+     -0.529,
+     0.48
+    ],
+    "probe_ground GROUP vs TPA-gonly": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "probe_bind DUAL vs TPA-gonly": [
+     28.963,
+     25.179,
+     33.449
+    ],
+    "probe_bind RELATIONAL vs TPA-gonly": [
+     8.976,
+     5.575,
+     12.766
+    ],
+    "probe_bind INDIVIDUAL vs TPA-gonly": [
+     18.741,
+     16.027,
+     21.245
+    ],
+    "probe_bind GROUP vs TPA-gonly": [
+     3.79,
+     -0.551,
+     8.051
+    ],
+    "probe_role DUAL vs TPA-gonly": [
+     29.205,
+     24.733,
+     33.525
+    ],
+    "probe_role RELATIONAL vs TPA-gonly": [
+     4.492,
+     0.124,
+     9.369
+    ]
+   }
+  }
+ }
+}

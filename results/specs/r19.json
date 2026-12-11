@@ -1,0 +1,36 @@
+{
+ "arms": {
+  "B1-sent": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": []
+  },
+  "B1-cap-s": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "cap": {
+    "refs": 4,
+    "people": 8
+   },
+   "against": [
+    "B1-sent"
+   ]
+  },
+  "B1-crop+mapctx-s": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "extra": [
+    "ctx_map_ctx"
+   ],
+   "against": [
+    "B1-sent"
+   ]
+  }
+ }
+}

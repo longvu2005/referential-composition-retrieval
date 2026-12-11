@@ -1,0 +1,123 @@
+{
+ "arms": {
+  "LX-R4": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "relation": 4,
+   "against": [
+    "L-idn-qe-rv"
+   ],
+   "scores": true
+  },
+  "LX-R4-uniform": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "relation": 4,
+   "rel_bind": "uniform",
+   "against": [
+    "LX-R4",
+    "L-idn-qe-rv"
+   ]
+  },
+  "LX-R4-swap": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "relation": 4,
+   "rel_swap_eval": true,
+   "against": [
+    "LX-R4",
+    "L-idn-qe-rv"
+   ]
+  },
+  "LX-R4-notext": {
+   "steps": 1000,
+   "loss": "list",
+   "columns": [
+    "idb",
+    "idh",
+    "hv",
+    "body",
+    "head",
+    "nb",
+    "nh",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "rv"
+   ],
+   "relation": 4,
+   "rel_text": false,
+   "against": [
+    "LX-R4",
+    "L-idn-qe-rv"
+   ]
+  },
+  "L-R4": {
+   "steps": 1000,
+   "loss": "list",
+   "relation": 4,
+   "against": [
+    "L"
+   ]
+  }
+ }
+}

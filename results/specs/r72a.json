@@ -1,0 +1,35 @@
+{
+ "arms": {
+  "A8g": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128
+   },
+   "against": [
+    "Z-core-fs",
+    "A8"
+   ]
+  },
+  "A8g-sshuf": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "sshuf": true
+   },
+   "against": [
+    "Z-core-fs",
+    "A8g"
+   ]
+  }
+ }
+}

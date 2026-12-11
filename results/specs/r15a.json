@@ -1,0 +1,33 @@
+{
+ "arms": {
+  "A-core": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "against": []
+  },
+  "A-crop+mapctx": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "extra": [
+    "ctx_map_ctx"
+   ],
+   "against": [
+    "A-core"
+   ]
+  },
+  "A-mapctx": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "body": "ctx_map_ctx",
+   "against": [
+    "A-core"
+   ]
+  }
+ }
+}

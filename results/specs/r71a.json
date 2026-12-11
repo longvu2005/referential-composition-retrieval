@@ -1,0 +1,64 @@
+{
+ "arms": {
+  "A16": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 16,
+    "R": 128
+   },
+   "against": [
+    "Z-core-fs"
+   ]
+  },
+  "A8": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128
+   },
+   "against": [
+    "Z-core-fs"
+   ]
+  },
+  "A8-pshuf": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "pshuf": true
+   },
+   "against": [
+    "Z-core-fs",
+    "A8"
+   ]
+  },
+  "A8-nopos": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "nopos": true
+   },
+   "against": [
+    "Z-core-fs",
+    "A8"
+   ]
+  }
+ }
+}

@@ -1,0 +1,86 @@
+{
+ "INDIVIDUAL": {
+  "n_usable": 3340,
+  "n_case": 3590,
+  "exact": 0.875,
+  "recall": 0.883,
+  "precision": 0.879,
+  "gold size": 1.0,
+  "pred size": 1.01,
+  "under (pred<gold)": 0.0,
+  "over (pred>gold)": 0.007,
+  "AP Z-core-fs exact/wrong": [
+   74.48,
+   57.07
+  ],
+  "deficit share wrong Z-core-fs": 0.176,
+  "AP APSI-np-pt exact/wrong": [
+   75.45,
+   57.7
+  ],
+  "deficit share wrong APSI-np-pt": 0.18
+ },
+ "GROUP": {
+  "n_usable": 435,
+  "n_case": 444,
+  "exact": 0.34,
+  "recall": 0.628,
+  "precision": 0.857,
+  "gold size": 2.35,
+  "pred size": 1.64,
+  "under (pred<gold)": 0.524,
+  "over (pred>gold)": 0.037,
+  "AP Z-core-fs exact/wrong": [
+   80.21,
+   70.62
+  ],
+  "deficit share wrong Z-core-fs": 0.723,
+  "AP APSI-np-pt exact/wrong": [
+   80.01,
+   69.69
+  ],
+  "deficit share wrong APSI-np-pt": 0.725
+ },
+ "DUAL": {
+  "n_usable": 364,
+  "n_case": 394,
+  "exact": 0.813,
+  "recall": 0.874,
+  "precision": 0.877,
+  "gold size": 2.01,
+  "pred size": 2.0,
+  "under (pred<gold)": 0.011,
+  "over (pred>gold)": 0.003,
+  "AP Z-core-fs exact/wrong": [
+   74.94,
+   63.07
+  ],
+  "deficit share wrong Z-core-fs": 0.229,
+  "AP APSI-np-pt exact/wrong": [
+   76.66,
+   58.34
+  ],
+  "deficit share wrong APSI-np-pt": 0.265
+ },
+ "RELATIONAL": {
+  "n_usable": 436,
+  "n_case": 465,
+  "exact": 0.784,
+  "recall": 0.875,
+  "precision": 0.878,
+  "gold size": 2.02,
+  "pred size": 2.01,
+  "under (pred<gold)": 0.014,
+  "over (pred>gold)": 0.002,
+  "AP Z-core-fs exact/wrong": [
+   64.25,
+   54.8
+  ],
+  "deficit share wrong Z-core-fs": 0.238,
+  "AP APSI-np-pt exact/wrong": [
+   65.64,
+   54.33
+  ],
+  "deficit share wrong APSI-np-pt": 0.247
+ }
+}

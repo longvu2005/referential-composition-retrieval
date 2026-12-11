@@ -15,7 +15,6 @@ IMAGE_ROOT = Path("dataset/data/raw/images")
 CACHE_ROOT = Path("cache/features/clip_vit_b32_openai_quickgelu")
 MODEL_NAME = "ViT-B-32"
 PRETRAINED = "openai"
-RERANK_POLICY = "max_image_text_cosine"
 BATCH_SIZE = 64
 
 

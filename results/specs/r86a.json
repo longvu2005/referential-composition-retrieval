@@ -1,0 +1,68 @@
+{
+ "arms": {
+  "Z-core-dump-s7": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "probes": false,
+   "seed": 7,
+   "dump": "Z-core-dump-s7",
+   "against": [
+    "Z-core-s7"
+   ]
+  },
+  "APSI-np-dump-s7": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "probes": false,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "local": 1.0,
+    "noperson": true
+   },
+   "seed": 7,
+   "dump": "APSI-np-dump-s7",
+   "against": [
+    "APSI-np-s7"
+   ]
+  },
+  "Z-core-dump-s21": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "probes": false,
+   "seed": 21,
+   "dump": "Z-core-dump-s21",
+   "against": [
+    "Z-core-s21"
+   ]
+  },
+  "APSI-np-dump-s21": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "probes": false,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "local": 1.0,
+    "noperson": true
+   },
+   "seed": 21,
+   "dump": "APSI-np-dump-s21",
+   "against": [
+    "APSI-np-s21"
+   ]
+  }
+ }
+}

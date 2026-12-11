@@ -1,0 +1,21 @@
+{
+ "arms": {
+  "A8gl-noperson": {
+   "steps": 1000,
+   "loss": "list",
+   "rank": 16,
+   "readout_lr": 3e-05,
+   "fast_score": true,
+   "apsi": {
+    "grid": 8,
+    "R": 128,
+    "local": 1.0,
+    "noperson": true
+   },
+   "against": [
+    "Z-core-fs",
+    "A8-noperson"
+   ]
+  }
+ }
+}
