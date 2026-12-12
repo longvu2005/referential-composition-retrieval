@@ -81,16 +81,16 @@ def image_relative_path(url: str) -> Path:
     return path
 
 
-def output_directory(cfg: dict) -> Path:
+def coarse_output_directory(cfg: dict) -> Path:
     """Keep each split's results under its experiment root."""
-    return Path(cfg["output"]["dir"]) / cfg["split"]
+    return Path(cfg["coarse"]["output_dir"]) / cfg["split"]
 
 
 def write_json(path: str | Path, value) -> None:
     atomic_write_text(path, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
 
 
-def write_summary(root: str | Path, rows: list[dict]) -> None:
+def write_coarse_summary(root: str | Path, rows: list[dict]) -> None:
     path = Path(root) / "summary.csv"
     buffer = io.StringIO(newline="")
     fields = list(dict.fromkeys(key for row in rows for key in row))
@@ -109,7 +109,9 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def save_results(directory: str | Path, output: dict, metadata: Mapping) -> None:
+def save_coarse_rankings(
+    directory: str | Path, output: dict, metadata: Mapping
+) -> None:
     """Replace one result; old metrics must never describe new rankings."""
     from rcr.common.torch_io import save_torch
 

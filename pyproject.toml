@@ -19,7 +19,7 @@ dependencies = [
 
 
 [project.optional-dependencies]
-proposed = [
+whoweave = [
     "torch>=2.6,<3",
     "scipy>=1.11,<2",  # Partial Hungarian assignment and calibration.
     "transformers>=4.56,<5",
@@ -61,7 +61,8 @@ include = ["rcr*"]
 
 
 [tool.setuptools.package-data]
-"rcr.proposed" = ["evidence/README.md", "ablation/README.md"]
+"rcr.common" = ["config_schema.json"]
+"rcr.whoweave" = ["evidence/README.md", "ablation/README.md"]
 
 
 [tool.pytest.ini_options]

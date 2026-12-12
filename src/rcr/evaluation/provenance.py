@@ -7,9 +7,11 @@ import json
 from collections import Counter
 from contextlib import suppress
 from datetime import UTC, datetime
+from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from platform import machine, python_version, release, system
+from shutil import which
 from subprocess import DEVNULL, PIPE, Popen
 
 from rcr.common.data import split_fingerprint
@@ -86,15 +88,14 @@ def retrieval_metadata(
 ) -> dict:
     """Describe rankings from a validated checkpoint and its frozen inputs."""
     return {
-        "method": "proposed",
+        "method": "whoweave",
         "config": cfg,
-        "retrieval": cfg.get("retrieval", {}),
+        "retrieval": cfg.get("coarse", {}).get("retrieve", {}),
         "score_schema_version": output["score_schema_version"],
-        "schema_version": output["schema_version"],
         "score_config": output["score_config"],
-        "recipe": checkpoint["recipe"],
+        "scoring": checkpoint["scoring"],
         "calibration": checkpoint["calibration"],
-        "checkpoint": str(cfg["checkpoint"]),
+        "checkpoint": str(cfg["coarse"]["checkpoint"]),
         "checkpoint_sha256": checkpoint_sha256,
         "checkpoint_fingerprint": checkpoint["fingerprint"],
         "checkpoint_mode": checkpoint["training"].get("mode"),
@@ -105,28 +106,39 @@ def retrieval_metadata(
         **benchmark_metadata(data, cfg["split"], output),
         **runtime_metadata(device),
         "caches": caches or {},
-        "routes": dict(Counter(output.get("routes", []))),
+        "grounding_statuses": dict(Counter(output.get("grounding_statuses", []))),
         "query_subset": len(output["sample_ids"]) != len(data.splits[cfg["split"]]),
         "elapsed_seconds": elapsed_seconds,
         "timings_seconds": output.get("timings_seconds", {}),
     }
 
 
-def runtime_metadata(device) -> dict:
-    """Record the checkout and installed versions without importing models."""
-    import torch
-
+@lru_cache(maxsize=1)
+def git_snapshot():
+    """One source snapshot per process; all commands are read-only and spawn-safe."""
     root = Path(__file__).resolve().parents[3]
 
     def git(*args):
         try:
             with Popen(
-                ["git", "-C", str(root), *args], stdout=PIPE, stderr=DEVNULL
+                [which("git") or "/usr/bin/git", "-C", str(root), *args],
+                stdout=PIPE,
+                stderr=DEVNULL,
+                close_fds=False,
             ) as process:
                 stdout, _ = process.communicate()
                 return stdout.decode().strip() if process.returncode == 0 else None
         except OSError:
             return None
+
+    return git("rev-parse", "HEAD"), git(
+        "status", "--porcelain", "--untracked-files=normal"
+    )
+
+
+def runtime_metadata(device) -> dict:
+    """Record the checkout and installed versions without importing models."""
+    import torch
 
     packages = {}
     for name in (
@@ -140,10 +152,10 @@ def runtime_metadata(device) -> dict:
     ):
         with suppress(PackageNotFoundError):
             packages[name] = version(name)
-    dirty = git("status", "--porcelain", "--untracked-files=normal")
+    commit, dirty = git_snapshot()
     return {
         "created_at": datetime.now(UTC).isoformat(),
-        "git_commit": git("rev-parse", "HEAD"),
+        "git_commit": commit,
         "git_dirty": bool(dirty) if dirty is not None else None,
         "runtime": {
             "python": python_version(),

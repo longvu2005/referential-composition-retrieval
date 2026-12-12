@@ -51,4 +51,4 @@ fresh evaluation and validation selection under the
 
 For GT-to-detection coverage, pass the directory from `data.detection_cache`
 with `--detection-cache` and the experiment YAML with `--config`. The audit
-then uses that run's `supervision.head_iou` and `supervision.match_offset`.
+then uses that run's `supervision.head_iou` and `supervision.unmatched_score_offset`.

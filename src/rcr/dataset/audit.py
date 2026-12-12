@@ -137,7 +137,7 @@ def audit_detection(data, cache, *, settings=None) -> dict:
     It never changes a feature, detector box, label, or ranking.
     """
     cache.validate_gallery(data.gallery_ids)
-    from rcr.proposed.coarse.supervision import align_identities
+    from rcr.whoweave.coarse.supervision import align_identities
 
     by_id = {image_id: i for i, image_id in enumerate(cache.image_ids)}
     detected = {}

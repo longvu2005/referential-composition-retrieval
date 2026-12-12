@@ -1,0 +1,160 @@
+# Scientific inputs only. Paths/devices/tracking are in configs/runtime/local.yaml.
+# Provenance and every leaf consumer: docs/whoweave_config_inventory.md.
+# Score coefficients retain prior canonical values; selection provenance is unresolved.
+# Ownership fit uses recovered SGTS loss; deviations require owner review before locking.
+# Encoder batches remain scientific because bitwise numerical neutrality is unproven.
+schema: whoweave-config-3
+pipeline:
+  seeds:
+  - 0
+  - 7
+  - 21
+method: whoweave
+detector:
+  model: BPJDet-S-CrowdHuman-head
+  image_size: 1536
+  body_threshold: 0.3
+  head_threshold: 0.1
+  body_iou: 0.6
+  head_iou: 0.3
+  head_inside: 0.6
+image_encoder:
+  model: google/siglip2-base-patch16-256
+  revision: 3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab
+  input_size:
+  - 256
+  - 256
+cache:
+  image_storage_dtype: float16
+  splits:
+  - train
+  - val
+  - test
+  crop_batch_size: 48
+  image_batch_size: 16
+  text_batch_size: 48
+supervision:
+  head_iou_threshold: 0.5
+  unmatched_score_offset: 0.3
+coarse:  # Fixed recipe: ba488e9/ca89b63; prior selection provenance unresolved.
+  scoring:
+    shortlist_size: 500
+    initial_weights:
+    - 0.25
+    - 0.75
+    correspondence_weights:
+    - 0.5
+    - 1.0
+    - 1.0
+    - 0.5
+    assignment_threshold: 0.3
+    confidence_weight: 0.5
+    context_weight: 1.0
+  train:
+    identity:  # Original AdamW/SupCon settings; complete-epoch SIGIR schedule.
+      epochs: 10
+      validation_epochs:
+      - 3
+      - 7
+      - 10
+      lr: 0.001
+      temperature: 0.14
+      weight_decay: 0.02
+      max_identities_per_step: 32
+      crops_per_identity: 4
+    calibration:
+      confidence_l2: 0.03
+      diagnostic_album_modulus: 5
+      fallback_margin_floor: 0.02
+      context_scale_floor: 0.2
+      min_context_candidates: 4
+  retrieve:
+    query_batch_size: 16
+    candidate_batch_size: 500
+  validation:
+    enabled: true
+    selection:
+    - candidate_recall_500
+    - full_map
+    - earliest_epoch
+grounding:  # SIGIR 15-epoch TRAIN fit and VAL selection protocol.
+  num_folds: 5
+  epochs: 15
+  validation_epochs:
+  - 5
+  - 10
+  - 15
+  selection:
+  - membership_macro_f1
+  - earliest_epoch
+  batch_size: 32
+  lr: 0.001
+  weight_decay: 0.0001
+  matching_weight_decay: 0.025
+  matching_rank: 48
+  matching_logit_scale: 4.0
+  matching_dropout: 0.15
+  geometry_dropout: 0.1
+evidence:
+  candidate_bank:
+    train_gallery_partitions: 3
+    query_chunk_size: 400
+    reference_capacity: 128
+    text_batch_size: 48
+  condition_views:
+    batch_size: 128
+  scene_tokens:
+    basis_source: joint
+    jpeg_quality: 95
+    batch_size: 32
+    projection_batch_size: 512
+    image_sampling_draws: 4000
+    max_sampled_patches: 400000
+    max_crop_images: 6000
+    max_sampled_crops: 100000
+  ownership_fit:
+    steps: 150
+    lr: 0.05
+    head_lr: 0.005
+    groups_per_step: 16
+    binding_weight: 0.0
+    initial_visibility_bias: 3.0
+    initial_head_weight: 1.0
+    initial_score_scale: 1.0
+rerank:
+  model:  # APSI/G-core architecture; constructor/golden arithmetic retained.
+    person_evidence_dim: 8
+    person_hidden_dim: 16
+    residual_hidden_dim: 32
+    condition_reader_rank: 16
+    apsi:
+      grid_size: 8
+      appearance_rank: 16
+      initial_position_decay: 1.0
+      initial_text_scale: 0.5
+      initial_crop_share: 0.9  # APSI design initialization, not a learned value.
+  train:
+    epochs: 20
+    validation_epochs:
+    - 5
+    - 10
+    - 15
+    - 20
+    selection:
+    - mean_full_macro_map
+    - earliest_epoch
+    batch_size: 96
+    lr: 0.003
+    condition_reader_lr: 3.0e-05
+    weight_decay: 0.001
+    normalization_query_limit: 1536
+    normalization_batch_size: 64
+  evaluate:
+    batch_size: 48
+    diagnostics:
+    - reassigned
+    - view-swap
+ablation: null
+architecture:
+  token_length: 64
+  scene_basis_rank: 128

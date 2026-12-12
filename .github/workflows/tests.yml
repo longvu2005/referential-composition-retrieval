@@ -57,7 +57,7 @@ jobs:
       - name: Check workflow syntax
         run: |
           bash -n scripts/setup.bash
-          for workflow in scripts/data/*.bash scripts/methods/*.bash; do
+          for workflow in scripts/data/*.bash scripts/whoweave.bash; do
             bash -n "$workflow"
           done
       - name: Test without downloaded model weights

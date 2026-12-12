@@ -86,3 +86,34 @@ def tensor_digest(value):
 
     visit(value)
     return digest.hexdigest()
+
+
+def epoch_checkpoint(model, optimizer, epoch, signature, *, generators=(), **extra):
+    """Complete epoch boundary; interrupted epochs replay from this boundary."""
+    from rcr.common.runtime import rng_state
+
+    return {
+        "training_format": 2,
+        "model_state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "scheduler_state_dict": None,
+        "amp_scaler_state_dict": None,
+        "rng_state": rng_state(*generators),
+        "epoch": epoch,
+        "signature": signature,
+        **extra,
+    }
+
+
+def resume_epoch(path, signature, model, optimizer, *, generators=()):
+    from rcr.common.runtime import restore_rng_state
+
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    if saved.get("training_format") != 2 or saved.get("signature") != signature:
+        raise ValueError(
+            "cannot resume: configuration, seed, upstream inputs or runtime differ"
+        )
+    model.load_state_dict(saved["model_state_dict"])
+    optimizer.load_state_dict(saved["optimizer_state_dict"])
+    restore_rng_state(saved["rng_state"], *generators)
+    return saved

@@ -13,11 +13,11 @@ from statistics import fmean
 from rcr.common.io import atomic_write_text
 from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.provenance import BENCHMARK_FIELDS, PROTOCOL, digest_json
-from rcr.proposed.coarse.contracts import (
-    RECIPE_KEYS,
+from rcr.whoweave.coarse.contracts import (
+    SCORING_KEYS,
 )
 
-METHODS = ("proposed",)
+METHODS = ("whoweave",)
 OVERALL_METRICS = (
     ("id_map", "ID-mAP", "id_ap"),
     ("id_r1", "ID-R@1", "id_r1"),
@@ -124,15 +124,15 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
             selected_checkpoint != run.get("checkpoint_sha256")
             or selected_validation != run.get("validation_sha256")
             or not isinstance(selected_retrieval, dict)
-            or set(selected_retrieval) != set(RECIPE_KEYS)
+            or set(selected_retrieval) != set(SCORING_KEYS)
         ):
             raise ReportError(
-                f"{label}: proposed test requires validation-selected configuration"
+                f"{label}: whoweave test requires validation-selected configuration"
             )
-        recipe = run.get("recipe", {})
-        if any(recipe.get(key) != value for key, value in selected_retrieval.items()):
+        scoring = run.get("scoring", {})
+        if any(scoring.get(key) != value for key, value in selected_retrieval.items()):
             raise ReportError(
-                f"{label}: proposed recipe differs from validation selection"
+                f"{label}: whoweave scoring differs from validation selection"
             )
     provenance = metrics.get("provenance")
     if not isinstance(provenance, dict):
@@ -193,14 +193,14 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
     for case, subset in case_rows.items():
         if not subset:
             continue
-        aggregate = by_case[case]
-        if not isinstance(aggregate, dict) or aggregate.get("num_queries") != len(
-            subset
-        ):
+        aggregate_results = by_case[case]
+        if not isinstance(aggregate_results, dict) or aggregate_results.get(
+            "num_queries"
+        ) != len(subset):
             raise ReportError(f"{label}: {case} query count mismatch")
         for key, _, query_key in CASE_METRICS:
             _close(
-                aggregate.get(key),
+                aggregate_results.get(key),
                 fmean(row[query_key] for row in subset),
                 f"{label}: {case}.{key}",
             )
@@ -219,7 +219,7 @@ def table_rows(runs, *, by_case=False):
         headers = ["Method", *(label for _, label, _ in OVERALL_METRICS)]
         rows = [
             [
-                run["name"],
+                "WhoWeave" if run["name"] == "whoweave" else run["name"],
                 *(run["metrics"]["overall"][key] for key, _, _ in OVERALL_METRICS),
             ]
             for run in runs
@@ -231,7 +231,7 @@ def table_rows(runs, *, by_case=False):
         ]
         rows = [
             [
-                run["name"],
+                "WhoWeave" if run["name"] == "whoweave" else run["name"],
                 *(
                     run["metrics"]["by_case"].get(case, {}).get(key)
                     for case in CASE_TYPES

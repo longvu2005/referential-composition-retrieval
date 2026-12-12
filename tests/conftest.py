@@ -2,8 +2,10 @@
 
 import json
 import os
-import re
+import shutil
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -12,15 +14,50 @@ from rcr.common import detection
 from rcr.common.albums import album_bucket
 from rcr.common.config import load_config
 from rcr.common.torch_io import tensor_digest
-from rcr.proposed.coarse.conditions import query_prompts, selectors
-from rcr.proposed.features.crops import CROP_LAYOUT, CROP_POLICY
-from rcr.proposed.features.encoders import (
-    NATIVE_TEXT_POLICY,
-    TEXT_POLICY,
-    QueryTextCache,
-    _text_key,
+from rcr.whoweave.coarse.conditions import query_prompts
+from rcr.whoweave.features.crops import CROP_LAYOUT, CROP_POLICY
+from rcr.whoweave.features.encoders import NATIVE_TEXT_POLICY, image_encoder_record
+from rcr.whoweave.features.image_features import (
+    PATCH_HW,
+    ROI_HW,
+    SCENE_HW,
+    SCENE_LAYOUT,
 )
-from rcr.proposed.features.scene import PATCH_HW, ROI_HW, SCENE_HW, SCENE_LAYOUT
+
+
+@pytest.fixture(autouse=True)
+def _stub_wandb(monkeypatch, tmp_path):
+    """The suite never authenticates or starts a real SDK/network session."""
+
+    def init(**_settings):
+        return SimpleNamespace(
+            summary={},
+            config={},
+            define_metric=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+            finish=lambda: None,
+        )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "wandb",
+        SimpleNamespace(
+            init=init,
+            Table=lambda **values: values,
+        ),
+    )
+    from rcr.common.tracking import Tracker
+
+    original = Tracker.__init__
+
+    def local_only(self, cfg, output, *args, **kwargs):
+        assert Path(output).resolve().is_relative_to(tmp_path.resolve()), (
+            f"tracking must stay in this test's scratch directory: {output}"
+        )
+        original(self, cfg, output, *args, **kwargs)
+
+    monkeypatch.setattr(Tracker, "__init__", local_only)
+
 
 SELECT = (
     "Identify Subject 1 as the person on the left and "
@@ -33,7 +70,7 @@ CHANGE = (
 BODY = torch.tensor([[5.0, 8.0, 45.0, 95.0], [55.0, 8.0, 96.0, 95.0]])
 HEAD = torch.tensor([[10.0, 10.0, 22.0, 22.0], [60.0, 10.0, 72.0, 22.0]])
 LAYOUTS = {
-    "query": ("p1", "p2"),
+    "reference_image_indices": ("p1", "p2"),
     "positive": ("p1", "p2"),
     "swapped": ("p2", "p1"),
     "partial": ("p1", "o1"),
@@ -65,42 +102,27 @@ def _albums():
     return inside, outside
 
 
-def write_text_features(root, samples):
-    generator = torch.Generator().manual_seed(417)
-    features = root / "features"
-    features.mkdir(parents=True)
-    signature = {
-        "policy": TEXT_POLICY,
-        "dtype": "float16",
-        "dim": 768,
-        "cache_id": "fixture-text",
+def write_membership(path, samples):
+    """Frozen ReferenceSetGrounder output: Subject s owns reference slot s."""
+    rows = {
+        row["sample_id"]: {
+            "member_detection_indices": [[s] for s in range(len(row["subjects"]))],
+            "member_probabilities": [
+                [0.9 - 0.1 * s] for s in range(len(row["subjects"]))
+            ],
+        }
+        for row in samples
     }
-    texts = sorted({text for row in samples for text in QueryTextCache._texts(row)})
-    for text in texts:
-        offsets = [match.span() for match in re.finditer(r"\w+", text)] + [(0, 0)]
-        key = _text_key(text)
-        tokens = torch.randn(len(offsets), 768, generator=generator).half()
-        torch.save(
-            {
-                "key": key,
-                "signature": signature,
-                "tokens": tokens,
-                "offsets": torch.tensor(offsets),
-            },
-            features / f"{key}.pt",
-        )
+    path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
-        {**signature, "keys": [_text_key(text) for text in texts]}, root / "index.pt"
+        {"format": "whoweave-reference-memberships-2", "predictions": rows, "seed": 0},
+        path,
     )
 
 
 def write_native_text(root, samples, extra=()):
     generator = torch.Generator().manual_seed(911)
     texts = [text for row in samples for text in query_prompts(row)]
-    for row in samples:
-        parsed = selectors(row)
-        if parsed is not None:
-            texts.extend(p for prompts, _ in parsed for p in prompts)
     texts = list(dict.fromkeys([*texts, *extra]))
     vectors = torch.nn.functional.normalize(
         torch.randn(len(texts), 768, generator=generator)
@@ -120,10 +142,9 @@ def write_native_text(root, samples, extra=()):
 
 def prepared_workflow(root: Path, *, train_queries=4):
     """TRAIN/VAL/TEST with two-person RELATIONAL queries and shared slot order."""
-    cfg = load_config("configs/proposed.yaml")
-    final, det, crops, scenes, texts, native = (
-        root / name
-        for name in ("final", "detections", "crops", "scene", "text", "native")
+    cfg = load_config("configs/whoweave.yaml")
+    final, det, crops, scenes, native = (
+        root / name for name in ("final", "detections", "crops", "scene", "native")
     )
     (final / "splits").mkdir(parents=True)
     det.mkdir()
@@ -155,7 +176,7 @@ def prepared_workflow(root: Path, *, train_queries=4):
                         "height": y2 - y1,
                     }
                 )
-        query_roles = ["query", "positive", "pair", "mirror"][
+        query_roles = ["reference_image_indices", "positive", "pair", "mirror"][
             : train_queries if split == "train" else 1
         ]
         split_ids = []
@@ -234,7 +255,7 @@ def prepared_workflow(root: Path, *, train_queries=4):
         "covered": torch.ones(len(names), dtype=torch.bool),
         "body": body.half(),
         "head": head.half(),
-        "encoder": cfg["image_encoder"],
+        "encoder": image_encoder_record(cfg),
         "preprocessing": CROP_POLICY,
         "detection_cache_id": index["cache_id"],
     }
@@ -283,33 +304,40 @@ def prepared_workflow(root: Path, *, train_queries=4):
             "raw_patch_hw": PATCH_HW,
             "patch_hw": SCENE_HW,
             "roi_hw": ROI_HW,
-            "image_encoder": cfg["image_encoder"],
+            "image_encoder": image_encoder_record(cfg),
             "storage_dtype": "float16",
             "global_features": torch.randn(len(names), 768, generator=generator),
         },
         scenes / "index.pt",
     )
-    write_text_features(texts, samples)
+    write_membership(root / "grounding" / "reference-memberships.pt", samples)
     write_native_text(native, samples)
     cfg["data"].update(
         final_dir=str(final),
         image_root=str(root / "images"),
         detection_cache=str(det),
         crop_cache=str(crops),
-        scene_cache=str(scenes),
-        text_cache=str(texts),
-        native_text_cache=str(native),
+        image_feature_cache=str(scenes),
+        pooled_text_cache=str(native),
     )
-    cfg["cache"]["supervision_cache"] = str(root / "supervision.json")
+    cfg["supervision"]["cache_path"] = str(root / "supervision.json")
+    cfg["pipeline"]["seed"] = 0
+    cfg["runtime"]["environment_lock"] = None
     cfg["runtime"]["device"] = "cpu"
     cfg["wandb"]["enabled"] = False
-    cfg["recipe"]["identity_threshold"] = -1.0
-    cfg["train"]["grounding"].update(epochs=2, batch_size=2)
-    cfg["train"]["identity"].update(steps=12, identities=4, crops_per_identity=2)
-    cfg["train"]["selector"].update(epochs=3, batch_size=2)
-    cfg["retrieval"].update(query_batch_size=2, selector_batch_size=2)
-    cfg["output"]["dir"] = str(root / "run")
-    cfg["checkpoint"] = str(root / "run" / "best.pt")
+    cfg["coarse"]["scoring"]["assignment_threshold"] = -1.0
+    cfg["coarse"]["train"]["identity"].update(
+        epochs=3,
+        validation_epochs=[1, 2, 3],
+        max_identities_per_step=4,
+        crops_per_identity=2,
+    )
+    cfg["coarse"]["retrieve"].update(query_batch_size=2)
+    cfg["grounding"]["predictions_path"] = str(
+        root / "grounding" / "reference-memberships.pt"
+    )
+    cfg["coarse"]["output_dir"] = str(root / "run")
+    cfg["coarse"]["checkpoint"] = str(root / "run" / "best.pt")
     return cfg
 
 
@@ -319,6 +347,21 @@ def _cpu_threads():
     torch.set_num_threads(1)
     yield
     torch.set_num_threads(previous)
+
+
+@pytest.fixture(autouse=True)
+def _small_test_scratch(tmp_path):
+    yield
+    if os.environ.get("RCR_CLEAN_TEST_TMP") == "1":
+        shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _synthetic_pretrained_provenance(monkeypatch):
+    from rcr.common import provenance
+
+    # CPU fixtures contain synthetic vectors, never the local multi-GB HF models.
+    monkeypatch.setattr(provenance, "pretrained_hashes", lambda revision: {})
 
 
 @pytest.fixture(autouse=True)
@@ -345,9 +388,67 @@ def cached_workflow(tmp_path):
 def saved_pipeline(cached_workflow):
     from rcr.common.config import load_config
     from rcr.common.data import load_rcr_data
-    from rcr.proposed.coarse.train import train
+    from rcr.whoweave.coarse.train import train
 
     cfg = cached_workflow
     checkpoint = train(cfg)
     selected = load_config(checkpoint.parent / "selected.yaml")
     return selected, load_rcr_data(cfg["data"]["final_dir"]), checkpoint
+
+
+@pytest.fixture(autouse=True)
+def _cpu_host_lock_bypass(monkeypatch):
+    from rcr.common import runtime
+
+    check = runtime.check_environment
+
+    def checked(cfg):
+        if cfg["runtime"]["environment_lock"] is None:
+            return
+        return check(cfg)
+
+    monkeypatch.setattr(runtime, "check_environment", checked)
+
+
+def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
+    """Explicit synthetic parameters for tests of unchanged inference mathematics."""
+    from rcr.whoweave.fitted import publish_phase
+
+    upstream = list(inputs)
+    values = {
+        "grounding": {},
+        "identity": {},
+        "calibration": {},
+        "pretrained": {"scene_logit_scale": 112.9, "eos_token_id": 1},
+        "ownership": {
+            "weights": torch.tensor(
+                [
+                    1.8791476488113403,
+                    -5.922329425811768,
+                    -2.98441743850708,
+                    0.035241443663835526,
+                    2.3731865882873535,
+                    -4.27268123626709,
+                    1.8753043413162231,
+                    -4.4225664138793945,
+                    -1.920123815536499,
+                ]
+            )
+        },
+        "scene-basis": {
+            "basis": torch.eye(768)[:, : cfg["evidence"]["scene_tokens"]["basis_rank"]]
+            if basis is None
+            else basis,
+            "retained_energy_fraction": 1.0,
+        },
+    }
+    for phase, value in values.items():
+        upstream = [
+            publish_phase(
+                cfg,
+                phase,
+                value,
+                upstream,
+                details={"origin": "synthetic test fixture, no benchmark fitting"},
+            )
+        ]

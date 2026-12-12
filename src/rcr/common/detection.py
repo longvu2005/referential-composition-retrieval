@@ -75,13 +75,10 @@ class DetectionCache:
     def __init__(self, root: str | Path):
         self.root = Path(root)
         if (self.root / ".building").exists():
-            raise RuntimeError(
-                "detection cache incomplete; resume --cache-stage detections"
-            )
+            raise RuntimeError("detection cache incomplete; resume --part detections")
         if not (self.root / "index.pt").is_file():
             raise FileNotFoundError(
-                f"missing detection cache at {self.root}; "
-                "run --cache-stage detections first"
+                f"missing detection cache at {self.root}; run --part detections first"
             )
         index = torch.load(
             str(self.root / "index.pt"),

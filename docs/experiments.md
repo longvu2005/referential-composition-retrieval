@@ -1,29 +1,46 @@
 # Evaluation and reports
 
-Follow the [run guide](proposed_runs.md) and
+Follow the [run guide](whoweave_runs.md) and
 [benchmark protocol](benchmark_protocol.md) when producing results.
 
-## Selected validation and test
+## WhoWeave results
 
-Training exports the selected validation result. Set `RUN_DIR` to the
-training run's `output.dir`. Use its selection to run test and export both reports.
+Use the single driver after fitting with `bash scripts/whoweave.bash train`:
 
 ```bash
-.venv-proposed/bin/python tools/report.py --split val --run "proposed=$RUN_DIR/selected/val"
-.venv-proposed/bin/python -m tools.run run --config "$RUN_DIR/selected.yaml" --split test
-.venv-proposed/bin/python tools/report.py --split test --run "proposed=$RUN_DIR/selected/test"
+bash scripts/whoweave.bash val
+ALLOW_TEST=1 bash scripts/whoweave.bash test
+bash scripts/whoweave.bash ablation all
 ```
 
-Pass the directory containing the saved metrics and run metadata to
-`--run proposed=DIRECTORY`. For a different export root, pass `--output-dir`.
+Stage-2 aggregation and manifests are specified in the
+[results guide](../results/whoweave/README.md). Historical measurements remain
+in [experiments](../results/experiments/README.md).
+
+## Saved coarse ranking reports
+
+`tools/report.py` validates saved coarse evaluator results and exports paper
+tables. It does not run inference or evaluate stage-2 artifact files. Set
+`RUN_DIR` to the coarse run's output directory:
+
+```bash
+.venv-whoweave/bin/python tools/report.py --split val --run "whoweave=$RUN_DIR/selected/val"
+```
+
+For an already evaluated locked TEST coarse ranking, the same read-only report
+command accepts `--split test --run "whoweave=$RUN_DIR/selected/test"`.
+Pass the directory containing `metrics.json` and `run.json` to
+`--run whoweave=DIRECTORY`. For another export root, pass `--output-dir`.
 
 ## Saved-ranking evaluation
 
-Evaluate an existing ranking with its matching configuration and split.
+Evaluate an existing TRAIN/VAL ranking with its matching configuration and split.
+TEST execution is confined to the locked driver; reporting existing TEST metrics
+remains a read-only export.
 Set `RESULT_CONFIG` to the YAML used to create it and `SPLIT` to its split.
 
 ```bash
-.venv-proposed/bin/python -m tools.run evaluate --config "$RESULT_CONFIG" --split "$SPLIT"
+.venv-whoweave/bin/python -m tools.run evaluate-coarse --config "$RESULT_CONFIG" --split "$SPLIT"
 ```
 
 Evaluation checks the saved split and binds regenerated metrics to run metadata.

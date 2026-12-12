@@ -1,0 +1,250 @@
+{
+  "science": {
+    "schema": "str",
+    "pipeline": {
+      "seeds": [
+        "int"
+      ]
+    },
+    "method": "str",
+    "detector": {
+      "model": "str",
+      "image_size": "int",
+      "body_threshold": "number",
+      "head_threshold": "number",
+      "body_iou": "number",
+      "head_iou": "number",
+      "head_inside": "number"
+    },
+    "image_encoder": {
+      "model": "str",
+      "revision": "str",
+      "input_size": [
+        "int"
+      ]
+    },
+    "cache": {
+      "image_storage_dtype": "str",
+      "splits": [
+        "str"
+      ],
+      "crop_batch_size": "int",
+      "image_batch_size": "int",
+      "text_batch_size": "int"
+    },
+    "supervision": {
+      "head_iou_threshold": "number",
+      "unmatched_score_offset": "number"
+    },
+    "coarse": {
+      "scoring": {
+        "shortlist_size": "int",
+        "initial_weights": [
+          "number"
+        ],
+        "correspondence_weights": [
+          "number"
+        ],
+        "assignment_threshold": "number",
+        "confidence_weight": "number",
+        "context_weight": "number"
+      },
+      "train": {
+        "identity": {
+          "epochs": "int",
+          "validation_epochs": [
+            "int"
+          ],
+          "lr": "number",
+          "temperature": "number",
+          "weight_decay": "number",
+          "max_identities_per_step": "int",
+          "crops_per_identity": "int"
+        },
+        "calibration": {
+          "confidence_l2": "number",
+          "diagnostic_album_modulus": "int",
+          "fallback_margin_floor": "number",
+          "context_scale_floor": "number",
+          "min_context_candidates": "int"
+        }
+      },
+      "retrieve": {
+        "query_batch_size": "int",
+        "candidate_batch_size": "int"
+      },
+      "validation": {
+        "enabled": "bool",
+        "selection": [
+          "str"
+        ]
+      }
+    },
+    "grounding": {
+      "num_folds": "int",
+      "epochs": "int",
+      "validation_epochs": [
+        "int"
+      ],
+      "selection": [
+        "str"
+      ],
+      "batch_size": "int",
+      "lr": "number",
+      "weight_decay": "number",
+      "matching_weight_decay": "number",
+      "matching_rank": "int",
+      "matching_logit_scale": "number",
+      "matching_dropout": "number",
+      "geometry_dropout": "number"
+    },
+    "evidence": {
+      "candidate_bank": {
+        "train_gallery_partitions": "int",
+        "query_chunk_size": "int",
+        "reference_capacity": "int",
+        "text_batch_size": "int"
+      },
+      "condition_views": {
+        "batch_size": "int"
+      },
+      "scene_tokens": {
+        "basis_source": "str",
+        "jpeg_quality": "nullable:int",
+        "batch_size": "int",
+        "projection_batch_size": "int",
+        "image_sampling_draws": "int",
+        "max_sampled_patches": "int",
+        "max_crop_images": "int",
+        "max_sampled_crops": "int"
+      },
+      "ownership_fit": {
+        "steps": "int",
+        "lr": "number",
+        "head_lr": "number",
+        "groups_per_step": "int",
+        "binding_weight": "number",
+        "initial_visibility_bias": "number",
+        "initial_head_weight": "number",
+        "initial_score_scale": "number"
+      }
+    },
+    "rerank": {
+      "model": {
+        "person_evidence_dim": "int",
+        "person_hidden_dim": "int",
+        "residual_hidden_dim": "int",
+        "condition_reader_rank": "int",
+        "apsi": {
+          "grid_size": "int",
+          "appearance_rank": "int",
+          "initial_position_decay": "number",
+          "initial_text_scale": "number",
+          "initial_crop_share": "number"
+        }
+      },
+      "train": {
+        "epochs": "int",
+        "validation_epochs": [
+          "int"
+        ],
+        "selection": [
+          "str"
+        ],
+        "batch_size": "int",
+        "lr": "number",
+        "condition_reader_lr": "number",
+        "weight_decay": "number",
+        "normalization_query_limit": "int",
+        "normalization_batch_size": "int"
+      },
+      "evaluate": {
+        "batch_size": "int",
+        "diagnostics": [
+          "str"
+        ]
+      }
+    },
+    "ablation": "nullable:str",
+    "architecture": {
+      "token_length": "int",
+      "scene_basis_rank": "int"
+    }
+  },
+  "runtime": {
+    "pipeline": {
+      "seed": "nullable:int",
+      "output_root": "str",
+      "results_root": "str"
+    },
+    "split": "str",
+    "data": {
+      "final_dir": "str",
+      "image_root": "str",
+      "detection_cache": "str",
+      "crop_cache": "str",
+      "image_feature_cache": "str",
+      "pooled_text_cache": "str"
+    },
+    "supervision": {
+      "cache_path": "str"
+    },
+    "coarse": {
+      "checkpointing": {
+        "interval_steps": "int"
+      }
+    },
+    "wandb": {
+      "enabled": "bool",
+      "project": "str",
+      "group": "str",
+      "mode": "str",
+      "log_every_steps": "int"
+    },
+    "runtime": {
+      "environment_lock": "nullable:str",
+      "device": "str",
+      "deterministic": "bool",
+      "hf_home": "nullable:str"
+    },
+    "grounding": {
+      "device": "str",
+      "threads": "int",
+      "predict_splits": [
+        "str"
+      ]
+    },
+    "evidence": {
+      "splits": [
+        "str"
+      ],
+      "allow_test": "bool",
+      "threads": "int",
+      "scene_tokens": {
+        "prepared_image_dir": "nullable:str"
+      },
+      "comparison": {
+        "crop_vectors_path": "nullable:str",
+        "detection_patch_boxes_path": "nullable:str"
+      }
+    },
+    "rerank": {
+      "evaluate": {
+        "split": "str",
+        "checkpoints": [
+          "str"
+        ],
+        "reference_npz": "nullable:str",
+        "allow_test": "bool"
+      }
+    },
+    "cache": {
+      "crop_sources": [
+        {
+          "crop_cache_dir": "str",
+          "detection_cache_dir": "str"
+        }
+      ]
+    }
+  }
+}

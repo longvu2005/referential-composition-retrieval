@@ -26,7 +26,7 @@ def selection_metrics(result: dict) -> dict[str, float]:
     return {
         "full_map": full_map,
         "macro_full_map": macro,
-        "checkpoint_score": 0.5 * (full_map + macro),
+        "validation_selection_score": 0.5 * (full_map + macro),
     }
 
 
@@ -40,7 +40,7 @@ def evaluate_retrieval_output(
 ) -> dict:
     """Decode saved rankings and use the official RCR evaluator.
 
-    Coarse shortlist diagnostics are evaluated when ``coarse_topm`` is present.
+    Coarse shortlist diagnostics are evaluated when ``shortlist_indices`` is present.
     """
     gallery_ids = output["gallery_ids"]
     sample_ids = output["sample_ids"]
@@ -70,7 +70,9 @@ def evaluate_retrieval_output(
     rankings = decode(output["rankings"], "rankings")
     # CandidateRecall@K uses the complete coarse order, independently of the
     # fine shortlist size. Shortlist-only callers retain their existing input.
-    coarse_field = "coarse_rankings" if "coarse_rankings" in output else "coarse_topm"
+    coarse_field = (
+        "initial_rankings" if "initial_rankings" in output else "shortlist_indices"
+    )
     coarse = (
         decode(output[coarse_field], coarse_field) if coarse_field in output else None
     )
@@ -85,18 +87,18 @@ def evaluate_retrieval_output(
         gallery_ids,
         identities_by_image,
         rankings,
-        coarse_rankings=coarse,
+        initial_rankings=coarse,
         candidate_ks=tuple(candidate_ks),
     )
-    # Proposed outputs retain a full coarse order as well as the shortlist.
+    # WhoWeave outputs retain a full coarse order as well as the shortlist.
     # Reuse the exact same protocol so coarse/fine mAP have the same denominator.
-    if "coarse_rankings" in output:
+    if "initial_rankings" in output:
         branch = evaluate_rankings(
             samples, gallery_ids, identities_by_image, coarse, candidate_ks=()
         )
         result["overall"].update(
             {
-                f"coarse_{key}": value
+                f"initial_{key}": value
                 for key, value in branch["overall"].items()
                 if key != "num_queries"
             }
@@ -104,7 +106,7 @@ def evaluate_retrieval_output(
         for case, metrics in branch["by_case"].items():
             result["by_case"][case].update(
                 {
-                    f"coarse_{key}": value
+                    f"initial_{key}": value
                     for key, value in metrics.items()
                     if key != "num_queries"
                 }
@@ -114,7 +116,7 @@ def evaluate_retrieval_output(
         ):
             row.update(
                 {
-                    f"coarse_{key}": value
+                    f"initial_{key}": value
                     for key, value in coarse_row.items()
                     if key.startswith(("id_", "full_"))
                 }
@@ -176,7 +178,7 @@ def _mean(rows: Sequence[dict], key: str) -> float:
 
 def _aggregate_overall(rows: Sequence[dict], candidate_ks: Sequence[int]) -> dict:
     if not rows:
-        raise ValueError("cannot aggregate an empty evaluation")
+        raise ValueError("cannot aggregate_results an empty evaluation")
 
     output = {
         "num_queries": len(rows),
@@ -185,12 +187,13 @@ def _aggregate_overall(rows: Sequence[dict], candidate_ks: Sequence[int]) -> dic
         "id_r5": _mean(rows, "id_r5"),
         "id_r10": _mean(rows, "id_r10"),
         "full_map": _mean(rows, "full_ap"),
+        "id_filtered_full_map": _mean(rows, "id_filtered_full_ap"),
         "full_r1": _mean(rows, "full_r1"),
         "full_r5": _mean(rows, "full_r5"),
         "full_r10": _mean(rows, "full_r10"),
     }
     for k in candidate_ks:
-        for metric in ("candidate_recall", "candidate_hit"):
+        for metric in ("candidate_recall", "candidate_success_at"):
             key = f"{metric}_{k}"
             if key in rows[0]:
                 output[key] = _mean(rows, key)
@@ -208,6 +211,7 @@ def _aggregate_cases(rows: Sequence[dict]) -> dict[str, dict]:
             "id_map": _mean(case_rows, "id_ap"),
             "id_r1": _mean(case_rows, "id_r1"),
             "full_map": _mean(case_rows, "full_ap"),
+            "id_filtered_full_map": _mean(case_rows, "id_filtered_full_ap"),
             "full_r1": _mean(case_rows, "full_r1"),
         }
     return output
@@ -218,14 +222,14 @@ def evaluate_rankings(
     gallery_ids: Sequence[str],
     identities_by_image: Mapping[str, set[str]],
     rankings: Mapping[str, Sequence[str]],
-    coarse_rankings: Mapping[str, Sequence[str]] | None = None,
+    initial_rankings: Mapping[str, Sequence[str]] | None = None,
     candidate_ks: Sequence[int] = (500,),
 ) -> dict:
     """Evaluate final rankings and optional coarse rankings.
 
     The same final ranking is scored against two target sets:
     identity positives and reviewed Full Positives. CandidateRecall@K is a
-    proposed-method diagnostic and is computed from the coarse ranking against
+    WhoWeave diagnostic and is computed from the coarse ranking against
     Full Positives.
     """
 
@@ -258,13 +262,16 @@ def evaluate_rankings(
             "num_full_positives": len(full_positives),
             "id_ap": average_precision(ranking, id_positives),
             "full_ap": average_precision(ranking, full_positives),
+            "id_filtered_full_ap": average_precision(
+                [image for image in ranking if image in id_positives], full_positives
+            ),
         }
         for k in RECALL_KS:
             row[f"id_r{k}"] = recall_at_k(ranking, id_positives, k)
             row[f"full_r{k}"] = recall_at_k(ranking, full_positives, k)
 
-        if coarse_rankings is not None:
-            coarse = coarse_rankings[sample_id]
+        if initial_rankings is not None:
+            coarse = initial_rankings[sample_id]
             coarse_set = set(coarse)
             if len(coarse) != len(coarse_set):
                 raise ValueError(f"{sample_id}: coarse ranking contains duplicates")
@@ -276,7 +283,9 @@ def evaluate_rankings(
                 row[f"candidate_recall_{k}"] = candidate_recall_at_k(
                     coarse, full_positives, k
                 )
-                row[f"candidate_hit_{k}"] = recall_at_k(coarse, full_positives, k)
+                row[f"candidate_success_at_{k}"] = recall_at_k(
+                    coarse, full_positives, k
+                )
 
         rows.append(row)
 

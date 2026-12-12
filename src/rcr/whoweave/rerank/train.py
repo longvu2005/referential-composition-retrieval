@@ -1,0 +1,418 @@
+"""Residual reranker: TRAIN normalization and listwise fits per fit seed."""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from pathlib import Path
+
+import torch
+from torch.nn import Module
+
+from rcr.common.io import sha256_file, write_json
+from rcr.common.protocol import pipeline_seed, selection_key
+from rcr.common.provenance import (
+    artifact_provenance,
+    config_digest,
+    record_artifact,
+    source_digest,
+)
+from rcr.common.runtime import (
+    configure_determinism,
+    isolated_evaluation,
+    numerical_runtime,
+    resolve_device,
+    seed_everything,
+)
+from rcr.common.torch_io import (
+    epoch_checkpoint,
+    resume_epoch,
+    save_torch,
+    tensor_digest,
+)
+from rcr.common.tracking import (
+    Tracker,
+    fitted_metrics,
+    gpu_metrics,
+    isolated_tracking,
+    optimizer_metrics,
+)
+from rcr.whoweave.ablation import (
+    build_reranker,
+    load_reranker_evidence,
+    normalization_probe,
+)
+from rcr.whoweave.rerank.evidence import RerankerEvidence
+from rcr.whoweave.rerank.metrics import listwise_loss
+from rcr.whoweave.rerank.provenance import evidence_fingerprint
+
+CHECKPOINT_FORMAT = "whoweave-residual-reranker-5"
+
+
+def _device(cfg):
+    configure_determinism(cfg["runtime"]["deterministic"])
+    device = str(resolve_device(cfg))
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        raise RuntimeError("runtime.device is cuda but CUDA is not available")
+    return device
+
+
+def reranker_config_digest(cfg: dict) -> str:
+    """16-character digest of the canonical reranker configuration and pipeline seed."""
+    return tensor_digest(
+        {"scientific_config": config_digest(cfg), "seed": cfg["pipeline"]["seed"]}
+    )[:16]
+
+
+@torch.no_grad()
+def fit_normalization_moments(
+    ev: RerankerEvidence, runs: list[dict], pool: torch.Tensor, cfg: dict
+) -> dict:
+    """Fit TRAIN normalization moments of frozen pair and image evidence."""
+    settings = cfg["rerank"]["train"]
+    flat = torch.cat([run["image_features"][pool].flatten(0, 1) for run in runs])
+    stats = {"image_features": (flat.mean(0), flat.std(0).clamp_min(1e-6))}
+    probe = normalization_probe(cfg).to(ev.device)
+    total, square, count = 0.0, 0.0, 0.0
+    limit, step = (
+        min(len(pool), settings["normalization_query_limit"]),
+        settings["normalization_batch_size"],
+    )
+    for run in runs:
+        for start in range(0, limit, step):
+            x, _, member, owner = probe.features(ev, run, pool[start : start + step])
+            rows = x[member[owner]].double()
+            total, square, count = (
+                total + rows.sum(0),
+                square + (rows**2).sum(0),
+                count + len(rows),
+            )
+    mean = total / count
+    std = (square / count - mean**2).clamp_min(0).sqrt().clamp_min(1e-6)
+    stats["pair_features"] = (mean.float(), std.float())
+    return stats
+
+
+def fit_reranker(
+    cfg: dict,
+    ev: RerankerEvidence,
+    seed: int,
+    *,
+    output: Path | None = None,
+    signature: str = "",
+    checkpoint_metadata: dict | None = None,
+    normalization: dict,
+    tracker: Tracker | None = None,
+) -> tuple[Module, dict, list[dict]]:
+    """Train one model on every TRAIN query; returns (model, stats, history)."""
+    settings = cfg["rerank"]["train"]
+    device = ev.device
+    configure_determinism(cfg["runtime"]["deterministic"])
+    runs = ev.banks["train"]
+    if len(runs) != 1 or seed != pipeline_seed(cfg):
+        raise ValueError("reranker requires exactly its own pipeline seed")
+    run = runs[0]
+    n = len(run["sample_ids"])
+    from rcr.common.runtime import restore_rng_state
+
+    seed_everything(seed)
+    stats = {
+        k: tuple(t.to(device) for t in v) for k, v in normalization["moments"].items()
+    }
+    restore_rng_state(normalization["rng_after_probe"])
+    model = build_reranker(cfg).to(device)
+    optimizer = torch.optim.Adam(
+        model.parameter_groups(
+            settings["lr"], settings["condition_reader_lr"], settings["weight_decay"]
+        )
+    )
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+    batch, history, step = settings["batch_size"], [], 0
+    first, table, best = 0, [], None
+    if output is not None and (output / "last.pt").exists():
+        saved = resume_epoch(
+            output / "last.pt", signature, model, optimizer, generators=(generator,)
+        )
+        first, history, step, table, best = (
+            saved["epoch"],
+            saved["history"],
+            saved["steps"],
+            saved["selection_table"],
+            saved["best"],
+        )
+        if tracker is not None:
+            tracker.check_resume(saved.get("tracking"))
+        stats = {
+            k: tuple(t.to(device) for t in v)
+            for k, v in saved["normalization_moments"].items()
+        }
+        snapshot = output / f"epoch-{first}.pt"
+        if first in settings["validation_epochs"] and not snapshot.exists():
+            save_torch(saved, snapshot)
+        if best is not None:
+            selected = output / f"seed-{seed}.pt"
+            if not selected.exists():
+                candidate = torch.load(
+                    output / f"epoch-{best['epoch']}.pt",
+                    map_location="cpu",
+                    weights_only=True,
+                )
+                if candidate["signature"] != signature:
+                    raise ValueError("selected snapshot provenance differs")
+                save_torch(candidate, selected)
+        write_json(output / "selection.json", {"selected": best, "table": table})
+        write_json(output / "history.json", history)
+    for epoch in range(first, settings["epochs"]):
+        order = torch.randperm(n, generator=generator).to(device)
+        started, losses, shares, gradients = time.time(), [], [], []
+        model.train()
+        for start in range(0, n, batch):
+            pick = order[start : start + batch]
+            optimizer.zero_grad(set_to_none=True)
+            loss_value = 0.0
+            scores = run["correspondence_base_scores"][pick] + model(
+                ev, run, pick, stats
+            )
+            loss = listwise_loss(scores, run["full_positive_mask"][pick])
+            loss.backward()
+            loss_value = float(loss.detach())
+            if model.scene_interaction.mean_crop_share is not None and math.isfinite(
+                model.scene_interaction.mean_crop_share
+            ):
+                shares.append(model.scene_interaction.mean_crop_share)
+            grad = torch.nn.utils.clip_grad_norm_(model.parameters(), float("inf"))
+            optimizer.step()
+            losses.append(loss_value)
+            step += 1
+            gradients.append(float(grad))
+            if tracker is not None:
+                with isolated_tracking():
+                    diagnostics = model.scene_interaction.diagnostics()
+                tracker.step(
+                    step,
+                    {
+                        "train/loss": loss_value,
+                        "train/listwise_loss": loss_value,
+                        **optimizer_metrics(optimizer, model.parameters()),
+                        **gpu_metrics(device),
+                        **diagnostics,
+                        **(
+                            {
+                                "apsi/crop_share": shares[-1],
+                                "apsi/scene_share": 1 - shares[-1],
+                            }
+                            if shares
+                            else {}
+                        ),
+                    },
+                )
+        record = {
+            "epoch": epoch + 1,
+            "loss": sum(losses) / len(losses),
+            "seconds": round(time.time() - started, 1),
+            "steps": step,
+        }
+        if shares:
+            record["crop_share"] = sum(shares) / len(shares)
+        history.append(record)
+        improved, metrics, validation_seconds = False, {}, 0.0
+        if "val" in ev.banks and epoch + 1 in settings["validation_epochs"]:
+            from rcr.whoweave.rerank.evaluate import score_shortlist
+            from rcr.whoweave.rerank.metrics import per_query_gallery_metrics
+            from rcr.whoweave.rerank.results import metric_values
+
+            validation_started = time.perf_counter()
+            val = ev.banks["val"][0]
+            with isolated_evaluation(model, generator):
+                per_query = per_query_gallery_metrics(
+                    val,
+                    score_shortlist(
+                        ev, model, stats, val, cfg["rerank"]["evaluate"]["batch_size"]
+                    ),
+                    diagnostics=True,
+                )
+                metrics = metric_values(per_query, val["case_types"])
+            validation_seconds = time.perf_counter() - validation_started
+            row = {"epoch": epoch + 1, **metrics}
+            table.append(row)
+            improved = best is None or selection_key(
+                "rerank", row, epoch + 1
+            ) > selection_key("rerank", best, best["epoch"])
+            if improved:
+                best = row
+        if tracker is not None:
+            tracker.epoch(
+                epoch + 1,
+                {
+                    "train/loss": record["loss"],
+                    "train/listwise_loss": record["loss"],
+                    **optimizer_metrics(optimizer, model.parameters()),
+                    "gradient_norm": sum(gradients) / len(gradients),
+                    "time/train_seconds": record["seconds"],
+                    "time/validation_seconds": validation_seconds,
+                    **gpu_metrics(device),
+                    **(
+                        {
+                            "apsi/crop_share": record["crop_share"],
+                            "apsi/scene_share": 1 - record["crop_share"],
+                        }
+                        if shares
+                        else {}
+                    ),
+                    **{f"val/{k}": v for k, v in metrics.items()},
+                    **(
+                        {
+                            "selection/mean_full_macro_map": (
+                                metrics["full_map"] + metrics["macro_full_map"]
+                            )
+                            / 2
+                        }
+                        if metrics
+                        else {}
+                    ),
+                },
+            )
+        if output is not None:
+            saved = epoch_checkpoint(
+                model,
+                optimizer,
+                epoch + 1,
+                signature,
+                generators=(generator,),
+                **(checkpoint_metadata or {}),
+                seed=seed,
+                history=history,
+                steps=step,
+                selection_table=table,
+                best=best,
+                tracking=tracker.state_dict() if tracker is not None else None,
+                normalization_moments={
+                    k: tuple(t.cpu() for t in v) for k, v in stats.items()
+                },
+            )
+            save_torch(saved, output / "last.pt")
+            if epoch + 1 in settings["validation_epochs"]:
+                save_torch(saved, output / f"epoch-{epoch + 1}.pt")
+            if improved:
+                save_torch(saved, output / f"seed-{seed}.pt")
+            write_json(output / "selection.json", {"selected": best, "table": table})
+            write_json(output / "history.json", history)
+        print(json.dumps(record), flush=True)
+        if tracker is not None and best is not None and output is not None:
+            tracker.selection(best, output / f"seed-{seed}.pt", table)
+    if tracker is not None and best is not None and output is not None:
+        tracker.selection(best, output / f"seed-{seed}.pt", table)
+    bad = [name for name, p in model.named_parameters() if not torch.isfinite(p).all()]
+    if bad:
+        raise FloatingPointError(f"non-finite parameters: {bad}")
+    return model.eval(), stats, history
+
+
+def fit_normalization_phase(cfg, ev):
+    """Fit once on TRAIN; later fits/resumes restore the recorded probe RNG state."""
+    from rcr.common.runtime import rng_state
+    from rcr.whoweave.fitted import load_phase, phase_path, publish_phase
+
+    if phase_path(cfg, "normalization").exists():
+        return load_phase(cfg, "normalization")["values"]
+    started = time.perf_counter()
+    seed_everything(pipeline_seed(cfg))
+    runs = ev.banks["train"]
+    pool = torch.arange(len(runs[0]["sample_ids"]), device=ev.device)
+    moments = fit_normalization_moments(ev, runs, pool, cfg)
+    values = {
+        "moments": {k: tuple(t.cpu() for t in v) for k, v in moments.items()},
+        "rng_after_probe": rng_state(),
+    }
+    publish_phase(
+        cfg,
+        "normalization",
+        values,
+        [
+            phase_path(cfg, p)
+            for p in ("scene-basis", "ownership", "calibration", "pretrained")
+        ],
+        details={"train_evidence": evidence_fingerprint(cfg)},
+        tracking_metrics={
+            "normalization/fit_seconds": time.perf_counter() - started,
+            "normalization/train_queries": len(pool),
+        },
+    )
+    return values
+
+
+def train_reranker(cfg: dict) -> None:
+    """Fit a single independent pipeline, resuming only matching epoch state."""
+    device, seed = _device(cfg), pipeline_seed(cfg)
+    if cfg["ablation"] is not None:
+        from rcr.common.protocol import require_locked_upstream
+
+        require_locked_upstream(cfg)
+    output = Path(cfg["rerank"]["output_dir"])
+    output.mkdir(parents=True, exist_ok=True)
+    ev = load_reranker_evidence(cfg, ("train", "val"), device)
+    fingerprint = evidence_fingerprint(cfg)
+    signature = tensor_digest(
+        {
+            "seed": seed,
+            "ablation": cfg["ablation"],
+            "model": cfg["rerank"]["model"],
+            "train": cfg["rerank"]["train"],
+            "train_evidence": fingerprint,
+            "val_evidence": evidence_fingerprint(cfg, ("val",)),
+            "source": source_digest(),
+            "runtime": numerical_runtime(device),
+        }
+    )
+    from rcr.whoweave.fitted import phase_path
+
+    normalization = fit_normalization_phase(cfg, ev)
+    metadata = {
+        "normalization_sha256": sha256_file(phase_path(cfg, "normalization")),
+        "config_digest": config_digest(cfg),
+        "source_digest": source_digest(),
+        "upstream_sha256": fingerprint,
+        "format": CHECKPOINT_FORMAT,
+        "ablation": cfg["ablation"],
+        "config": {
+            k: cfg[k] for k in ("pipeline", "ablation", "rerank", "evidence", "coarse")
+        },
+        "reranker_config_digest": reranker_config_digest(cfg),
+        "evidence_fingerprint": fingerprint,
+    }
+    write_json(output / "config.json", cfg)
+    provenance = artifact_provenance(
+        cfg, device, seeds={"pipeline": seed}, membership_sha256=ev.membership_sha256
+    )
+    with Tracker(
+        cfg, output, "rerank", provenance={**metadata, "artifact": provenance}
+    ) as tracker:
+        tracker.summary(
+            {
+                "normalization": fitted_metrics(normalization["moments"]),
+                "normalization_sha256": metadata["normalization_sha256"],
+            }
+        )
+        fit_reranker(
+            cfg,
+            ev,
+            seed,
+            output=output,
+            signature=signature,
+            checkpoint_metadata=metadata,
+            normalization=normalization,
+            tracker=tracker,
+        )
+    for path in (
+        output / f"seed-{seed}.pt",
+        output / "last.pt",
+        output / "selection.json",
+        *sorted(output.glob("epoch-*.pt")),
+    ):
+        if path.exists():
+            record_artifact(path, provenance)
+    if cfg["ablation"] is None:
+        from rcr.common.protocol import pipeline_lock
+
+        pipeline_lock(cfg, write=True)

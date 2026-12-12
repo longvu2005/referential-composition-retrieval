@@ -1,0 +1,53 @@
+# Machine/runtime defaults; override with --runtime or RUNTIME_CONFIG, then --set/EXTRA.
+pipeline:
+  seed: null
+  output_root: runs/whoweave
+  results_root: results/whoweave
+split: val
+data:
+  final_dir: dataset/data/final
+  image_root: dataset/data/raw/images
+  detection_cache: cache/detections
+  crop_cache: cache/crops-siglip2
+  image_feature_cache: cache/scene-siglip2-roi
+  pooled_text_cache: cache/native-text-siglip2
+supervision:
+  cache_path: cache/train-supervision.json
+coarse:
+  checkpointing:
+    interval_steps: 50
+wandb:
+  enabled: true
+  project: referential-composition-retrieval
+  group: whoweave-main
+  mode: auto
+  log_every_steps: 20
+runtime:
+  environment_lock: requirements/whoweave-environment.json
+  device: cuda
+  deterministic: true
+  hf_home: null
+grounding:
+  device: cpu
+  threads: 8
+  predict_splits:
+  - val
+evidence:
+  splits:
+  - train
+  - val
+  allow_test: false
+  threads: 3
+  scene_tokens:
+    prepared_image_dir: null
+  comparison:
+    crop_vectors_path: null
+    detection_patch_boxes_path: null
+rerank:
+  evaluate:
+    split: val
+    checkpoints: []
+    reference_npz: null
+    allow_test: false
+cache:
+  crop_sources: []

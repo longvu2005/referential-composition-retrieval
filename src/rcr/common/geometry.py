@@ -1,4 +1,4 @@
-"""Transform pixel boxes into letterbox coordinates and normalized selector geometry."""
+"""Transform pixel boxes into letterbox coordinates and detection geometry."""
 
 import torch
 
@@ -18,7 +18,7 @@ def letterbox_geometry(image_size, scene_size):
     return resized, offset
 
 
-def boxes_to_scene(
+def boxes_to_letterbox(
     boxes: torch.Tensor, image_size: tuple[int, int], scene_size: tuple[int, int]
 ) -> torch.Tensor:
     """Map pixel xyxy boxes to normalized ImageOps.pad letterbox coordinates."""
@@ -34,7 +34,7 @@ def boxes_to_scene(
     return (clipped * factors + offset) / size
 
 
-def relative_positions(boxes, heads, head_valid):
+def relative_detection_geometry(boxes, heads, head_valid):
     """Geometry from BPJDet boxes normalized to the whole image.
 
     Columns: body center (2), body size (2), head size (2), anchor x,
@@ -63,10 +63,10 @@ def relative_positions(boxes, heads, head_valid):
     return geometry, torch.stack((from_left, from_right), 1)
 
 
-def image_positions(geometry):
-    """Normalize one image's BPJDet pixel geometry for selector/context cues."""
+def normalized_detection_geometry(geometry):
+    """Normalize one image's BPJDet pixel geometry for membership/context cues."""
     wh = torch.tensor(geometry["image_size"]).repeat(2)
-    return relative_positions(
+    return relative_detection_geometry(
         geometry["boxes_pixel"].float() / wh,
         geometry["head_boxes_pixel"].float() / wh,
         geometry["head_valid"],

@@ -10,16 +10,16 @@ Setup selects a supported Python interpreter (3.11 or 3.12). Set `PYTHON` to
 choose one explicitly.
 
 ```bash
-bash scripts/setup.bash proposed
+bash scripts/setup.bash whoweave
 ```
 
 Setup creates `.venv-<name>` and installs its requirements. Other environments
 include `dataset`, `dataset-clip`, `evaluation` and `dev`. Rerun setup to complete
 an interrupted installation.
 
-The proposed environment runs every stage: BPJDet-S, the frozen SigLIP 2
+The WhoWeave environment runs every stage: BPJDet-S, the frozen SigLIP 2
 towers, training, retrieval and evaluation. FAFA, FDA and CLIP are not
-dependencies of the proposed method. Set `PYTHON` to select another
+dependencies of WhoWeave. Set `PYTHON` to select another
 interpreter for a workflow.
 
 ## Dataset workflows
@@ -33,61 +33,65 @@ interpreter for a workflow.
 Complete the manual annotation stage between preparation steps. See the
 [dataset guide](../dataset/README.md) and [annotation UIs](../labelstudio/README.md).
 
-## Proposed method
+## WhoWeave
 
 ```bash
-bash scripts/methods/proposed.bash val
-bash scripts/methods/proposed.bash test
-bash scripts/methods/proposed.bash grounding
-bash scripts/methods/proposed.bash rerank
-bash scripts/methods/proposed.bash ablation no-apsi
-bash scripts/methods/proposed.bash ablation all
+bash scripts/whoweave.bash train
+bash scripts/whoweave.bash val
+ALLOW_TEST=1 bash scripts/whoweave.bash test
+bash scripts/whoweave.bash ablation without-apsi
+bash scripts/whoweave.bash ablation all
 ```
 
-The launcher reads `configs/proposed.yaml`. Validation prepares assets, builds
-caches and trains with checkpoint selection. Test reads the selected
-configuration under `output.dir`. Use the Python CLI for individual stages and
-custom configurations.
+These are the four driver commands. `train` prepares shared frozen caches, then
+completes each independent pipeline in `pipeline.seeds: [0,7,21]`. Grounding,
+coarse, scene basis and reranker all use the same seed and separate directories
+under `runs/whoweave/seed-<s>/`. `val` evaluates selected models. Gated `test`
+checks all locks, predicts public TEST membership, extends evidence without
+fitting and evaluates. All 11 ablations retrain only stage 2 with the same
+20-epoch selection protocol on matching upstream pipelines.
 
-`grounding` fits learned reference membership. `rerank` trains and evaluates
-the main stage-2 model on VAL; `ablation <name>` selects one registered
-replacement, and `ablation all` runs the main model followed by all ablations.
-`build-evidence` creates the frozen stage-2 inputs at the paths in `evidence`.
-Run it after coarse and learned grounding, before `rerank` or an ablation.
-Evidence defaults to `cache/proposed/stage2/{bank,crops,views,patches}/`.
-Reranker models and metrics go to
-`runs/proposed/stage2/<name>/`, with `apsi` for the main model. Membership
-artifacts go to `runs/proposed/stage2/grounding/`. Set `CONFIG` for a custom stage-2
-configuration and `EXTRA="wandb.mode=offline"` for overrides.
+`PYTHON` defaults to `.venv-whoweave/bin/python`, `CONFIG` to
+`configs/whoweave.yaml`, and `EXTRA` accepts dotted overrides such as
+`wandb.mode=offline`. Individual learned stages take `--seed s`. The canonical
+environment lock must be populated before official execution. See the
+[run guide](../docs/whoweave_runs.md) for resume and evidence reuse.
+
+Immutable results are published to `results/whoweave/<split>/seed-<s>/` and
+`results/whoweave/ablations/<name>/<split>/seed-<s>/`. Reports contain all three
+independent pipelines, Mean ± sample Std (ddof=1), selected checkpoint hashes,
+full selection tables and paired per-seed ablation deltas.
 
 | `python -m tools.run` command | Purpose |
 | --- | --- |
-| `prepare` | Fetch BPJDet-S and the pinned SigLIP 2 towers |
-| `build-cache` | Build or reuse detections, crops, scene and text caches; `--cache-stage text` builds text independently |
-| `prepare-supervision` | Align TRAIN head identities to detection slots |
-| `train` | Fit grounding, identity D, selector and calibration on TRAIN. `--resume` continues from `last.pt`. |
-| `retrieve` | Generate rankings |
-| `evaluate` | Evaluate saved rankings |
-| `run` | Retrieve and evaluate a split |
-| `calibrate` | Refit TRAIN calibration for `checkpoint` into `output.dir` |
-| `train-grounding` | Fit learned member sets on TRAIN and predict the configured splits |
-| `build-evidence` | Build frozen banks, Subject views and APSI patches; `--part`, `--split` and `--check` control the build |
-| `train-rerank` | Train stage 2 using `rerank.model` and `rerank.train` |
-| `evaluate-rerank` | Evaluate stage 2 using `rerank.evaluate`; `--split` overrides its split |
+| `prepare-assets` | Fetch BPJDet-S and the pinned SigLIP 2 towers |
+| `build-features` | Build or reuse detections, crops, scene and text caches; `--part text` builds text independently |
+| `build-identity-supervision` | Align TRAIN head identities to detection slots |
+| `train-coarse` | Fit identity correspondence and calibration on TRAIN using the `train-grounding` membership. `--resume` continues from `last.pt`. |
+| `retrieve-coarse` | Generate rankings |
+| `evaluate-coarse` | Evaluate saved rankings |
+| `run-coarse-evaluation` | Retrieve and evaluate a split |
+| `calibrate-coarse` | Refit TRAIN calibration for `checkpoint` into `coarse.output_dir` |
+| `train-grounding` | TRAIN full/fold fits, VAL epoch selection and aligned OOF prediction |
+| `predict-grounding` | Public TEST predictions from the locked selected model; no fitting |
+| `build-evidence` | Build frozen banks, Subject views and APSI scene-tokenes; `--part`, `--split` and `--compare-with` control the build |
+| `train-reranker` | Train stage 2 using `rerank.model` and `rerank.train` |
+| `evaluate-reranker` | Evaluate stage 2 using `rerank.evaluate`; `--split` overrides its split |
 
 Each command takes `--config`. Pass `--set key=value` to override a key present
 in that YAML.
-All commands require `method: proposed`. Stage-2 TEST is refused unless
-`rerank.evaluate.allow_test=true` is explicitly set for a locked final run.
-See the [full command sequence](../README.md#full-command-sequence) and
-the [run guide](../docs/proposed_runs.md) for examples and outputs.
+All commands require `method: whoweave`. Stage-2 TEST is refused unless
+the driver supplies its TEST gate record and `rerank.evaluate.allow_test=true`.
+Flags alone do not authorize TEST. Evaluate the main split before its ablations.
+See the [run commands](../README.md#run) and
+the [run guide](../docs/whoweave_runs.md) for examples and outputs.
 
 ## Reports
 
 ```bash
-.venv-proposed/bin/python tools/report.py --split val
-.venv-proposed/bin/python tools/report.py --split test
+.venv-whoweave/bin/python tools/report.py --split val --run "whoweave=$RUN_DIR/selected/val"
 ```
 
-Reports export saved metrics to CSV, Markdown and LaTeX. See the
+Set `RUN_DIR` to an existing coarse run. Reports export saved coarse evaluator
+metrics to CSV, Markdown and LaTeX; stage-2 JSON/NPZ comes from the driver. See the
 [reporting guide](../docs/experiments.md) for input paths and options.

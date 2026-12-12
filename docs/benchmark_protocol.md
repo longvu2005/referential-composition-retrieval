@@ -36,24 +36,25 @@ DUAL and RELATIONAL; absent cases are left blank.
 ## Split and leakage policy
 
 TRAIN annotations supervise learning, mining, sampling and score calibration.
-Validation selects the checkpoint by `checkpoint_score`, the mean of overall
-and macro-case Full-mAP with fixed calibration. Test evaluates the selected
-model and scoring settings. `selected.yaml` binds them to the checkpoint and
-validation fingerprints.
+VAL selects grounding by Subject-set membership macro-F1 (epochs 5/10/15),
+coarse by CandidateRecall@500 then Full-mAP (epochs 3/7/10), and reranker by
+(Full-mAP + Macro Full-mAP)/2 (epochs 5/10/15/20). All ties prefer the earliest
+checkpoint and every model completes its full budget. The exact macro-F1 and
+sampling-epoch definitions are in [the method](whoweave_method.md).
 
-Full-mAP and macro-case Full-mAP govern model selection on VAL. Report identity
-metrics as diagnostics alongside end-to-end retrieval quality and subject-specific
-binding.
-Shortlist AP and Same-ID AP can diagnose mechanisms but do not replace
-complete-gallery Full-mAP and Macro-mAP for end-to-end model selection.
-Reserve TEST for the final locked evaluation. Stage 2 requires explicit
-`rerank.evaluate.allow_test=true`; building TEST evidence requires
-`evidence.allow_test=true` or that evaluation opt-in.
-Grounding TEST prediction requires `evidence.allow_test=true`, and full-TRAIN
-prediction cannot overwrite out-of-fold TRAIN membership. TEST banks are bound
-to the same coarse VAL selection as TEST retrieval. Stage-2 fitting reads only
-TRAIN split banks and their TRAIN labels. Connected album components are shared
-across grounding folds, bank partitions, TRAIN calibration and bootstrap groups.
+Every seed in pipeline.seeds [0,7,21] is an independent end-to-end experiment.
+Only frozen features, dataset splits and seed-independent OOF partitions may be
+shared. Evaluation never crosses or averages upstream seeds. Paper results
+contain all three seeds and Mean ± sample Std (ddof=1).
+
+TEST is reserved for locked evaluation. The driver requires ALLOW_TEST=1 and
+sets an authorization record; YAML flags alone are insufficient. All selected
+models, source/config and selection tables must match pipeline-lock.json before
+public TEST grounding prediction. TEST membership extends a separate parent-SHA
+bound file. TEST evidence reuses that seed's TRAIN-fit basis and retained rows,
+without refitting. TRAIN fitting opens only TRAIN split banks; VAL banks are
+loaded separately for selection. Connected TRAIN album components define query
+families for OOF isolation, bank partitions, calibration and bootstrap groups.
 
 ## Reproducibility and saved runs
 

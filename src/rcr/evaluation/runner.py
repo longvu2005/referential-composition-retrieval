@@ -5,14 +5,14 @@ import json
 import torch
 
 from rcr.common.data import load_rcr_data, split_fingerprint, split_samples
-from rcr.common.io import output_directory, sha256_file, write_json
+from rcr.common.io import coarse_output_directory, sha256_file, write_json
 from rcr.evaluation.evaluate import evaluate_retrieval_output
 from rcr.evaluation.provenance import BENCHMARK_FIELDS
 
 
 def save_evaluation(cfg, result, *, metadata=None):
     """Bind computed metrics to their saved rankings without evaluating twice."""
-    directory = output_directory(cfg)
+    directory = coarse_output_directory(cfg)
     result = dict(result)
     if metadata is not None:
         result["provenance"] = {
@@ -29,7 +29,11 @@ def save_evaluation(cfg, result, *, metadata=None):
 
 def evaluate_run(cfg):
     """Evaluate in-memory or saved rankings through the same official protocol."""
-    directory = output_directory(cfg)
+    if cfg["split"] == "test":
+        from rcr.common.protocol import test_gate_record
+
+        test_gate_record()
+    directory = coarse_output_directory(cfg)
     data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
     samples = split_samples(data, cfg["split"])
     metadata_path = directory / "run.json"
@@ -47,6 +51,10 @@ def evaluate_run(cfg):
     output = torch.load(
         directory / "rankings.pt", map_location="cpu", weights_only=True
     )
+    from rcr.whoweave.coarse.contracts import SCORE_SCHEMA_VERSION
+
+    if output.get("score_schema_version") != SCORE_SCHEMA_VERSION:
+        raise ValueError("unsupported score schema; rebuild with the current code")
     result = evaluate_retrieval_output(
         data, samples, output, (500,), split=cfg["split"]
     )
