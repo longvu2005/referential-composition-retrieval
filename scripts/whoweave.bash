@@ -80,9 +80,6 @@ case "$stage" in
         run evaluate-reranker --split test ablation=null pipeline.seed=null evidence.allow_test=true rerank.evaluate.allow_test=true
         read -r -a registered <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.common.official import official_methods; print(" ".join(official_methods()[1:]))')"
         for name in "${registered[@]}"; do
-            for seed in "${seeds[@]}"; do
-                run build-evidence --seed "$seed" --split test --part condition-views "ablation=$name" evidence.allow_test=true rerank.evaluate.allow_test=true
-            done
             run evaluate-reranker --split test "ablation=$name" pipeline.seed=null evidence.allow_test=true rerank.evaluate.allow_test=true
         done
         ;;
@@ -117,7 +114,6 @@ case "$stage" in
         else echo "Unknown ablation: $2" >&2; exit 2; fi
         for name in "${names[@]}"; do
             for seed in "${seeds[@]}"; do
-                run prepare-ablation --seed "$seed" "ablation=$name"
                 run train-reranker --seed "$seed" "ablation=$name"
             done
             run evaluate-reranker --split val "ablation=$name" pipeline.seed=null

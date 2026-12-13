@@ -1,4 +1,4 @@
-"""Config refusal and recovered ownership objective on synthetic CPU inputs."""
+"""Config refusal and the reranker objective on synthetic CPU inputs."""
 
 import json
 from pathlib import Path
@@ -25,6 +25,7 @@ from rcr.common.provenance import config_digest
         ({"evidence.allow_test": True}, "TEST"),
         ({"evidence.allow_test": "true"}, "bool"),
         ({"evidence.scene_tokens.basis_rank": 4}, "dimensions|one source"),
+        ({"evidence.scene_tokens.basis_source": "text"}, "joint"),
         ({"rerank.model.apsi.grid_size": 7}, "geometry"),
     ],
 )
@@ -111,56 +112,17 @@ def test_runtime_precedence_and_scientific_digest(tmp_path):
         load_config("configs/whoweave.yaml", runtime)
 
 
-def test_recovered_listwise_and_ownership_determinism():
-    from rcr.whoweave.evidence.ownership import fit_ownership_tensors, grouped_listwise
+def test_listwise_and_reject_removed_configuration():
+    from rcr.whoweave.rerank.metrics import listwise_loss
 
-    logits = torch.tensor([1.0, 2.0, 3.0, 0.0])
-    group = torch.tensor([0, 0, 1, 1])
-    y = torch.tensor([1.0, 1.0, 1.0, 0.0])
-    expected = (
-        -(torch.log_softmax(logits[:2], 0).mean() + torch.log_softmax(logits[2:], 0)[0])
-        / 2
-    )
-    assert float(grouped_listwise(logits, group, y, 2)) == pytest.approx(
-        float(expected), abs=1e-7
-    )
+    scores = torch.tensor([[1.0, 2.0], [3.0, 0.0]])
+    mask = torch.tensor([[True, True], [True, False]])
+    # The first row has no negative and contributes no ranking signal.
+    expected = -scores[1].log_softmax(0)[0]
+    torch.testing.assert_close(listwise_loss(scores, mask), expected)
     cfg = load_config("configs/whoweave.yaml")
-    cfg["pipeline"]["seed"] = 7
-    cfg["evidence"]["ownership_fit"].update(
-        steps=4, groups_per_step=1, binding_weight=0.3
-    )
-
-    class Tower(torch.nn.Module):
-        def forward(self, ids, visibility=None):
-            v = torch.ones_like(ids).float() if visibility is None else visibility
-            return torch.nn.functional.normalize(
-                torch.sin((ids * v) @ torch.arange(1.0, 9.0).reshape(4, 2)), dim=-1
-            )
-
-    ids = torch.tensor([[2, 4, 5, 1], [3, 6, 5, 1]])
-    mention = torch.tensor([[[1, 0, 0, 0], [0, 0, 1, 0]]] * 2).bool()
-    content = torch.tensor([[1, 1, 1, 0]] * 2).bool()
-    g = torch.Generator().manual_seed(22)
-
-    def vectors(*shape):
-        return torch.nn.functional.normalize(
-            torch.randn(*shape, 2, generator=g), dim=-1
-        )
-
-    rows = {
-        "group": group,
-        "text": group,
-        "label": torch.tensor([1.0, 0.0, 1.0, 0.0]),
-        "offset": torch.zeros(4),
-        "people": vectors(4, 2, 3),
-        "pairs": vectors(4, 3),
-        "scene": vectors(4),
-    }
-    a = fit_ownership_tensors(cfg, Tower(), ids, mention, content, rows, device="cpu")
-    b = fit_ownership_tensors(cfg, Tower(), ids, mention, content, rows, device="cpu")
-    assert torch.equal(a["weights"], b["weights"])
-    assert a["loss"] == b["loss"]
-    assert not torch.equal(a["weights"], torch.tensor([0.0] * 8 + [3.0]))
+    with pytest.raises(ValueError):
+        override_config(cfg, {"evidence.ownership_fit.steps": 1})
 
 
 def test_lock_is_populated_and_sourced():

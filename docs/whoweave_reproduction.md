@@ -21,7 +21,7 @@ python tools/reproduce.py miniature --output reproduction/miniature-new
 ```
 
 This runs the real stage orchestration, optimizers, TRAIN moments, main and all
-19 arms over seeds 0,7,21 on small synthetic frozen tensors. It also tests
+15 arms over seeds 0,7,21 on small synthetic frozen tensors. It also tests
 fixed-checkpoint probes, immutable table export, resume, wrong-artifact rejection
 and simulated TEST locking. Reduced schedules and the official-lock test double
 exist only inside tests; no config flag can authorize a short official run.
@@ -34,7 +34,7 @@ timestamps, absolute paths or serialization bytes with nondeterministic headers.
 Rebuild VAL tables from saved immutable results, without inference or log sends:
 
 ```bash
-python tools/reproduce.py tables --root results/official/whoweave-v2 \
+python tools/reproduce.py tables --root results/official/whoweave-sentence-v1 \
   --output reproduction/val-tables-new
 ```
 

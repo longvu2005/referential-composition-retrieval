@@ -16,12 +16,6 @@ from rcr.common.torch_io import tensor_digest
 from rcr.whoweave.ablation import ABLATION_REGISTRY, build_reranker, normalization_probe
 from rcr.whoweave.ablation.subject_balanced_pooling import subject_balanced_pool
 from rcr.whoweave.ablation.unbound_pooling import unbound_pool
-from rcr.whoweave.evidence.condition_views import (
-    encode_condition_vectors,
-    fixed_ownership_visibility,
-    initial_ownership_weights,
-    ownership_visibility,
-)
 from rcr.whoweave.grounding.ablation import (
     GROUNDING_ABLATIONS,
     build_grounder,
@@ -177,55 +171,11 @@ def test_reassignment_is_bijective_derangement_stable_ids(seed):
     )
 
 
-class Tower(nn.Module):
-    def forward(self, ids, visibility=None):
-        visible = torch.ones_like(ids).float() if visibility is None else visibility
-        v = torch.sin(ids[..., None].float() / (torch.arange(8) + 1))
-        return torch.nn.functional.normalize((v * visible[..., None]).sum(1), dim=-1)
-
-
-def token_fixture():
-    ids = torch.arange(9)[None]
-    mention = torch.zeros(1, 2, 9, dtype=torch.bool)
-    mention[0, 0, 1:3] = True
-    mention[0, 1, 6:8] = True
-    content = torch.ones(1, 9, dtype=torch.bool)
-    content[:, -1] = False
-    return ids, mention, content
-
-
-def test_ownership_fixed_ties_mentions_special_and_frozen_init_gradient():
+def test_reject_removed_control_before_build():
     cfg = load_config("configs/whoweave.yaml")
-    ids, mention, content = token_fixture()
-    vis = fixed_ownership_visibility(mention, content)
-    assert torch.equal(vis[0, 0], torch.tensor([1, 1, 1, 1, 1, 0, 0, 0, 1.0]))
-    assert torch.equal(vis[0, 1], torch.tensor([0, 0, 0, 0, 1, 1, 1, 1, 1.0]))
-    init = initial_ownership_weights(cfg)
-    expected = torch.zeros(9)
-    expected[-1] = cfg["evidence"]["ownership_fit"]["initial_visibility_bias"]
-    assert torch.equal(init, expected)
-    tower = Tower().eval().requires_grad_(False)
-    learned = init.clone().requires_grad_()
-    vectors = encode_condition_vectors(tower, ids, mention, content, learned)
-    vectors[:, 0, 0].sum().backward()
-    assert learned.grad.isfinite().all() and learned.grad.abs().sum() > 0
-    assert all(p.grad is None for p in tower.parameters())
-    fixed = encode_condition_vectors(tower, ids, mention, content, init, mode="fixed")
-    assert not torch.equal(fixed[:, 0], fixed[:, 1])
-    assert not torch.equal(vectors[:, 0], vectors[:, 1])
-    frozen = encode_condition_vectors(
-        tower, ids, mention, content, init, mode="frozen-init"
-    )
-    assert torch.equal(vectors.detach(), frozen)
-    assert torch.equal(
-        ownership_visibility(mention, content, init),
-        ownership_visibility(mention, content, learned.detach()),
-    )
-    # One Subject, missing role/truncation: every control uses exactly the sentence.
-    mention[:, 1] = False
-    for mode in ("fixed", "frozen-init", "learned"):
-        v = encode_condition_vectors(tower, ids, mention, content, init, mode=mode)
-        assert torch.equal(v[:, 0], v[:, 2]) and torch.equal(v[:, 1], v[:, 2])
+    cfg["ablation"] = "sentence-condition"
+    with pytest.raises(ValueError, match="unknown"):
+        build_reranker(cfg)
 
 
 def synthetic_case():
@@ -258,27 +208,6 @@ def test_every_reranker_arm_initialization_rng_batches_gradients_and_repeat(seed
     cfg["rerank"]["train"].update(
         epochs=2, validation_epochs=[2], batch_size=1, normalization_batch_size=1
     )
-    # Same public inputs; view controls supply their own frozen table before moments.
-    if arm in (
-        "fixed-token-ownership",
-        "frozen-init-ownership",
-        "frozen-init-ownership-end-to-end",
-        "sentence-condition",
-    ):
-        ids, mention, content = token_fixture()
-        weights = initial_ownership_weights(cfg)
-        if arm == "sentence-condition":
-            ev.condition_views = (
-                ev.condition_views[:, 2:3].expand(-1, 3, -1).contiguous()
-            )
-        else:
-            mode = "fixed" if arm == "fixed-token-ownership" else "frozen-init"
-            v = encode_condition_vectors(
-                Tower(), ids, mention, content, weights, mode=mode
-            )
-            ev.condition_views = v.repeat(
-                2, 1, 96
-            )  # 8 -> 768; deterministic public tensor fixture
     ev.banks = {"train": [run]}
     upstream = tensor_digest(run)
     seed_everything(seed)
@@ -386,22 +315,12 @@ def test_reassign_scores_batch_invariance_and_subject_relabel():
     torch.testing.assert_close(*scores)
     changed = copy.deepcopy(run)
     changed["reference_subject_indices"] = 1 - changed["reference_subject_indices"]
-    swapped = copy.copy(ev)
-    swapped.condition_views = ev.condition_views[:, [1, 0, 2]]
+    regular = score_shortlist(ev, model, stats, run, 2)
+    torch.testing.assert_close(regular, score_shortlist(ev, model, stats, changed, 2))
     torch.testing.assert_close(
-        score_shortlist(ev, model, stats, run, 2),
-        score_shortlist(swapped, model, stats, changed, 2),
+        regular, score_shortlist(ev, model, stats, run, 2, diagnostic="membership-swap")
     )
-    cfg = load_config("configs/whoweave.yaml")
-    cfg["ablation"] = "sentence-condition"
-    sentence = build_reranker(cfg)
-    sentence.residual_fusion.output_layer.weight.data.fill_(0.1)
-    ev.condition_views = ev.condition_views[:, 2:3].expand(-1, 3, -1)
-    torch.testing.assert_close(
-        score_shortlist(ev, sentence, stats, run, 2),
-        score_shortlist(ev, sentence, stats, run, 2, diagnostic="view-swap"),
-    )
-    assert model.diagnostic is None
+    assert not hasattr(model, "diagnostic")
 
 
 def ground_fixture():
@@ -511,7 +430,7 @@ def test_no_count_decoder_exact_exclusivity_nonempty_and_no_cap():
     assert decode_without_count(np.ones((1, 8))) == [list(range(8))]
 
 
-def test_grounding_and_ownership_artifact_scopes(tmp_path):
+def test_grounding_and_sentence_artifact_scopes(tmp_path):
     cfg = load_config("configs/whoweave.yaml")
     cfg["pipeline"].update(output_root=str(tmp_path), seed=0)
     main = seed_config(cfg, 0)
@@ -528,43 +447,22 @@ def test_grounding_and_ownership_artifact_scopes(tmp_path):
             != main["evidence"]["candidate_bank_dir"]
         )
         assert bound["data"] == main["data"]
-    for arm in (
-        "fixed-token-ownership",
-        "frozen-init-ownership",
-        "frozen-init-ownership-end-to-end",
-    ):
-        cfg["ablation"] = arm
-        bound = seed_config(cfg, 0)
-        assert (
-            bound["evidence"]["condition_views_path"]
-            != main["evidence"]["condition_views_path"]
-        )
-        assert (
-            bound["evidence"]["candidate_bank_dir"]
-            == main["evidence"]["candidate_bank_dir"]
-        )
-        refit = arm.endswith("end-to-end")
-        assert (
-            phase_path(bound, "scene-basis") != phase_path(main, "scene-basis")
-        ) == refit
-        assert (
-            phase_path(bound, "ownership") != phase_path(main, "ownership")
-        ) == refit
-        assert (
-            bound["evidence"]["scene_tokens_path"]
-            != main["evidence"]["scene_tokens_path"]
-        ) == refit
+    for arm in ABLATION_REGISTRY:
+        bound = seed_config({**cfg, "ablation": arm}, 0)
+        assert bound["evidence"] == main["evidence"]
+        assert phase_path(bound, "scene-basis") == phase_path(main, "scene-basis")
+        assert phase_path(bound, "normalization") != phase_path(main, "normalization")
 
 
 def test_probe_populations_collision_ties_and_album_macro():
     case = synthetic_case()
     run = case.run_data
     ev = case.ev
-    population = pooling_population(run, ev.condition_views)
+    population = pooling_population(run)
     assert population["swap_eligible"].all()
     run["reference_detection_rows"][0, 1] = -1
     run["reference_subject_indices"][0, 1] = -1
-    population = pooling_population(run, ev.condition_views)
+    population = pooling_population(run)
     assert population["empty_subject"][0] and population["unequal_members"][0]
     assert not population["swap_eligible"][0]
     # Zero phi forces a tie: both roles select position 0, with explicit denominator.
@@ -583,13 +481,16 @@ def test_probe_populations_collision_ties_and_album_macro():
 
 
 def test_oracle_refuses_other_splits_before_reading():
-    from rcr.whoweave.grounding.oracle import oracle_membership_probe, oracle_ownership
+    from rcr.whoweave.grounding.oracle import (
+        oracle_membership_probe,
+        oracle_memberships,
+    )
 
     for split in ("train", "test"):
         with pytest.raises(PermissionError, match="VAL diagnostic"):
             oracle_membership_probe(None, None, None, None, split=split)
         with pytest.raises(PermissionError, match="VAL diagnostic"):
-            oracle_ownership(None, None, None, None, split=split)
+            oracle_memberships(None, None, None, None, split=split)
 
 
 @pytest.mark.parametrize("chunk", [1, 4, 256])
@@ -665,45 +566,10 @@ def test_grounding_registry_training_resume_and_epoch_prediction(tmp_path, arm):
         )
 
 
-def test_ownership_preparation_refits_own_basis_without_learned_reads(
-    tmp_path, monkeypatch
-):
-    from rcr.whoweave.ablation import prepare
-    from rcr.whoweave.evidence import scene_tokens
-    from rcr.whoweave.fitted import phase_path
-
+def test_architecture_does_not_require_preparation():
     cfg = load_config("configs/whoweave.yaml")
-    cfg["pipeline"]["output_root"] = str(tmp_path)
-    cfg["ablation"] = "frozen-init-ownership-end-to-end"
-    cfg = seed_config(cfg, 0)
-    calls = []
-    monkeypatch.setattr(
-        prepare,
-        "publish_phase",
-        lambda config, phase, values, inputs, **kw: calls.append(
-            ("declare", phase, str(phase_path(config, phase)), inputs)
-        ),
-    )
-    monkeypatch.setattr(
-        prepare,
-        "build_frozen_evidence",
-        lambda config, **kw: calls.append(("build", kw["split"], kw["part"])),
-    )
-    monkeypatch.setattr(
-        scene_tokens,
-        "fit_scene_projection",
-        lambda config: calls.append(
-            ("fit-own-basis", str(phase_path(config, "scene-basis")))
-        ),
-    )
-    prepare.prepare_ablation(cfg)
-    assert calls[0][0:2] == ("declare", "ownership")
-    assert cfg["ablation"] in calls[0][2] and all(
-        p.name != "ownership.pt" for p in calls[0][3]
-    )
-    assert calls[1] == ("build", "train", "condition-views")
-    assert calls[2][0] == "fit-own-basis" and cfg["ablation"] in calls[2][1]
-    assert calls[-1] == ("build", "val", "condition-views")
+    assert "ownership_fit" not in cfg["evidence"]
+    assert "sentence-condition" not in ABLATION_REGISTRY
 
 
 def test_preregistration_and_priority_match_registries():
@@ -712,9 +578,22 @@ def test_preregistration_and_priority_match_registries():
     from rcr.whoweave.ablation import PRIORITY_ABLATIONS
 
     plan = yaml.safe_load(Path("docs/whoweave_preregistration.yaml").read_text())
-    assert list(plan["reranker"]) == list(ABLATION_REGISTRY)
+    # This research plan is an immutable historical record.
+    retired = {
+        "fixed-token-ownership",
+        "frozen-init-ownership",
+        "frozen-init-ownership-end-to-end",
+        "sentence-condition",
+    }
+    assert set(plan["reranker"]) - set(ABLATION_REGISTRY) == retired
+    assert [arm for arm in plan["reranker"] if arm not in retired] == list(
+        ABLATION_REGISTRY
+    )
     assert list(plan["grounding"]) == list(GROUNDING_ABLATIONS)
-    assert tuple(plan["priority"]) == PRIORITY_ABLATIONS
+    assert (
+        tuple(arm for arm in plan["priority"] if arm not in retired)
+        == PRIORITY_ABLATIONS
+    )
     assert plan["equivalence_margin"] is None and plan["status"] == "no-real-val-runs"
 
 
@@ -777,7 +656,6 @@ with Path(os.environ['RCR_DRIVER_CALLS']).open('a') as f:
         for arm in names:
             selected = [row for row in calls if f"ablation={arm}" in row]
             assert [row[1] for row in selected] == [
-                "prepare-ablation",
                 "train-reranker",
             ] * 3 + ["evaluate-reranker"]
     else:
@@ -825,47 +703,21 @@ def test_unbound_full_model_condition_row_permutation_at_nonzero_residual():
 
 
 @pytest.mark.parametrize(
-    "defect", ["weights", "procedure", "updates", "learned-input", "fake-training"]
-)
-def test_frozen_init_budget_contract_is_strict(tmp_path, monkeypatch, defect):
-    from rcr.common import official
-    from rcr.common.io import sha256_file
-    from rcr.whoweave import fitted
-
-    cfg = load_config("configs/whoweave.yaml")
-    cfg["ablation"] = "frozen-init-ownership-end-to-end"
-    cfg["pipeline"]["output_root"] = str(tmp_path)
-    cfg = seed_config(cfg, 0)
-    pretrained = fitted.phase_path(cfg, "pretrained")
-    pretrained.parent.mkdir(parents=True)
-    pretrained.write_bytes(b"pinned-test-pretrained")
-    record = {
-        "values": {"weights": initial_ownership_weights(cfg)},
-        "details": {"procedure": "frozen-initialization", "updates": 0},
-        "inputs": {str(pretrained): sha256_file(pretrained)},
-    }
-    if defect == "weights":
-        record["values"]["weights"][0] = 1
-    elif defect == "procedure":
-        record["details"]["procedure"] = "learned"
-    elif defect == "updates":
-        record["details"]["updates"] = 150
-    elif defect == "learned-input":
-        record["inputs"]["main/ownership.pt"] = "0" * 64
-    else:
-        record["values"]["loss"] = [0] * 150
-    monkeypatch.setattr(fitted, "load_phase", lambda *args: record)
-    with pytest.raises(ValueError, match="registered initialization"):
-        official.verify_training_completion(cfg)
-
-
-@pytest.mark.parametrize(
     "arm",
     [
         "fixed-token-ownership",
         "frozen-init-ownership",
         "frozen-init-ownership-end-to-end",
     ],
+)
+def test_old_control_settings_rejected(arm):
+    cfg = load_config("configs/whoweave.yaml")
+    with pytest.raises(ValueError, match="unknown"):
+        build_reranker({**cfg, "ablation": arm})
+
+
+@pytest.mark.parametrize(
+    "arm", ["without-apsi", "without-max-pooling", "without-bilinear-reader"]
 )
 def test_no_learning_control_refuses_incomplete_main_lock(tmp_path, arm):
     from rcr.common.io import write_json

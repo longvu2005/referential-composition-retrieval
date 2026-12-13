@@ -151,6 +151,12 @@ class _OriginalReranker(nn.Module):
             nn.Linear(residual, residual),
             nn.GELU(),
         )
+        # Historical initialization projected onto the two retained inputs.
+        layer = self.fusion.rho[0]
+        p = 2 * width
+        cols = [*range(p), p + 1, p + 4, *range(p + 5, layer.in_features)]
+        layer.weight = nn.Parameter(layer.weight.detach()[:, cols])
+        layer.in_features = len(cols)
         self.fusion.out = nn.Linear(residual, 1)
         nn.init.zeros_(self.fusion.out.weight)
         nn.init.zeros_(self.fusion.out.bias)

@@ -174,7 +174,7 @@ class ReferenceMembershipPredictions:
                 )
 
     def check_evidence(self, record: dict, label: str) -> None:
-        """Refuse banks/views built from a different or unrecorded membership."""
+        """Refuse banks/sentences built from a different or unrecorded membership."""
         if record.get("format") != "whoweave-frozen-evidence-4":
             raise ValueError(
                 f"{label}: unsupported evidence format; rebuild with the current code"

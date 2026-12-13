@@ -1,4 +1,4 @@
-"""Residual reranker: TRAIN normalization and listwise fits per fit seed."""
+"""Direct reranker: TRAIN normalization and listwise fits per fit seed."""
 
 from __future__ import annotations
 
@@ -38,16 +38,18 @@ from rcr.common.tracking import (
     isolated_tracking,
     optimizer_metrics,
 )
+from rcr.whoweave import scorer_schema
 from rcr.whoweave.ablation import (
     build_reranker,
     load_reranker_evidence,
     normalization_probe,
 )
+from rcr.whoweave.fitted import validate_image_moments
 from rcr.whoweave.rerank.evidence import RerankerEvidence, public_evidence, scoring_run
 from rcr.whoweave.rerank.metrics import listwise_loss
 from rcr.whoweave.rerank.provenance import evidence_fingerprint
 
-CHECKPOINT_FORMAT = "whoweave-residual-reranker-7"
+CHECKPOINT_FORMAT = "whoweave-direct-reranker-8"
 
 
 def _device(cfg):
@@ -141,6 +143,7 @@ def fit_normalization_moments(ev, runs, pool, cfg, *, diagnostics=None):
         "image_features": image.finish(correction=1),
         "pair_features": pair.finish(empty_width=pair_width, device=ev.device),
     }
+    validate_image_moments(stats)
     if diagnostics is not None:
         diagnostics.update(
             policy="full-train-streaming-fp64-v1",
@@ -184,6 +187,7 @@ def fit_reranker(
     stats = {
         k: tuple(t.to(device) for t in v) for k, v in normalization["moments"].items()
     }
+    validate_image_moments(stats)
     restore_rng_state(normalization["rng_after_probe"])
     model = build_reranker(cfg).to(device)
     optimizer = torch.optim.Adam(
@@ -211,6 +215,7 @@ def fit_reranker(
             k: tuple(t.to(device) for t in v)
             for k, v in saved["normalization_moments"].items()
         }
+        validate_image_moments(stats)
         snapshot = output / f"epoch-{first}.pt"
         if first in settings["validation_epochs"] and not snapshot.exists():
             save_torch(saved, snapshot)
@@ -235,9 +240,7 @@ def fit_reranker(
             pick = order[start : start + batch]
             optimizer.zero_grad(set_to_none=True)
             loss_value = 0.0
-            scores = run["correspondence_base_scores"][pick] + model(
-                public_evidence(ev), scoring_run(run), pick, stats
-            )
+            scores = model(public_evidence(ev), scoring_run(run), pick, stats)
             loss = listwise_loss(scores, run["full_positive_mask"][pick])
             loss.backward()
             loss_value = float(loss.detach())
@@ -398,10 +401,7 @@ def fit_normalization_phase(cfg, ev):
         cfg,
         "normalization",
         values,
-        [
-            phase_path(cfg, p)
-            for p in ("scene-basis", "ownership", "identity", "pretrained")
-        ]
+        [phase_path(cfg, p) for p in ("scene-basis", "identity", "pretrained")]
         + [
             Path(cfg["evidence"]["candidate_bank_dir"])
             / f"candidate-bank-seed-{pipeline_seed(cfg)}-train.pt",
@@ -433,6 +433,7 @@ def train_reranker(cfg: dict) -> None:
         {
             "seed": seed,
             "ablation": cfg["ablation"],
+            "scorer_schema": scorer_schema(cfg),
             "model": cfg["rerank"]["model"],
             "train": cfg["rerank"]["train"],
             "train_evidence": fingerprint,
@@ -450,6 +451,7 @@ def train_reranker(cfg: dict) -> None:
         "source_digest": source_digest(),
         "upstream_sha256": fingerprint,
         "format": CHECKPOINT_FORMAT,
+        "scorer_schema": scorer_schema(cfg),
         "ablation": cfg["ablation"],
         "config": {
             k: cfg[k] for k in ("pipeline", "ablation", "rerank", "evidence", "coarse")
@@ -461,6 +463,7 @@ def train_reranker(cfg: dict) -> None:
     provenance = artifact_provenance(
         cfg, device, seeds={"pipeline": seed}, membership_sha256=ev.membership_sha256
     )
+    provenance["scorer_schema"] = scorer_schema(cfg)
     with Tracker(
         cfg, output, "rerank", provenance={**metadata, "artifact": provenance}
     ) as tracker:

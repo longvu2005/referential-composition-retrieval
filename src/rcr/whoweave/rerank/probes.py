@@ -13,21 +13,16 @@ from rcr.whoweave.rerank.metrics import per_query_gallery_metrics
 COMPONENT_PROBES = (
     "identity-body-zero",
     "identity-head-zero",
-    "base-identity-zero",
-    "base-caption-zero",
-    "base-coverage-zero",
-    "base-matched-zero",
     "scene-coordinates-zero",
     "neutral-train-moments",
 )
 
 
-def component_probe_inputs(ev, run, stats, kind, weights):
+def component_probe_inputs(ev, run, stats, kind):
     """Copy only replaced inputs. Frozen checkpoint/basis/statistics stay immutable.
 
     These are conditional sensitivity probes, not end-to-end removal ablations.
-    Base knockouts keep the shortlist and residual input fixed; the scene probe
-    measures use of projected scene evidence, not superiority of joint sources.
+    The scene probe measures use of projected scene evidence.
     """
     import copy
 
@@ -41,17 +36,6 @@ def component_probe_inputs(ev, run, stats, kind, weights):
         vectors = list(run["identity_vectors"])
         vectors[index] = torch.zeros_like(vectors[index])
         modified["identity_vectors"] = tuple(vectors)
-    elif kind.startswith("base-"):
-        index = (
-            "base-identity-zero",
-            "base-caption-zero",
-            "base-coverage-zero",
-            "base-matched-zero",
-        ).index(kind)
-        modified["correspondence_base_scores"] = (
-            run["correspondence_base_scores"]
-            - weights[index] * run["image_features"][..., index]
-        )
     elif kind == "scene-coordinates-zero":
         evidence.scene_tokens = copy.copy(ev.scene_tokens)
         evidence.scene_tokens.coordinates = torch.zeros_like(
@@ -65,16 +49,14 @@ def component_probe_inputs(ev, run, stats, kind, weights):
     return evidence, modified, moments
 
 
-def main_component_probes(ev, model, stats, run, batch_size, weights):
+def main_component_probes(ev, model, stats, run, batch_size):
     """Report fixed-checkpoint AP effects, preserving every query and the tail."""
     original = per_query_gallery_metrics(
         run, score_shortlist(ev, model, stats, run, batch_size)
     )["full_ap"]
     reports, arrays = {}, {"full_ap": original}
     for kind in COMPONENT_PROBES:
-        evidence, modified, moments = component_probe_inputs(
-            ev, run, stats, kind, weights
-        )
+        evidence, modified, moments = component_probe_inputs(ev, run, stats, kind)
         scores = score_shortlist(evidence, model, moments, modified, batch_size)
         other = per_query_gallery_metrics(run, scores)["full_ap"]
         reports[kind] = paired_probe_summary(
@@ -88,26 +70,21 @@ def main_component_probes(ev, model, stats, run, batch_size, weights):
     }, arrays
 
 
-def pooling_population(run, views):
+def pooling_population(run):
     refs, slots = run["reference_detection_rows"], run["reference_subject_indices"]
     sizes = torch.stack([((refs >= 0) & (slots == s)).sum(1) for s in range(2)], -1)
     counts = run.get("public_subject_counts", 1 + run["has_two_subjects"].long())
     two = counts == 2
-    valid = run["condition_view_rows"] >= 0
-    distinct = torch.zeros_like(valid)
-    distinct[valid] = (
-        views[run["condition_view_rows"][valid], 0]
-        != views[run["condition_view_rows"][valid], 1]
-    ).any(-1)
+    valid = run["condition_sentence_rows"] >= 0
     return {
         "unequal_members": two & (sizes[:, 0] != sizes[:, 1]),
         "empty_subject": (
             (sizes == 0)
             & (torch.arange(2, device=counts.device)[None] < counts[:, None])
         ).any(1),
-        "missing_view": ~valid,
-        "swap_eligible": two & sizes.gt(0).all(1) & distinct & valid,
-        "distinct_views": distinct,
+        "missing_sentence": ~valid,
+        "swap_eligible": two & sizes.eq(1).all(1) & valid,
+        "both_present": two & sizes.gt(0).all(1) & valid,
     }
 
 
@@ -122,22 +99,25 @@ def paired_probe_summary(delta, cases, albums, mask=None, *, draws=8000, seed=94
     return album_bootstrap(delta, cases, albums, draws=draws, seed=seed)
 
 
-def view_swap_probe(ev, model, stats, run, batch_size, token_diagnostics=None):
+def membership_swap_probe(ev, model, stats, run, batch_size):
     """Sensitivity only; does not establish correct directed-role relevance."""
-    original = per_query_gallery_metrics(
-        run, score_shortlist(ev, model, stats, run, batch_size)
-    )["full_ap"]
-    perturbed = per_query_gallery_metrics(
-        run, score_shortlist(ev, model, stats, run, batch_size, diagnostic="view-swap")
-    )["full_ap"]
-    population = {
-        k: v.cpu().numpy()
-        for k, v in pooling_population(run, ev.condition_views).items()
-    }
+    base = score_shortlist(ev, model, stats, run, batch_size)
+    swapped = score_shortlist(
+        ev, model, stats, run, batch_size, diagnostic="membership-swap"
+    )
+    original = per_query_gallery_metrics(run, base)["full_ap"]
+    perturbed = per_query_gallery_metrics(run, swapped)["full_ap"]
+    difference = (base - swapped).abs()[pooling_population(run)["swap_eligible"]]
+    population = {k: v.cpu().numpy() for k, v in pooling_population(run).items()}
     cases, albums = np.asarray(run["case_types"]), np.asarray(run["album_components"])
     delta = original - perturbed
     result = {
         "direction": "main - perturbed",
+        "eligible_scores": difference.numel(),
+        "changed_scores": int(difference.count_nonzero()),
+        "max_abs_score_difference": float(difference.max())
+        if difference.numel()
+        else None,
         "claim": "sensitivity only; no role correctness claim",
         "groups": {},
     }
@@ -150,18 +130,10 @@ def view_swap_probe(ev, model, stats, run, batch_size, token_diagnostics=None):
             result["groups"][f"{case}/{label}"] = paired_probe_summary(
                 delta, cases, albums, mask
             )
-        diagnostics = token_diagnostics or {}
-        selected = [
-            diagnostics.get(sid, {})
-            for sid, keep in zip(run["sample_ids"], use, strict=True)
-            if keep
-        ]
         result["groups"][f"{case}/coverage"] = {
             "n": int(use.sum()),
             "eligible": int((use & population["swap_eligible"]).sum()),
-            "fallback": sum(x.get("reason") == "sentence-fallback" for x in selected),
-            "truncated": sum(x.get("lost_content_tokens", 0) > 0 for x in selected),
-            "missing_view": int((use & population["missing_view"]).sum()),
+            "missing_sentence": int((use & population["missing_sentence"]).sum()),
         }
     return result, {
         "full_ap": original,
@@ -175,50 +147,45 @@ def view_swap_probe(ev, model, stats, run, batch_size, token_diagnostics=None):
 def collision_proxy(ev, model, stats, run, batch_size):
     """Argmax of mean phi channel activation, averaged over members within a role.
 
-    Eligible: both predicted roles nonempty, valid and distinct views, >=2 target
+    Eligible: both predicted roles nonempty, a valid sentence, >=2 target
     detections. Ties choose the lowest packed detection position. Counts are over
     candidate images, not queries; this soft-reader proxy is not a matching claim.
     """
-    population = pooling_population(run, ev.condition_views)
+    population = pooling_population(run)
     records = []
-    previous = model.diagnostic
-    try:
-        model.diagnostic = None
-        for start in range(0, len(run["sample_ids"]), batch_size):
-            pick = torch.arange(
-                start, min(start + batch_size, len(run["sample_ids"])), device=ev.device
-            )
-            x, local, member, owner = model.features(
-                public_evidence(ev), scoring_run(run), pick
-            )
-            e = model.person_encoder(
-                (x - stats["pair_features"][0]) / stats["pair_features"][1]
-            ).mean(-1)
-            refs = run["reference_detection_rows"][pick]
-            order = (refs < 0).float().argsort(dim=1, stable=True)[:, : member.shape[1]]
-            slots = run["reference_subject_indices"][pick].gather(1, order)
-            m = run["candidate_image_indices"].shape[1]
-            for b, q in enumerate(pick.tolist()):
-                if not population["swap_eligible"][q]:
+    for start in range(0, len(run["sample_ids"]), batch_size):
+        pick = torch.arange(
+            start, min(start + batch_size, len(run["sample_ids"])), device=ev.device
+        )
+        x, local, member, owner = model.features(
+            public_evidence(ev), scoring_run(run), pick
+        )
+        e = model.person_encoder(
+            (x - stats["pair_features"][0]) / stats["pair_features"][1]
+        ).mean(-1)
+        refs = run["reference_detection_rows"][pick]
+        order = (refs < 0).float().argsort(dim=1, stable=True)[:, : member.shape[1]]
+        slots = run["reference_subject_indices"][pick].gather(1, order)
+        m = run["candidate_image_indices"].shape[1]
+        for b, q in enumerate(pick.tolist()):
+            if not population["both_present"][q]:
+                continue
+            for c in range(m):
+                values = e[local == b * m + c]
+                if len(values) < 2:
                     continue
-                for c in range(m):
-                    values = e[local == b * m + c]
-                    if len(values) < 2:
-                        continue
-                    chosen = [
-                        int(values[:, member[b] & (slots[b] == s)].mean(1).argmax())
-                        for s in range(2)
-                    ]
-                    records.append(
-                        {
-                            "sample_id": run["sample_ids"][q],
-                            "candidate": int(run["candidate_image_indices"][q, c]),
-                            "argmax": chosen,
-                            "collision": chosen[0] == chosen[1],
-                        }
-                    )
-    finally:
-        model.diagnostic = previous
+                chosen = [
+                    int(values[:, member[b] & (slots[b] == s)].mean(1).argmax())
+                    for s in range(2)
+                ]
+                records.append(
+                    {
+                        "sample_id": run["sample_ids"][q],
+                        "candidate": int(run["candidate_image_indices"][q, c]),
+                        "argmax": chosen,
+                        "collision": chosen[0] == chosen[1],
+                    }
+                )
     return {
         "definition": collision_proxy.__doc__,
         "eligible_candidate_images": len(records),

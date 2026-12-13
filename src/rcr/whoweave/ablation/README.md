@@ -13,11 +13,15 @@ component or evidence hook:
 | Name | Replacement |
 | --- | --- |
 | `without-apsi` | Crop-only context and evidence without patch inputs |
-| `image-sentence-context` | Crop-only context, whole-image evidence and extra residual fusion input |
-| `sentence-condition` | RerankerEvidence loader repeats the sentence for every Subject |
+| `image-sentence-context` | Crop-only context, whole-image evidence and extra direct fusion input |
+| `subject-balanced-pooling` | Average by Subject, counting empty roles |
+| `subject-nonempty-pooling` | Average over populated roles |
+| `global-crop-share` | One learned gate bias |
+| `fixed-crop-share` | Constant initial crop share |
+| `unbound-pooling` | Cross identity and condition rows within each candidate |
 | `without-bilinear-reader` | Frozen cosine pair evidence without bilinear readers |
-| `without-max-pooling` | Zero max channel, preserving the original residual fusion input width |
-| `without-image-features` | Zero image features in residual fusion |
+| `without-max-pooling` | Zero max channel, preserving the original direct fusion input width |
+| `without-image-features` | Zero image features in direct fusion |
 | `reassigned-conditions` | Condition rows reassigned to another detection within the image |
 | `next-candidate-scene` | Scene tokens from the next Top-K candidate |
 | `separate-scene-channel` | Separate fourth person-encoder input for scene evidence |
@@ -25,8 +29,8 @@ component or evidence hook:
 | `with-appearance-affinity` | Appearance-conditioned person query and patch affinity |
 
 Training and evaluation use `build_reranker` and `load_reranker_evidence`. RerankerEvidence subclasses
-extend `load_views`, `load_context` and `context_files`; the default loader has no
-ablation branches. Checkpoint format `whoweave-residual-reranker-7` records the ablation at the
+extend `load_context` and `context_files`; the default loader has no
+ablation branches. Checkpoint format `whoweave-direct-reranker-8` records the ablation at the
 checkpoint root and in its configuration, includes it in the config digest, and
 rejects a different ablation during evaluation.
 
@@ -41,7 +45,7 @@ exactly, including existing columns of expanded phi/rho matrices. Additional
 columns and ablation-only parameters use the separate stream. Normalization probes
 advance the shared RNG by exactly the main probe's draws. Tests compare every
 shared parameter for all ablations at seeds 0 and 21.
-`reassignment_seed` and `diagnostic="view-swap"` remain evaluation probes.
+`reassignment_seed` and `diagnostic="membership-swap"` remain evaluation probes.
 
 Run the existing CLI with, for example:
 
@@ -51,10 +55,10 @@ bash scripts/whoweave.bash ablation without-max-pooling
 # Equivalent architecture selection in tools/run.py: --set ablation=without-apsi
 ```
 
-The frozen CPU baseline is `tests/data/rerank_golden.pt`, with runtime and
+The historical regression fixture is `tests/data/rerank_golden.pt`, with runtime and
 source fingerprints in `rerank_golden.json`. It covers the seed-0 synthetic
-bundle, coarse seeds 0 and 21, fit seed 0 and two TRAIN epochs. For the default
-model and all 11 ablations, tests compare six tensors: fresh
+bundle, coarse seeds 0 and 21, fit seed 0 and two TRAIN epochs. For the historical
+model and 11 archived variants, tests compare six tensors: fresh
 VAL scores, trained VAL scores, reassigned-condition VAL scores, view-swap VAL
 scores, and pair-evidence mean and standard deviation. Each score tensor stacks
 both coarse seeds. Raw bytes are required only on the complete recorded runtime in
@@ -74,9 +78,9 @@ The flow suite only reads the frozen reference. Use the recorded CPU runtime
 for bit-exact comparisons; do not replace the reference to hide a regression.
 
 
-The B/C controls add eight registry keys and a separate priority list. See
+The B/C controls add five registry keys and a separate priority list. See
 [the control definitions, dependency scopes and commands](../../../../docs/whoweave_bc_controls.md)
-and [pre-registration](../../../../docs/whoweave_preregistration.yaml).
+and the [archived plan](../../../../docs/whoweave_preregistration.yaml).
 The historical adapter alone retains the old non-bijective reassignment and
 batch-offset seed for immutable golden regression. Production uses a stable,
 per-image cyclic derangement. Historical goldens cover only the original eleven

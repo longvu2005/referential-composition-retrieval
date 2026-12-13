@@ -21,6 +21,7 @@ from PIL import Image
 from rcr.common.albums import album_components
 from rcr.common.config import load_config, override_config, save_config
 from rcr.common.io import sha256_file
+from rcr.whoweave import bank_schema, scorer_schema
 from rcr.whoweave.ablation import (
     ABLATION_REGISTRY,
     LEGACY_ABLATIONS,
@@ -123,15 +124,22 @@ def _bundle(root):
         full = torch.zeros(Q, K, dtype=torch.bool)
         full[:, 1] = True
         full[0] = False
+        # Historical draws stay isolated from the production bank contract.
+        archived_score = torch.randn(Q, K, generator=g)
+        archived_parts = torch.randn(Q, K, 4, generator=g).half()
+        torch.save((archived_score, archived_parts), root / f"golden-{split}.pt")
         banks[split] = {
             "format": "whoweave-frozen-evidence-4",
             "sample_ids": [r[0] for r in rows],
-            "correspondence_base_scores": torch.randn(Q, K, generator=g),
+            "bank_schema": bank_schema(),
             "candidate_image_indices": cand.int(),
             "candidate_detection_counts": count.short(),
-            "correspondence_components": torch.randn(Q, K, 4, generator=g).half(),
+            "image_features": torch.stack(
+                (archived_parts[..., 1].float(), count.float().log1p()), -1
+            ),
             "reference_detection_rows": refs.int(),
             "reference_subject_indices": subj,
+            "public_subject_counts": torch.tensor([1 + int(two) for _, two in rows]),
             "full_positive_mask": full,
             "id_positive_mask": full | (torch.rand(Q, K, generator=g) > 0.5),
             "num_full_positives": full.sum(1).float() + 1,
@@ -182,7 +190,7 @@ def _bundle(root):
         torch.save(
             {
                 "seed": seed,
-                "checkpoint_format": 5,
+                "checkpoint_format": 6,
                 "architecture_version": "whoweave-reference-grounded-coarse",
                 "training": {"membership_sha256": membership_sha},
                 "provenance": {"membership_sha256": membership_sha},
@@ -203,20 +211,27 @@ def _bundle(root):
             torch.save(
                 copy.deepcopy(bank), root / f"candidate-bank-seed-{seed}-{split}.pt"
             )
+    from rcr.whoweave import sentence_schema
+
+    schema = sentence_schema(load_config("configs/whoweave.yaml"))
+    archived = torch.randn(len(texts), 3, 768, generator=g)
+    torch.save(archived, root / "golden-text.pt")
     torch.save(
         {
             "format": "whoweave-frozen-evidence-4",
-            "vectors": torch.randn(len(texts), 3, 768, generator=g),
+            "sentence_schema": schema,
+            "vectors": archived[:, 2].half(),
         },
-        root / "condition-views.pt",
+        root / "condition-sentences.pt",
     )
     texts = {
+        "sentence_schema": schema,
         "format": "whoweave-frozen-evidence-4",
         "sample_to_encoding_row": texts,
         "membership_sha256": membership_sha,
         "seed": 0,
     }
-    (root / "condition-view-index.json").write_text(json.dumps(texts))
+    (root / "condition-sentence-index.json").write_text(json.dumps(texts))
     basis = torch.linalg.qr(torch.randn(768, R_BASIS, generator=g)).Q
     torch.save(
         {
@@ -276,8 +291,10 @@ def config(tmp_path):
         {
             "candidate_bank_dir": str(tmp_path),
             "crop_vectors_path": str(tmp_path / "crop-vectors.pt"),
-            "condition_views_path": str(tmp_path / "condition-views.pt"),
-            "condition_view_index_path": str(tmp_path / "condition-view-index.json"),
+            "condition_sentences_path": str(tmp_path / "condition-sentences.pt"),
+            "condition_sentence_index_path": str(
+                tmp_path / "condition-sentence-index.json"
+            ),
             "scene_tokens_path": str(tmp_path / "scene-tokens.pt"),
             "detection_patch_boxes_path": str(tmp_path / "detection-patch-boxes.pt"),
             "image_vectors_path": str(tmp_path / "scene.pt"),
@@ -389,6 +406,9 @@ def _golden_evidence(cfg):
     from rcr.whoweave.evidence import load_candidate_bank_split
 
     root = Path(cfg["evidence"]["candidate_bank_dir"])
+    ev.historical_text = torch.nn.functional.normalize(
+        torch.load(root / "golden-text.pt", weights_only=True), dim=-1
+    )
     weights = torch.load(root / "coarse-21/best.pt", weights_only=True)[
         "identity_projections"
     ]
@@ -402,15 +422,23 @@ def _golden_evidence(cfg):
     for split in ("train", "val"):
         raw = load_candidate_bank_split(cfg, 21, split)
         ev.banks[split].append(ev._pack(raw, identity))
+        score, parts = torch.load(root / f"golden-{split}.pt", weights_only=True)
+        for run in ev.banks[split]:
+            run["correspondence_base_scores"] = score
+            run["image_features"] = torch.cat(
+                (parts.float(), run["image_features"][..., 1:]), -1
+            )
     return ev
 
 
 @historical_reassignment
-def _capture(cfg):
+def _capture(cfg, *, sentence=False):
     """Capture both coarse seeds before and after two TRAIN epochs."""
     cfg = copy.deepcopy(cfg)
     cfg["rerank"]["train"]["epochs"] = 2  # Frozen baseline has two epochs.
     ev = _golden_evidence(cfg)
+    if sentence:
+        ev.historical_text = ev.historical_text[:, 2:].expand(-1, 3, -1)
     pool = torch.arange(len(ev.banks["train"][0]["sample_ids"]))
     stats = historical_normalization_moments(ev, ev.banks["train"], pool, cfg)
     torch.manual_seed(0)
@@ -430,7 +458,7 @@ def _capture(cfg):
     )
     role = torch.stack(
         [
-            score_shortlist(ev, model, stats, r, 3, diagnostic="view-swap")
+            score_shortlist(ev, model, stats, r, 3, diagnostic="membership-swap")
             for r in ev.banks["val"]
         ]
     )
@@ -438,13 +466,13 @@ def _capture(cfg):
         "initial_scores": fresh,
         "trained_scores": trained,
         "reassigned_scores": moved,
-        "view_swap_scores": role,
+        "membership_swap_scores": role,
         "pair_feature_mean": stats["pair_features"][0],
         "pair_feature_std": stats["pair_features"][1],
     }
 
 
-def _assert_golden(cfg):
+def _assert_golden(cfg, *, sentence=False):
     metadata = json.loads(
         (Path(__file__).parent / "data" / "rerank_golden.json").read_text()
     )
@@ -469,15 +497,15 @@ def _assert_golden(cfg):
         "fresh": "initial_scores",
         "trained": "trained_scores",
         "moved": "reassigned_scores",
-        "role": "view_swap_scores",
+        "role": "membership_swap_scores",
         "pair_mean": "pair_feature_mean",
         "pair_std": "pair_feature_std",
     }
     golden = torch.load(
         Path(__file__).parent / "data" / "rerank_golden.pt", weights_only=True
-    )[legacy_ablations[cfg["ablation"]]]
+    )["sentence-views" if sentence else legacy_ablations[cfg["ablation"]]]
     golden = {legacy_tensors[k]: v for k, v in golden.items()}
-    actual = _capture(cfg)
+    actual = _capture(cfg, sentence=sentence)
     from golden_runtime import compare_historical
 
     sidecar = json.loads(
@@ -508,7 +536,10 @@ def _train_and_evaluate(cfg, tmp_path):
         "id_filtered_full_map",
     }
     assert all(np.isfinite(value) for value in report["metrics"].values())
-    assert "main_minus_reassigned_ci" in report and "main_minus_view_swap_ci" in report
+    assert (
+        "main_minus_reassigned_ci" in report
+        and "main_minus_membership_swap_ci" in report
+    )
     output = Path(cfg["rerank"]["output_dir"])
     assert json.loads((output / "val-metrics.json").read_text()) == report
     destination = tmp_path / "results" / "whoweave"
@@ -535,6 +566,13 @@ def _train_and_evaluate(cfg, tmp_path):
         } <= set(per_query)
     saved = torch.load(output / "seed-0.pt", weights_only=False)
     assert saved["ablation"] == cfg["ablation"]
+    assert saved["scorer_schema"] == manifest["scorer_schema"] == scorer_schema(cfg)
+    normalization = torch.load(output / "normalization.pt", weights_only=True)
+    assert normalization["scorer_schema"] == scorer_schema(cfg)
+    assert normalization["fit_split"] == "train"
+    sidecar = output / "seed-0.pt.provenance.json"
+    assert json.loads(sidecar.read_text())["scorer_schema"] == scorer_schema(cfg)
+    assert "base_reference" not in report and "delta_vs_base_ci" not in report
     assert saved["config"]["rerank"]["model"] == cfg["rerank"]["model"]
     history = saved["history"]
     assert len(history) == saved["epoch"]
@@ -607,7 +645,8 @@ def test_stage2_cli_train_evaluate_and_test_guard(config, tmp_path, monkeypatch)
     model = build_reranker(config).eval()
     for run in ev.banks["val"]:
         assert torch.equal(
-            score_shortlist(ev, model, stats, run, 3), run["correspondence_base_scores"]
+            score_shortlist(ev, model, stats, run, 3),
+            torch.zeros_like(run["image_features"][..., 0]),
         )
     path = _train_and_evaluate(config, tmp_path)
     with pytest.raises(PermissionError, match="TEST is reserved"):
@@ -631,27 +670,30 @@ def test_stage2_cli_train_evaluate_and_test_guard(config, tmp_path, monkeypatch)
 
 def test_ownership_is_not_shipped_in_config():
     cfg = load_config("configs/whoweave.yaml")
-    assert "token_ownership_weights" not in cfg["evidence"]["condition_views"]
+    assert "token_ownership_weights" not in cfg["evidence"]["condition_sentences"]
     assert "scene_logit_scale" not in cfg["rerank"]["model"]["apsi"]
 
 
-@pytest.mark.parametrize("weights", [[0.0] * 8, [[0.0] * 9], [float("nan")] * 9])
-def test_subject_views_reject_invalid_ownership_weights(weights, config, monkeypatch):
-    from rcr.whoweave import fitted
-    from rcr.whoweave.evidence.condition_views import build_condition_views
+@pytest.mark.parametrize("defect", ["views", "encoder", "width", "dtype", "nonfinite"])
+def test_sentence_schema_rejects_incompatible_inputs(config, defect):
+    from rcr.whoweave.evidence.condition_sentences import load_sentences
 
-    original = fitted.load_phase
-    monkeypatch.setattr(
-        fitted,
-        "load_phase",
-        lambda cfg, phase, **kw: (
-            {"values": {"weights": weights}}
-            if phase == "ownership"
-            else original(cfg, phase, **kw)
-        ),
-    )
-    with pytest.raises(ValueError, match="nine finite learned weights"):
-        build_condition_views(config, None, ["train"], torch.device("cpu"))
+    path = config["evidence"]["condition_sentences_path"]
+    record = torch.load(path, weights_only=True)
+    x = record["vectors"]
+    if defect == "views":
+        record["vectors"] = x[:, None].expand(-1, 3, -1)
+    elif defect == "encoder":
+        record["sentence_schema"]["encoder"]["revision"] = "stale"
+    elif defect == "width":
+        record["vectors"] = x[:, :-1]
+    elif defect == "dtype":
+        record["vectors"] = x.float()
+    else:
+        x[0, 0] = float("nan")
+    torch.save(record, path)
+    with pytest.raises(ValueError, match="shared sentence"):
+        load_sentences(config)
 
 
 def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
@@ -665,11 +707,8 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     from rcr.common.protocol import seed_config
     from rcr.whoweave.evidence import (
         candidate_bank,
-        condition_views,
+        condition_sentences,
         scene_tokens,
-    )
-    from rcr.whoweave.evidence import (
-        ownership as ownership_fit,
     )
     from rcr.whoweave.features import pretrained
     from rcr.whoweave.grounding import train as grounding_train
@@ -685,7 +724,6 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
             "grounding.epochs": 1,
             "grounding.validation_epochs": [1],
             "grounding.device": "cpu",
-            "evidence.ownership_fit.steps": 2,
         },
     )
     cfg = seed_config(cfg, 0)
@@ -710,8 +748,8 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     from rcr.whoweave.coarse.membership import load_reference_membership
 
     def ranking(samples, cache, model, *args, gallery_ids, **kwargs):
-        ownership = load_reference_membership(samples, cache, model.memberships)
-        assert all((o.membership.sum(0) <= 1).all() for o in ownership)
+        members = load_reference_membership(samples, cache, model.memberships)
+        assert all((o.membership.sum(0) <= 1).all() for o in members)
         order = torch.tensor(
             [
                 [i for i, g in enumerate(gallery_ids) if g != s["query_image_id"]]
@@ -721,11 +759,10 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
         top = order[:, : model.scoring["shortlist_size"]]
         return {
             "gallery_ids": gallery_ids,
-            "initial_rankings": order,
+            "rankings": order,
             "shortlist_indices": top,
-            "correspondence_base_scores": -top.float(),
-            "correspondence_components": top[..., None].expand(-1, -1, 4).float(),
-            "reference_membership": torch.stack([o.membership for o in ownership]),
+            "z_caption": -top.float(),
+            "reference_membership": torch.stack([o.membership for o in members]),
         }
 
     monkeypatch.setattr(candidate_bank, "retrieve_rankings", ranking)
@@ -745,14 +782,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
 
     tokenizer.eos_token_id = 1
     monkeypatch.setattr(
-        condition_views,
-        "load_condition_text_encoder",
-        lambda *a: (tokenizer, text_tower),
-    )
-    # Ownership imports this factory at module load. Stub the captured alias too,
-    # so full-suite import order cannot invoke a pretrained download.
-    monkeypatch.setattr(
-        ownership_fit,
+        condition_sentences,
         "load_condition_text_encoder",
         lambda *a: (tokenizer, text_tower),
     )
@@ -816,7 +846,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     main(["fit-evidence", "--config", str(path)])
     # A fresh VAL-only command must obtain its APSI calibration from TRAIN.
     report = main(["build-evidence", "--config", str(path), "--split", "val"])
-    assert set(report) == {"candidate-bank", "condition-views", "scene-tokens"}
+    assert set(report) == {"candidate-bank", "condition-sentences", "scene-tokens"}
     # A different membership file cannot pair with the fitted coarse checkpoint.
     stale = tmp_path / "stale.yaml"
     flipped = copy.deepcopy(cfg)
@@ -844,15 +874,13 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
         candidate_bank.load_coarse_checkpoints(flipped, data, ["train"])
     with pytest.raises(ValueError, match="evidence cache provenance differs"):
         main(["build-evidence", "--config", str(stale), "--part", "candidate-bank"])
+    from rcr.whoweave.evidence.condition_sentences import load_sentences
     from rcr.whoweave.fitted import load_phase
 
-    torch.testing.assert_close(
-        torch.load(ev["condition_views_path"], weights_only=False)[
-            "token_ownership_weights"
-        ],
-        load_phase(cfg, "ownership")["values"]["weights"],
-        rtol=0,
-        atol=0,
+    vectors, _ = load_sentences(cfg)
+    assert vectors.ndim == 2 and vectors.shape[1] == 768
+    assert load_phase(cfg, "scene-basis")["details"]["source_rows"]["text"] == 3 * len(
+        data.splits["train"]
     )
     assert not torch.load(scene_path, weights_only=False)["available"][missing]
     stored = torch.load(
@@ -883,8 +911,8 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     for source in Path(ev["candidate_bank_dir"]).glob("*.pt"):
         shutil.copyfile(source, reference / source.name)
     for key in (
-        "condition_views_path",
-        "condition_view_index_path",
+        "condition_sentences_path",
+        "condition_sentence_index_path",
         "scene_tokens_path",
         "detection_patch_boxes_path",
     ):
@@ -896,8 +924,8 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
             **{
                 f"evidence.{key}": str(tmp_path / "replay" / Path(ev[key]).name)
                 for key in (
-                    "condition_views_path",
-                    "condition_view_index_path",
+                    "condition_sentences_path",
+                    "condition_sentence_index_path",
                     "scene_tokens_path",
                     "detection_patch_boxes_path",
                 )
@@ -916,7 +944,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
         ]
     )
     assert check["candidate-bank"]["runs"]["0/train"]["top_k"]["exact"]
-    assert min(check["condition-views"]["cosine_min"]) > 0.99999
+    assert check["condition-sentences"]["cosine_min"] > 0.99999
     assert check["scene-tokens"]["z_max_abs"] == 0
     main(
         [
@@ -926,11 +954,11 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
             "--split",
             "val",
             "--part",
-            "condition-views",
+            "condition-sentences",
         ]
     )
     assert len(
-        json.loads(Path(ev["condition_view_index_path"]).read_text())[
+        json.loads(Path(ev["condition_sentence_index_path"]).read_text())[
             "sample_to_encoding_row"
         ]
     ) == len(data.splits["train"]) + len(data.splits["val"])
@@ -966,6 +994,10 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     )
 
 
+def test_archived_sentence_golden(config):
+    _assert_golden(config, sentence=True)
+
+
 def test_main_model_bit_exact_golden(config):
     _assert_golden(config)
 
@@ -981,7 +1013,11 @@ def test_candidate_banks_extend_with_canonical_checkpoint_binding(
     ev["coarse_checkpoint_template"] = str(checkpoint)
     ev["candidate_bank_dir"] = str(tmp_path / "candidate-banks")
     ev["crop_vectors_path"] = str(tmp_path / "crop-vectors.pt")
-    ev["candidate_bank"].update(top_k=3, train_gallery_partitions=1)
+    ev["candidate_bank"].update(train_gallery_partitions=1)
+    with pytest.raises(ValueError, match="Top-K differs"):
+        wrong = copy.deepcopy(cfg)
+        wrong["evidence"]["candidate_bank"]["top_k"] += 1
+        build_candidate_banks(wrong, data, ["train"], "cpu")
     build_candidate_banks(cfg, data, ["train"], "cpu")
     path = Path(ev["candidate_bank_dir"]) / "candidate-bank-seed-0.pt"
     before = torch.load(path, weights_only=True)
@@ -1068,13 +1104,13 @@ def test_train_only_bank_and_label_loading(config, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "source", ["condition_views_path", "bank", "checkpoint", "bank_checkpoint"]
+    "source", ["condition_sentences_path", "bank", "checkpoint", "bank_checkpoint"]
 )
 def test_stage2_refuses_mismatched_membership_and_coarse_sha(config, source):
     """No stale frozen evidence can bypass the shared membership/checkpoint binding."""
     ev = config["evidence"]
-    if source == "condition_views_path":
-        path = Path(ev["condition_view_index_path"])
+    if source == "condition_sentences_path":
+        path = Path(ev["condition_sentence_index_path"])
         index = json.loads(path.read_text())
         index["membership_sha256"] = "different"
         path.write_text(json.dumps(index))
@@ -1113,15 +1149,15 @@ def test_test_flags_cannot_bypass_driver_gate(config, monkeypatch):
         evaluate_reranker(config, "test")
     with pytest.raises(PermissionError, match="ALLOW_TEST=1 bash"):
         evaluate_run({**config, "split": "test"})
-    from rcr.whoweave.evidence import candidate_bank, condition_views
+    from rcr.whoweave.evidence import candidate_bank, condition_sentences
 
-    for build_condition_views in (
+    for build_condition_sentences in (
         candidate_bank.build_candidate_banks,
-        condition_views.build_condition_views,
+        condition_sentences.build_condition_sentences,
         scene_tokens.build_scene_token_cache,
     ):
         with pytest.raises(PermissionError, match="ALLOW_TEST=1 bash"):
-            build_condition_views(config, None, ["test"], "cpu")
+            build_condition_sentences(config, None, ["test"], "cpu")
     with pytest.raises(PermissionError, match="ALLOW_TEST=1 bash"):
         scene_inputs.candidate_inventory(config, ["test"])
 
@@ -1130,12 +1166,12 @@ def test_views_record_shared_membership_sha_and_refuse_stale_retained_rows(
     cached_workflow, tmp_path, monkeypatch
 ):
     from rcr.common.data import load_rcr_data
-    from rcr.whoweave.evidence import condition_views
+    from rcr.whoweave.evidence import condition_sentences
 
     cfg = cached_workflow
     ev = cfg["evidence"]
-    ev["condition_views_path"] = str(tmp_path / "subject-condition_views.pt")
-    ev["condition_view_index_path"] = str(tmp_path / "subject-index.json")
+    ev["condition_sentences_path"] = str(tmp_path / "subject-condition_sentences.pt")
+    ev["condition_sentence_index_path"] = str(tmp_path / "subject-index.json")
     data = load_rcr_data(cfg["data"]["final_dir"])
 
     def tokenizer(texts, **kwargs):
@@ -1146,7 +1182,7 @@ def test_views_record_shared_membership_sha_and_refuse_stale_retained_rows(
 
     tokenizer.eos_token_id = 1
     monkeypatch.setattr(
-        condition_views,
+        condition_sentences,
         "load_condition_text_encoder",
         lambda *args: (
             tokenizer,
@@ -1156,17 +1192,21 @@ def test_views_record_shared_membership_sha_and_refuse_stale_retained_rows(
     from conftest import synthetic_fitted_phases
 
     synthetic_fitted_phases(cfg)
-    condition_views.build_condition_views(cfg, data, ["train"], torch.device("cpu"))
-    index = json.loads(Path(ev["condition_view_index_path"]).read_text())
+    condition_sentences.build_condition_sentences(
+        cfg, data, ["train"], torch.device("cpu")
+    )
+    index = json.loads(Path(ev["condition_sentence_index_path"]).read_text())
     assert index["membership_sha256"] == sha256_file(
         cfg["grounding"]["predictions_path"]
     )
-    previous = Path(ev["condition_views_path"]).read_bytes()
+    previous = Path(ev["condition_sentences_path"]).read_bytes()
     index["membership_sha256"] = "different"
-    Path(ev["condition_view_index_path"]).write_text(json.dumps(index))
+    Path(ev["condition_sentence_index_path"]).write_text(json.dumps(index))
     with pytest.raises(ValueError, match="evidence membership SHA differs"):
-        condition_views.build_condition_views(cfg, data, ["val"], torch.device("cpu"))
-    assert Path(ev["condition_views_path"]).read_bytes() == previous
+        condition_sentences.build_condition_sentences(
+            cfg, data, ["val"], torch.device("cpu")
+        )
+    assert Path(ev["condition_sentences_path"]).read_bytes() == previous
 
 
 def test_test_banks_require_coarse_val_selection(saved_pipeline, monkeypatch):
@@ -1199,8 +1239,8 @@ def test_provenance_allows_split_extension_and_storage_reordering(config):
 
     original = evidence_fingerprint(config)
     ev = config["evidence"]
-    views = torch.load(ev["condition_views_path"], weights_only=True)
-    index = json.loads(Path(ev["condition_view_index_path"]).read_text())
+    views = torch.load(ev["condition_sentences_path"], weights_only=True)
+    index = json.loads(Path(ev["condition_sentence_index_path"]).read_text())
     n = len(views["vectors"])
     views["vectors"] = torch.cat(
         (torch.ones_like(views["vectors"][:1]), views["vectors"].flip(0))
@@ -1210,8 +1250,8 @@ def test_provenance_allows_split_extension_and_storage_reordering(config):
     } | {
         "new-test-query": 0,
     }
-    torch.save(views, ev["condition_views_path"])
-    Path(ev["condition_view_index_path"]).write_text(json.dumps(index))
+    torch.save(views, ev["condition_sentences_path"])
+    Path(ev["condition_sentence_index_path"]).write_text(json.dumps(index))
     patches = torch.load(ev["scene_tokens_path"], weights_only=True)
     n = len(patches["coordinates"])
     patches["coordinates"] = torch.cat(
@@ -1225,7 +1265,7 @@ def test_provenance_allows_split_extension_and_storage_reordering(config):
         test = torch.load(
             root / f"candidate-bank-seed-{seed}-test.pt", weights_only=True
         )
-        test["correspondence_base_scores"] += 10
+        test["image_features"][..., 0] += 10
         torch.save(test, root / f"candidate-bank-seed-{seed}-test.pt")
     assert evidence_fingerprint(config) == original
 
@@ -1235,7 +1275,7 @@ def test_provenance_allows_split_extension_and_storage_reordering(config):
     (
         "bank",
         "crop_vectors_path",
-        "condition_views_path",
+        "condition_sentences_path",
         "scene_tokens_path",
         "detection_patch_boxes_path",
         "identity_projections",
@@ -1252,16 +1292,16 @@ def test_provenance_rejects_same_size_content_changes(config, source):
     path = {
         "bank": root / "candidate-bank-seed-0-train.pt",
         "crop_vectors_path": Path(ev["crop_vectors_path"]),
-        "condition_views_path": Path(ev["condition_views_path"]),
+        "condition_sentences_path": Path(ev["condition_sentences_path"]),
         "scene_tokens_path": Path(ev["scene_tokens_path"]),
         "detection_patch_boxes_path": Path(ev["detection_patch_boxes_path"]),
         "identity_projections": root / "coarse-0" / "best.pt",
     }[source]
     data = torch.load(path, weights_only=True)
     key = {
-        "bank": "correspondence_base_scores",
+        "bank": "image_features",
         "crop_vectors_path": "body",
-        "condition_views_path": "vectors",
+        "condition_sentences_path": "vectors",
         "scene_tokens_path": "coordinates",
         "detection_patch_boxes_path": "detection_patch_boxes",
     }.get(source)
@@ -1270,7 +1310,7 @@ def test_provenance_rejects_same_size_content_changes(config, source):
         if source == "identity_projections"
         else data[key]
     )
-    if source == "condition_views_path":
+    if source == "condition_sentences_path":
         row = tensor[0]  # first TRAIN query's view
     else:
         row = tensor
@@ -1333,6 +1373,8 @@ def test_checkpoint_without_content_provenance_is_refused(config, tmp_path):
     torch.save(
         {
             "format": CHECKPOINT_FORMAT,
+            "scorer_schema": scorer_schema(config),
+            "model_state_dict": build_reranker(config).state_dict(),
             "seed": 0,
             "ablation": None,
             "config": config,
@@ -1359,7 +1401,7 @@ def test_complete_gallery_metric_guards(config, defect):
     from rcr.whoweave.rerank.metrics import per_query_gallery_metrics
 
     run = load_reranker_evidence(config, ("val",), "cpu").banks["val"][0]
-    assert set(per_query_gallery_metrics(run, run["correspondence_base_scores"])) == {
+    assert set(per_query_gallery_metrics(run, run["image_features"][..., 0])) == {
         "full_ap",
         "id_filtered_full_ap",
         "full_r1",
@@ -1378,7 +1420,7 @@ def test_complete_gallery_metric_guards(config, defect):
     else:
         run["sample_ids"][1] = run["sample_ids"][0]
     with pytest.raises(ValueError):
-        per_query_gallery_metrics(run, run["correspondence_base_scores"])
+        per_query_gallery_metrics(run, run["image_features"][..., 0])
 
 
 def test_metrics_match_canonical_ap(config):
@@ -1386,10 +1428,8 @@ def test_metrics_match_canonical_ap(config):
     from rcr.whoweave.rerank.metrics import per_query_gallery_metrics
 
     run = load_reranker_evidence(config, ("val",), "cpu").banks["val"][0]
-    metrics = per_query_gallery_metrics(run, run["correspondence_base_scores"])
-    order = run["correspondence_base_scores"].argsort(
-        dim=1, descending=True, stable=True
-    )
+    metrics = per_query_gallery_metrics(run, run["image_features"][..., 0])
+    order = run["image_features"][..., 0].argsort(dim=1, descending=True, stable=True)
     full = torch.cat(
         (run["full_positive_mask"].gather(1, order), run["tail_full_positive_mask"]), 1
     )
@@ -1414,7 +1454,6 @@ def test_train_evaluation_refuses_missing_complete_gallery_tail(config):
 
 def test_album_components_and_determinism_are_shared(config):
     from rcr.common import albums
-    from rcr.whoweave.coarse.ranking import retrieval_settings
     from rcr.whoweave.evidence import candidate_bank
     from rcr.whoweave.grounding import train as grounding_train
     from rcr.whoweave.rerank.train import _device
@@ -1433,8 +1472,6 @@ def test_album_components_and_determinism_are_shared(config):
     torch.use_deterministic_algorithms(False)
     assert _device(config) == "cpu"
     assert torch.are_deterministic_algorithms_enabled()
-    with pytest.raises(ValueError, match="unknown retrieval"):
-        retrieval_settings({"coarse_batch_size": 64})
 
 
 @pytest.mark.parametrize("ablation", LEGACY_ABLATIONS)
@@ -1503,6 +1540,12 @@ def patch_config(tmp_path, monkeypatch):
     for seed in (0, 21):
         bank = torch.load(folder / f"candidate-bank-seed-{seed}.pt", weights_only=True)
         for split in ("train", "val", "test"):
+            ids = bank[split]["candidate_image_indices"]
+            bank[split].update(
+                bank_schema=bank_schema(),
+                candidate_detection_counts=torch.zeros_like(ids),
+                image_features=torch.zeros(*ids.shape, 2),
+            )
             _save_evidence(
                 bank[split], folder / f"candidate-bank-seed-{seed}-{split}.pt"
             )
@@ -1887,3 +1930,165 @@ def test_lossless_in_memory_path_unchanged():
         [image], "pt"
     )
     assert torch.equal(actual["pixel_values"], expected["pixel_values"])
+
+
+def test_direct_score_from_gallery_to_loss_and_val(config, monkeypatch):
+    """Exercise actual initial retrieval, bank packing, scoring and stable tail."""
+    from rcr.whoweave.coarse import ranking
+    from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
+    from rcr.whoweave.evidence.candidate_bank import pack_candidate_bank
+    from rcr.whoweave.rerank.evidence import public_evidence, scoring_run
+    from rcr.whoweave.rerank.metrics import listwise_loss, per_query_gallery_metrics
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("reference-candidate assignment called")
+
+    # Trap only the former ranking entry points, never the shared GT/decoder solver.
+    for name in ("assign_targets", "partial_identity_matching", "shortlist_evidence"):
+        monkeypatch.setattr(ranking, name, forbidden, raising=False)
+    ev = load_reranker_evidence(config, ("train", "val"), "cpu")
+    moments = fit_normalization_moments(ev, ev.banks["train"], torch.arange(6), config)
+    assert [tuple(t.shape) for t in moments["image_features"]] == [(2,), (2,)]
+    train = ev.banks["train"][0]["image_features"].flatten(0, 1)
+    torch.testing.assert_close(moments["image_features"][0], train.mean(0))
+    torch.testing.assert_close(moments["image_features"][1], train.std(0))
+    # A real empty image at index 7 and a stable tie among three positive cosines.
+    ev.offsets[-1] = ev.offsets[-2]
+    gallery = ev.image_ids
+    pixels = torch.tensor([[1.0, 0.0]] * 4 + [[-1.0, 0.0]] * 3 + [[1.0, 0.0]])
+    features = torch.tensor([[1.0, 0.0]]).expand(int(ev.offsets[-1]), 2)
+    cache = SimpleNamespace(
+        by_id={g: i for i, g in enumerate(gallery)},
+        counts=ev.offsets.diff(),
+        offsets=ev.offsets,
+        require=lambda *a: None,
+        slots=lambda rows: rows,
+        crop_vectors=lambda slots: (
+            features,
+            features,
+            torch.ones(len(features), dtype=torch.bool),
+        ),
+        global_features=lambda rows: pixels[rows],
+    )
+    sid = "val__q1"
+    sample = dict(
+        sample_id=sid,
+        query_image_id=gallery[0],
+        subjects=[{"subject_id": 1, "gold": [1]}],
+        final_change="then retrieve target images where Subject 1 is smiling",
+    )
+    coarse = SimpleNamespace(
+        identity_weights=(torch.eye(2), torch.eye(2)),
+        scoring={"initial_weights": [0.25, 0.75], "shortlist_size": 4},
+        memberships=ReferenceMembershipPredictions(
+            {sid: dict(member_detection_indices=[[0]], member_probabilities=[[0.8]])},
+            "fixture",
+        ),
+    )
+    out = ranking.retrieve_rankings(
+        [sample],
+        cache,
+        coarse,
+        SimpleNamespace(get=lambda texts: pixels[:1]),
+        "cpu",
+        gallery_ids=gallery,
+    )
+    assert out["rankings"].tolist() == [[1, 2, 3, 7, 4, 5, 6]]
+    assert out["shortlist_indices"].tolist() == [[1, 2, 3, 7]]
+    assert out["reference_membership"].tolist() == [[[1.0, 0.0]]]
+    cosine = pixels[1:, 0]
+    expected = (1 - cosine.mean()) / cosine.std(unbiased=False)
+    torch.testing.assert_close(out["z_caption"], expected.expand(1, 4))
+    row = pack_candidate_bank(out, [sample], cache, width=6)
+    assert row["candidate_detection_counts"].tolist() == [[3, 1, 2, 0]]
+    assert row["image_features"].shape == (1, 4, 2)
+    assert torch.equal(
+        row["image_features"][..., 0], expected.half().float().expand(1, 4)
+    )
+    assert torch.equal(
+        row["image_features"][..., 1], torch.tensor([[3.0, 1.0, 2.0, 0.0]]).log1p()
+    )
+    row.update(
+        bank_schema=bank_schema(),
+        sample_ids=[sid],
+        split="val",
+        reference_image_indices=torch.tensor([0]),
+        gallery_image_indices=torch.arange(8),
+        tail_image_indices=out["rankings"][:, 4:],
+        full_positive_mask=torch.tensor([[False, True, False, False]]),
+        id_positive_mask=torch.tensor([[False, True, True, False]]),
+        tail_full_positive_mask=torch.tensor([[False, True, False]]),
+        tail_id_positive_mask=torch.tensor([[False, True, False]]),
+        num_full_positives=torch.tensor([2.0]),
+    )
+    run = ev._pack(row, ev.banks["val"][0]["identity_vectors"])
+    assert not any(
+        k.startswith(("correspondence_", "assigned_", "subject_coverage"))
+        for bundle in (out, row, run)
+        for k in bundle
+    )
+    model = build_reranker(config)
+    assert model.residual_fusion.hidden_layers[0].in_features == 18
+    with torch.no_grad():
+        model.residual_fusion.output_layer.bias.fill_(2.75)
+    scores = model(public_evidence(ev), scoring_run(run), torch.tensor([0]), moments)
+    assert torch.equal(scores, torch.full((1, 4), 2.75))
+    loss = listwise_loss(scores, run["full_positive_mask"])
+    assert loss.item() == pytest.approx(np.log(4))
+    loss.backward()
+    assert model.residual_fusion.output_layer.weight.grad is not None
+    val = score_shortlist(ev, model.eval(), moments, run, 1)
+    assert torch.equal(val, scores)
+    metrics = per_query_gallery_metrics(run, val, diagnostics=True)
+    assert metrics["candidate_recall"][0] == 0.5
+    assert metrics["full_ap"][0] == pytest.approx((1 / 2 + 2 / 6) / 2)
+
+
+def test_two_column_contract_rejects_stale_artifacts(config, tmp_path):
+    from rcr.whoweave.evidence import load_candidate_bank_split, validate_bank_features
+    from rcr.whoweave.fitted import validate_image_moments
+    from rcr.whoweave.rerank.evaluate import _load_model
+    from rcr.whoweave.rerank.train import CHECKPOINT_FORMAT
+
+    raw = load_candidate_bank_split(config, 0, "train")
+    assert raw["bank_schema"]["image_feature_names"] == ["z_caption", "log1p(n)"]
+    for invalid in (
+        {"bank_schema": {}},
+        {"image_features": torch.ones(6, 4, 5)},
+        {
+            "bank_schema": {
+                **bank_schema(),
+                "image_feature_names": ["log1p(n)", "z_caption"],
+            }
+        },
+    ):
+        with pytest.raises(ValueError, match="two-column"):
+            validate_bank_features({**raw, **invalid})
+    with pytest.raises(ValueError, match="two finite TRAIN"):
+        validate_image_moments({"image_features": (torch.zeros(5), torch.ones(5))})
+    path = tmp_path / "wrong-architecture.pt"
+    torch.save(
+        {
+            "format": CHECKPOINT_FORMAT,
+            "scorer_schema": {**scorer_schema(config), "architecture": "per-subject"},
+            "model_state_dict": {
+                "residual_fusion.hidden_layers.0.weight": torch.empty(32, 18)
+            },
+        },
+        path,
+    )
+    with pytest.raises(ValueError, match="shared sentence"):
+        _load_model(path, config, None)
+    path = tmp_path / "five.pt"
+    torch.save(
+        {
+            "format": CHECKPOINT_FORMAT,
+            "scorer_schema": scorer_schema(config),
+            "model_state_dict": {
+                "residual_fusion.hidden_layers.0.weight": torch.empty(32, 21)
+            },
+        },
+        path,
+    )
+    with pytest.raises(ValueError, match="two image inputs"):
+        _load_model(path, config, None)

@@ -1,6 +1,4 @@
-"""Stage 1: rank complete galleries with frozen identity correspondence +
-base checkpoints.
-"""
+"""Rank complete galleries by the selected identity and caption scoring rule."""
 
 from __future__ import annotations
 
@@ -34,7 +32,7 @@ from rcr.evaluation.provenance import retrieval_metadata
 from rcr.whoweave.coarse.contracts import SCORING_KEYS
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.coarse.model import CoarseRetrievalModel
-from rcr.whoweave.coarse.ranking import retrieval_settings, retrieve_rankings
+from rcr.whoweave.coarse.ranking import retrieve_rankings
 from rcr.whoweave.features.build import cache_paths
 from rcr.whoweave.features.encoders import (
     PooledTextCache,
@@ -73,6 +71,10 @@ def check_checkpoint_inputs(
         or cfg["detector"] != cache.detections.detector
     ):
         raise ValueError("checkpoint detector provenance differs from the caches")
+    if checkpoint["scoring"] != cfg["coarse"]["scoring"]:
+        raise ValueError(
+            "configured S_init weights or shortlist size differ from selection"
+        )
     if checkpoint["contracts"] != contracts_record():
         raise ValueError("checkpoint feature contracts differ from this source")
     if cache.encoder != image_encoder_record(cfg):
@@ -143,7 +145,6 @@ def retrieve(cfg: dict) -> dict:
     else:
         prompts = PooledTextCache(data_cfg["pooled_text_cache"])
     check_checkpoint_inputs(checkpoint, cfg, cache, prompts)
-    settings = retrieval_settings(cfg["coarse"]["retrieve"])
     output = retrieve_rankings(
         samples,
         cache,
@@ -151,8 +152,6 @@ def retrieve(cfg: dict) -> dict:
         prompts,
         device,
         gallery_ids=split_image_ids(data, split),
-        description=split,
-        settings=settings,
     )
     if split == "test":
         data = load_rcr_data(

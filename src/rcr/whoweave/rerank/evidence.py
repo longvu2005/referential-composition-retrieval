@@ -1,4 +1,4 @@
-"""Load frozen crops, Subject views and patches into packed coarse Top-K person
+"""Load frozen crops, shared sentences and patches into packed coarse Top-K person
 tables."""
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ from rcr.common.protocol import active_seeds
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.evidence import (
     load_candidate_bank_split,
-    load_condition_index,
     load_crop_vectors,
     load_evidence_artifact,
+    validate_bank_features,
     validate_splits,
 )
 
@@ -27,19 +27,19 @@ def _load(path, **options):
     return torch.load(str(path), map_location="cpu", weights_only=False, **options)
 
 
-def validate_condition_view_rows(views: Tensor, rows: Tensor) -> None:
+def validate_condition_sentence_rows(views: Tensor, rows: Tensor) -> None:
     """Reject malformed caches/indices without allocating query view copies."""
-    if views.ndim != 3 or views.shape[1:] != (3, 768):
-        raise ValueError("corrupt condition view cache: expected [Q, 3, 768]")
+    if views.ndim != 2 or views.shape[1] != 768:
+        raise ValueError("corrupt condition sentence cache: expected [Q, 768]")
     if rows.dtype not in (torch.int32, torch.int64):
-        raise ValueError("corrupt condition view index: expected integer rows")
+        raise ValueError("corrupt condition sentence index: expected integer rows")
     if ((rows < -1) | (rows >= len(views))).any():
-        raise ValueError("corrupt condition view index: row outside cache")
+        raise ValueError("corrupt condition sentence index: row outside cache")
 
 
-def gather_condition_views(views: Tensor, rows: Tensor) -> Tensor:
-    """Read query-local views; only -1 denotes an absent public text encoding."""
-    validate_condition_view_rows(views, rows)
+def gather_condition_sentences(views: Tensor, rows: Tensor) -> Tensor:
+    """Read query-local sentences; only -1 denotes an absent public text encoding."""
+    validate_condition_sentence_rows(views, rows)
     valid = rows >= 0
     if valid.all():
         return views[rows]
@@ -66,6 +66,7 @@ class SceneTokenCache:
         self, path, geometry_path, det_image, grid, device, dtype=torch.float16
     ):
         stored = load_evidence_artifact(path)
+        self.seed = stored.get("seed")
         z16, self.image_to_row, self.basis = (
             stored["coordinates"],
             stored["image_to_row"].to(device),
@@ -128,14 +129,12 @@ class RerankerEvidence:
     """Frozen inputs and packed Top-K evidence per coarse seed and split."""
 
     def __init__(self, cfg: dict, splits, device: str):
-        from rcr.whoweave.fitted import load_phase, verify_evidence_phases
+        from rcr.whoweave.fitted import verify_evidence_phases
 
         splits = validate_splits(cfg, splits)
-        verify_evidence_phases(cfg)
-        self.scene_logit_scale = load_phase(cfg, "pretrained")["values"][
-            "scene_logit_scale"
-        ]
-        splits = validate_splits(cfg, splits)
+        phases = verify_evidence_phases(cfg)
+        self.scene_logit_scale = phases["pretrained"]["values"]["scene_logit_scale"]
+        self.fitted_basis = phases["scene-basis"]["values"]["basis"]
         if splits == ["test"]:
             from rcr.whoweave.features.test_inputs import (
                 test_input_config,
@@ -173,25 +172,15 @@ class RerankerEvidence:
         )
 
         self.pipeline_seed = active_seeds(cfg)[0]
-        self.condition_views = self.load_views(ev).to(device)
-        self.condition_view_index = load_condition_index(
-            ev["condition_view_index_path"]
-        )
-        memberships.check_evidence(self.condition_view_index, "Subject views index")
-        self.condition_view_index = self.condition_view_index["sample_to_encoding_row"]
-        if any(type(row) is not int for row in self.condition_view_index.values()):
-            raise ValueError("corrupt condition view index: expected integer rows")
-        validate_condition_view_rows(
-            self.condition_views,
-            torch.tensor(
-                list(self.condition_view_index.values()),
-                dtype=torch.long,
-                device=device,
-            ),
-        )
+        from rcr.whoweave.evidence.condition_sentences import load_sentences
+
+        vectors, index = load_sentences(cfg)
+        memberships.check_evidence(index, "condition sentence index")
+        self.condition_sentences = F.normalize(vectors.float(), dim=-1).to(device)
+        self.condition_sentence_index = index["sample_to_encoding_row"]
         self.load_context(cfg, det_image)
 
-        self.banks = {split: [] for split in splits}
+        self.banks: dict[str, list[dict]] = {split: [] for split in splits}
         for seed in active_seeds(cfg):
             checkpoint_path = str(cfg["evidence"]["coarse_checkpoint_template"]).format(
                 seed=seed
@@ -219,22 +208,9 @@ class RerankerEvidence:
                     )
                 self.banks[split].append(self._pack(raw, ident))
 
-    def load_views(self, ev: dict) -> Tensor:
-        """Subject views and sentence; subclasses can replace the view table."""
-        views = load_evidence_artifact(ev["condition_views_path"])["vectors"].float()
-        validate_condition_view_rows(views, torch.empty(0, dtype=torch.long))
-        if not torch.isfinite(views).all():
-            raise ValueError("corrupt condition view cache: non-finite vectors")
-        return F.normalize(views, dim=-1)
-
     def load_context(self, cfg: dict, det_image: Tensor) -> None:
         """Load APSI patches and geometry; alternative contexts replace this hook."""
         ev = cfg["evidence"]
-        if (
-            load_evidence_artifact(ev["scene_tokens_path"]).get("seed")
-            != self.pipeline_seed
-        ):
-            raise ValueError("reranker scene basis seed differs")
         self.scene_tokens = SceneTokenCache(
             ev["scene_tokens_path"],
             ev["detection_patch_boxes_path"],
@@ -243,6 +219,10 @@ class RerankerEvidence:
             self.device,
             dtype=self.dtype,
         )
+        if self.scene_tokens.seed != self.pipeline_seed:
+            raise ValueError("reranker scene basis seed differs")
+        if not torch.equal(self.scene_tokens.basis.cpu(), self.fitted_basis):
+            raise ValueError("scene projection differs from fitted TRAIN basis")
         if len(self.scene_tokens.image_to_row) != len(self.image_ids):
             raise ValueError(
                 "patch cache gallery length differs from the evidence bank"
@@ -275,32 +255,32 @@ class RerankerEvidence:
         ):
             if key in raw:
                 run[key] = raw[key]
-        run["correspondence_base_scores"] = (
-            raw["correspondence_base_scores"].float().to(device)
-        )
-        run["candidate_image_indices"] = (
-            raw["candidate_image_indices"].long().to(device)
-        )
+        validate_bank_features(raw)
+        ids = raw["candidate_image_indices"].long()
+        run["candidate_image_indices"] = ids.to(device)
         count = raw["candidate_detection_counts"].long()
-        run["image_features"] = torch.cat(
-            (
-                raw["correspondence_components"].float(),
-                count.float().log1p()[..., None],
-            ),
-            -1,
-        ).to(device)
+        offsets = self.offsets.cpu()
+        if (
+            (ids < 0).any()
+            or (ids >= len(offsets) - 1).any()
+            or not torch.equal(count, offsets.diff()[ids])
+        ):
+            raise ValueError("candidate counts must match valid gallery detections")
+        run["image_features"] = raw["image_features"].to(device)
         for key in ("full_positive_mask", "id_positive_mask", "num_full_positives"):
             if key in raw:
                 run[key] = raw[key].to(device)
         for key in ("tail_full_positive_mask", "tail_id_positive_mask"):
             if key in raw:
                 run[key] = raw[key]
-        run["condition_view_rows"] = torch.tensor(
-            [self.condition_view_index.get(s, -1) for s in run["sample_ids"]],
+        run["condition_sentence_rows"] = torch.tensor(
+            [self.condition_sentence_index.get(s, -1) for s in run["sample_ids"]],
             device=device,
             dtype=torch.long,
         )
-        validate_condition_view_rows(self.condition_views, run["condition_view_rows"])
+        validate_condition_sentence_rows(
+            self.condition_sentences, run["condition_sentence_rows"]
+        )
         refs = raw[
             "reference_detection_rows"
         ].long()  # every grounded reference person (no cap)
@@ -311,12 +291,14 @@ class RerankerEvidence:
             .to(device)
             .masked_fill(run["reference_detection_rows"] < 0, -1)
         )
-        # New banks record public S, including empty predicted roles. The fallback
-        # is solely for legacy synthetic regression fixtures.
-        inferred = 1 + (run["reference_subject_indices"] == 1).any(1).long()
-        run["public_subject_counts"] = (
-            raw.get("public_subject_counts", inferred).long().to(device)
-        )
+        counts = raw.get("public_subject_counts")
+        if (
+            not isinstance(counts, torch.Tensor)
+            or counts.shape != (len(ids),)
+            or not ((counts == 1) | (counts == 2)).all()
+        ):
+            raise ValueError("expected one or two public Subjects per query")
+        run["public_subject_counts"] = counts.long().to(device)
         run["has_two_subjects"] = run["public_subject_counts"] == 2
         run["candidate_keys"] = [
             (sid, self.image_ids[i])
@@ -332,12 +314,8 @@ class RerankerEvidence:
         )  # (q * m + c) of each candidate person
         start = torch.cumsum(flat, 0) - flat
         position = torch.arange(len(seg)) - start[seg]
-        offsets = self.offsets.cpu()
         run["candidate_detection_rows"] = (
-            offsets[raw["candidate_image_indices"].long().flatten()][seg]
-            .add(position)
-            .int()
-            .to(device)
+            offsets[ids.flatten()][seg].add(position).int().to(device)
         )
         run["candidate_segments"] = seg.int().to(device)
         run["within_candidate_position"] = position.short().to(device)
@@ -355,10 +333,9 @@ SCORING_FIELDS = frozenset(
         "gallery_image_indices",
         "reference_image_indices",
         "tail_image_indices",
-        "correspondence_base_scores",
         "candidate_image_indices",
         "image_features",
-        "condition_view_rows",
+        "condition_sentence_rows",
         "reference_detection_rows",
         "reference_subject_indices",
         "has_two_subjects",
@@ -426,7 +403,7 @@ def public_evidence(ev):
         "body",
         "head",
         "head_valid",
-        "condition_views",
+        "condition_sentences",
         "scene_tokens",
         "image_vectors",
         "scene_logit_scale",

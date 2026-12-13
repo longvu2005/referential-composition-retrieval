@@ -1,4 +1,4 @@
-"""Fit identity correspondence on TRAIN; select by VAL recall, base mAP, epoch."""
+"""Fit identity projections on TRAIN; select by VAL recall then earliest epoch."""
 
 from __future__ import annotations
 
@@ -44,7 +44,6 @@ from rcr.whoweave.coarse.membership import (
     load_reference_membership,
 )
 from rcr.whoweave.coarse.model import build_checkpoint
-from rcr.whoweave.coarse.ranking import retrieval_settings
 from rcr.whoweave.coarse.selection import ensure_selection, validate_candidate
 from rcr.whoweave.coarse.supervision import TrainIdentityLabels, identity_codes
 from rcr.whoweave.coarse.training_run import (
@@ -70,7 +69,6 @@ def _training_config(cfg):
         {k: v for k, v in training_operation_settings(cfg).items() if k != "wandb"}
     )
     cfg["wandb"] = training_operation_settings(cfg)["wandb"]
-    cfg["coarse"]["retrieve"] = retrieval_settings(cfg["coarse"]["retrieve"])
     name = "best.pt" if cfg["coarse"]["validation"]["enabled"] else "last.pt"
     cfg["coarse"]["checkpoint"] = str(Path(cfg["coarse"]["output_dir"]) / name)
     cfg["split"] = "val"
@@ -169,7 +167,6 @@ def _train(cfg, output, resume):
         "supervision": labels.key,
         "runtime": numerical_runtime(device),
         "scoring": scoring_values(cfg["coarse"]["scoring"]),
-        "retrieval": cfg["coarse"]["retrieve"],
         "evaluation": cfg["coarse"]["validation"],
     }
 

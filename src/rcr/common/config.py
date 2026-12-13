@@ -83,7 +83,7 @@ def _expand(cfg):
     ]
     arch = cfg["architecture"]
     cfg["grounding"]["token_length"] = arch["token_length"]
-    cfg["evidence"]["condition_views"]["token_length"] = arch["token_length"]
+    cfg["evidence"]["condition_sentences"]["token_length"] = arch["token_length"]
     cfg["evidence"]["scene_tokens"]["basis_rank"] = arch["scene_basis_rank"]
     cfg["rerank"]["model"]["apsi"]["basis_rank"] = arch["scene_basis_rank"]
     # Patch geometry is a pinned contract, verified against model files.
@@ -105,17 +105,12 @@ def _expand(cfg):
 
 def _reject_retired(cfg):
     coarse = cfg.get("coarse", {})
-    if "query_batch_size" in coarse.get("retrieve", {}):
-        raise ValueError(
-            "coarse.retrieve.query_batch_size was never implemented; delete the "
-            "unused key. candidate_batch_size still controls candidate chunks"
-        )
     retired = set(coarse.get("scoring", {})) & {"confidence_weight", "context_weight"}
     if "calibration" in coarse.get("train", {}) or retired:
         raise ValueError(
             "BHC was removed: delete coarse.train.calibration and "
             "coarse.scoring.{confidence_weight,context_weight}; migrate to "
-            "whoweave-config-4 and rebuild the seed chain in a new output root"
+            "whoweave-config-5 and rebuild the seed chain in a new output root"
         )
     if "normalization_query_limit" in cfg.get("rerank", {}).get("train", {}):
         raise ValueError(
@@ -127,9 +122,9 @@ def _reject_retired(cfg):
 def load_config(path: str | Path, runtime_path: str | Path | None = None) -> dict:
     cfg = _read(path)
     _reject_retired(cfg)
-    if cfg.get("schema") != "whoweave-config-4":
+    if cfg.get("schema") != "whoweave-config-5":
         raise ValueError(
-            f"{path}: unsupported configuration schema; migrate to whoweave-config-4, "
+            f"{path}: unsupported configuration schema; migrate to whoweave-config-5, "
             "remove BHC/calibration and normalization_query_limit, "
             "and rebuild with the current code in a new output root"
         )
@@ -241,7 +236,7 @@ def override_config(cfg: dict, overrides: dict) -> dict:
     if "architecture.token_length" in overrides:
         length = cfg["architecture"]["token_length"]
         cfg["grounding"]["token_length"] = length
-        cfg["evidence"]["condition_views"]["token_length"] = length
+        cfg["evidence"]["condition_sentences"]["token_length"] = length
     if "architecture.scene_basis_rank" in overrides:
         rank = cfg["architecture"]["scene_basis_rank"]
         cfg["evidence"]["scene_tokens"]["basis_rank"] = rank
@@ -294,7 +289,7 @@ def validate_config(cfg, *, execution=False):
             raise ValueError(f"{stage} selection must match the locked protocol")
     if cfg["coarse"]["validation"] != {
         "enabled": True,
-        "selection": ["candidate_recall_500", "full_map", "earliest_epoch"],
+        "selection": ["candidate_recall", "earliest_epoch"],
     }:
         raise ValueError("coarse selection must match the locked protocol")
     identity_training_settings(cfg["coarse"]["train"]["identity"])
@@ -322,13 +317,15 @@ def validate_config(cfg, *, execution=False):
         raise ValueError("scene geometry/basis dimensions contradict APSI")
     if (
         cfg["grounding"]["token_length"] != cfg["architecture"]["token_length"]
-        or cfg["evidence"]["condition_views"]["token_length"]
+        or cfg["evidence"]["condition_sentences"]["token_length"]
         != cfg["architecture"]["token_length"]
         or scene["basis_rank"] != cfg["architecture"]["scene_basis_rank"]
     ):
         raise ValueError("shared architecture dimensions must have one source")
-    if scene["basis_source"] not in ("joint", "patch", "text"):
-        raise ValueError("unknown scene basis source")
+    if scene["basis_source"] != "joint":
+        raise ValueError(
+            "scene basis requires joint TRAIN patch, body and sentence Grams"
+        )
     for key in ("allow_test",):
         for settings in (cfg["evidence"], cfg["rerank"]["evaluate"]):
             if type(settings[key]) is not bool:
@@ -354,7 +351,7 @@ def validate_config(cfg, *, execution=False):
             raise ValueError("splits must be nonempty, distinct train/val/test names")
     if cfg["rerank"]["evaluate"]["split"] not in ("val", "test") or set(
         cfg["rerank"]["evaluate"]["diagnostics"]
-    ) - {"reassigned", "view-swap"}:
+    ) - {"reassigned", "membership-swap"}:
         raise ValueError("unknown evaluation split/diagnostic")
 
     def numeric_limits(value, path=()):
@@ -379,10 +376,7 @@ def validate_config(cfg, *, execution=False):
             if "dropout" in key or key == "initial_crop_share":
                 if not 0 <= value < 1:
                     raise ValueError(f"{'.'.join(path)} must be in [0, 1)")
-            elif (
-                key not in ("assignment_threshold", "initial_visibility_bias")
-                and value < 0
-            ):
+            elif key != "initial_visibility_bias" and value < 0:
                 raise ValueError(f"{'.'.join(path)} must be nonnegative")
 
     numeric_limits(scientific_config(cfg))

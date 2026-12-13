@@ -248,39 +248,7 @@ def verify_training_completion(cfg):
     import torch
 
     from rcr.common.protocol import _selection_key, pipeline_seed
-    from rcr.whoweave.fitted import load_phase
 
-    ownership_record = load_phase(cfg, "ownership")
-    ownership = ownership_record["values"]
-    if cfg["ablation"] == "frozen-init-ownership-end-to-end":
-        from rcr.whoweave.evidence.condition_views import initial_ownership_weights
-        from rcr.whoweave.fitted import phase_path
-
-        # This registered arm has no ownership optimizer. A frozen declaration
-        # must match initialization exactly and cannot pretend to complete training.
-        if (
-            ownership_record["details"].get("procedure") != "frozen-initialization"
-            or ownership_record["details"].get("updates") != 0
-            or set(ownership) != {"weights"}
-            or not torch.equal(ownership["weights"], initial_ownership_weights(cfg))
-            or ownership_record["inputs"]
-            != {
-                str(phase_path(cfg, "pretrained")): sha256_file(
-                    phase_path(cfg, "pretrained")
-                )
-            }
-        ):
-            raise ValueError(
-                "frozen-init ownership declaration differs "
-                "from registered initialization"
-            )
-    else:
-        updates = cfg["evidence"]["ownership_fit"]["steps"]
-        if (
-            ownership.get("diagnostics", {}).get("updates") != updates
-            or len(ownership.get("loss", [])) != updates
-        ):
-            raise ValueError("ownership training budget is incomplete")
     seed = pipeline_seed(cfg)
     ground = Path(cfg["grounding"]["predictions_path"]).parent
     coarse = Path(cfg["coarse"]["checkpoint"]).parent
@@ -318,6 +286,8 @@ def verify_training_completion(cfg):
         )
         for folder in folders:
             last = folder / "last.pt"
+            if not last.is_file():
+                raise ValueError(f"{stage}: missing budget completion record {last}")
             completed = torch.load(last, weights_only=False, map_location="cpu")
             if stage == "coarse":
                 state = completed["training_state"]
@@ -358,12 +328,11 @@ def validate_official_schedule(cfg):
         (cfg["grounding"], "validation_epochs", [5, 10, 15]),
         (cfg["coarse"]["train"]["identity"], "epochs", 10),
         (cfg["coarse"]["train"]["identity"], "validation_epochs", [3, 7, 10]),
-        (cfg["evidence"]["ownership_fit"], "steps", 150),
         (cfg["rerank"]["train"], "epochs", 20),
         (cfg["rerank"]["train"], "validation_epochs", [5, 10, 15, 20]),
     )
     if any(settings.get(key) != value for settings, key, value in expected):
         raise ValueError(
             "official schedule requires five folds, 15/10/20 epochs, "
-            "150 ownership updates and the declared VAL checkpoints"
+            "and the declared VAL checkpoints"
         )

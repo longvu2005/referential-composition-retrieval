@@ -14,6 +14,7 @@ from rcr.common.io import atomic_write_text
 from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.provenance import BENCHMARK_FIELDS, PROTOCOL, digest_json
 from rcr.whoweave.coarse.schema import (
+    SCORE_SCHEMA_VERSION,
     SCORING_KEYS,
 )
 
@@ -100,6 +101,8 @@ def load_run(name: str, directory: str | Path, split: str) -> dict:
         raise ReportError(f"{label}: method metadata does not match {name}")
     if config.get("split") != split or run.get("split", split) != split:
         raise ReportError(f"{label}: split metadata does not match requested {split}")
+    if run.get("score_schema_version") != SCORE_SCHEMA_VERSION:
+        raise ReportError(f"{label}: incompatible S_init score schema")
     if run.get("query_subset") is not False:
         raise ReportError(f"{label}: only complete query splits may enter paper tables")
     _hash(run.get("split_sha256"), f"{label}: split_sha256")

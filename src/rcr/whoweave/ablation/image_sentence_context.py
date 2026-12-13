@@ -10,7 +10,7 @@ from torch import Tensor
 from torch.nn import Module
 
 from rcr.whoweave.ablation.without_apsi import CropRerankerEvidence, WithoutApsi
-from rcr.whoweave.rerank.evidence import _load, gather_condition_views
+from rcr.whoweave.rerank.evidence import _load, gather_condition_sentences
 from rcr.whoweave.rerank.model import ResidualFusion
 
 if TYPE_CHECKING:
@@ -42,8 +42,8 @@ class ImageSentenceFusion(ResidualFusion):
         self, z: Tensor, ev: RerankerEvidence, run: dict, pick: Tensor, stats: dict
     ) -> list[Tensor]:
         """Pooled person and image channels consumed by rho."""
-        text = run["condition_view_rows"][pick]
-        sentence = gather_condition_views(ev.condition_views, text)[:, 2].float()
+        text = run["condition_sentence_rows"][pick]
+        sentence = gather_condition_sentences(ev.condition_sentences, text).float()
         raw = torch.einsum(
             "bd,bmd->bm",
             sentence,
@@ -59,5 +59,5 @@ class ImageSentenceContext(WithoutApsi):
     reranker_evidence_class = ImageVectorEvidence
 
     def make_fusion(self, cfg: dict) -> Module:
-        """Construct the residual fusion network rho."""
+        """Construct the direct fusion network rho."""
         return ImageSentenceFusion(cfg)

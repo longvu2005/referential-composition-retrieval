@@ -7,7 +7,9 @@ import shutil
 import numpy as np
 import pytest
 
+from rcr.common.config import load_config
 from rcr.common.protocol import test_gate_record as gate_record
+from rcr.whoweave import scorer_schema
 from rcr.whoweave.rerank.results import (
     aggregate_results,
     fit_seed_directory,
@@ -29,11 +31,11 @@ def _query(seed=0, shift=0.0, split="val"):
         "id_filtered_full_ap": ap + 0.1,
         "id_r1": np.ones(4),
         "full_r1": np.array([0.0, 1.0, 0.0, 1.0]),
-        "base_full_ap": np.full(4, 0.1),
-        "base_id_filtered_full_ap": np.full(4, 0.2),
-        "base_id_r1": np.ones(4),
+        "initial_full_ap": np.full(4, 0.1),
+        "initial_id_filtered_full_ap": np.full(4, 0.2),
+        "initial_id_r1": np.ones(4),
         "reassigned_full_ap": ap - 0.05,
-        "view_swap_full_ap": ap - 0.1,
+        "membership_swap_full_ap": ap - 0.1,
     }
 
 
@@ -42,7 +44,11 @@ def _cohort(root, *, ablation=None, split="val", shift=0.0):
         query = _query(seed, shift, split)
         manifest = {
             "created_at": "2026-12-12T00:00:00+00:00",
-            "format": "whoweave-evaluation-4",
+            "format": "whoweave-evaluation-5",
+            "shortlist_size": 500,
+            "scorer_schema": scorer_schema(
+                {**load_config("configs/whoweave.yaml"), "ablation": ablation}
+            ),
             "config_digest": hashlib.sha256(f"cfg-{ablation}".encode()).hexdigest(),
             "comparison_config_digest": "common-scoring",
             "data_snapshot": {"md5": "md5", "sha256": "data"},
@@ -51,7 +57,7 @@ def _cohort(root, *, ablation=None, split="val", shift=0.0):
             "reranker_checkpoint_sha256": f"rerank-{ablation}-{seed}",
             "evidence_fingerprint": {
                 "candidate_banks": "bank",
-                "condition_views": "views",
+                "condition_sentences": "views",
             },
             "source_digest": "source",
             "gallery_ids_sha256": "c" * 64,
@@ -96,7 +102,7 @@ def test_fit_seed_mean_and_sample_std(tmp_path):
         p.name for p in tmp_path.iterdir()
     }
     assert "Relational Full-mAP" in (tmp_path / "summary.md").read_text()
-    assert any(r["configuration"] == "Correspondence base" for r in summary["rows"])
+    assert any(r["configuration"] == "Initial retrieval" for r in summary["rows"])
 
 
 @pytest.mark.parametrize(
@@ -186,9 +192,9 @@ def test_ablation_requires_main_and_same_evidence(tmp_path):
     _cohort(tmp_path)
     for path in (tmp_path / "ablations").rglob("manifest.json"):
         manifest = json.loads(path.read_text())
-        manifest["evidence_fingerprint"]["condition_views"] = "different"
+        manifest["evidence_fingerprint"]["condition_sentences"] = "different"
         path.write_text(json.dumps(manifest))
-    with pytest.raises(ValueError, match="evidence_fingerprint.condition_views"):
+    with pytest.raises(ValueError, match="evidence_fingerprint.condition_sentences"):
         aggregate_results(tmp_path)
 
 

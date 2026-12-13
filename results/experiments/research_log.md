@@ -3244,3 +3244,302 @@ Tiếp theo: dựng pipeline TEST (người dùng yêu cầu), kiểm tra tươn
 **So VAL APSI-np với `S-rho-raw` (hai lần đọc đã có, không đọc mới, không dùng để chọn):** Full +0,33 [−0,40; 0,81] n.s.; **DUAL +2,35 [0,28; 4,61]** (APSI hơn), **GROUP −1,64 [−3,54; −0,31]** (cảnh mức ảnh hơn), same_id_ap +0,72 [0,19; 1,10], REL +0,26 n.s.
 **Diễn giải (sửa luận điểm §17):** không đủ bằng chứng cho "ngữ cảnh chỉ giúp khi neo vào người". Hai đường ngữ cảnh **bổ sung** nhau theo case: neo người (APSI) giúp DUAL — điều kiện riêng từng vai; cảnh mức ảnh giúp GROUP — điều kiện tập thể. Luận điểm trong bài nên là: *loại điều kiện quyết định đường ngữ cảnh phù hợp*, không phải ưu thế tuyệt đối của neo người.
 Hệ quả: kiến trúc đã khoá (APSI-np) không đổi. Một hướng tự nhiên sau bài (cần người dùng quyết định, phải chạy lại TRAIN + VAL): APSI cộng điểm cảnh mức ảnh trong ρ.
+
+## §18 · WhoWeave — Ablation đầu vào của scorer trên VAL, seed 0 (13/12/2026)
+
+**Câu hỏi.** Khi bỏ phép cộng `S_base`, scorer còn cần những tín hiệu nào trong `d`? Baseline thí nghiệm là `S_final = ρ([z; d])` với `d = [z_id, z_caption, C, z_matched, log(1+n)]`. Mỗi arm chỉ đưa các cột còn lại vào ρ. Bỏ cả `d` cho `ρ(z)`. Hai arm bổ sung dùng `ρ([z; z_caption])` và `ρ([z; z_caption, log(1+n)])`. Cả TRAIN và VAL đều dùng trực tiếp đầu ra của ρ.
+
+**Giao thức.** GPU7, seed 0, 1.799 query VAL. Dùng chung grounder, GT alignment, membership, Hungarian, checkpoint coarse, ID và thứ tự Top-500, tail và evidence của `runs/official/whoweave-v2/seed-0/`. Mỗi reranker học từ đầu với cùng thứ tự batch và khởi tạo tham số chung. Lớp đầu của ρ lấy đúng các cột tương ứng từ ma trận khởi tạo đủ chiều. Fit chuẩn hóa trên TRAIN cho các cột còn lại. Chạy đủ 20 epoch (1.020 bước), chọn giá trị lớn nhất của `(Full + Macro)/2` chưa làm tròn tại epoch 5, 10, 15, 20 và ưu tiên epoch sớm khi hòa.
+
+**Kết quả VAL** theo %, epoch là checkpoint được chọn. Chỉ chạy seed 0 nên không ước lượng được SD giữa các seed.
+
+| Scorer | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R@1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Baseline `ρ([z; d])` | 20 | 71,218 | 64,658 | 74,804 | 62,839 | 59,712 | 61,275 | 86,159 |
+| Bỏ `z_id` | 20 | 71,278 | 64,584 | 74,941 | 62,508 | 59,794 | 61,093 | 86,659 |
+| Bỏ `z_caption` | 15 | 66,655 | 61,283 | 69,574 | 59,804 | 55,663 | 60,091 | 83,880 |
+| Bỏ `C` | 20 | 71,220 | 64,456 | 74,912 | 62,757 | 58,974 | 61,182 | 85,937 |
+| Bỏ `z_matched` | 20 | 71,059 | 64,768 | 74,509 | 62,839 | 60,974 | 60,751 | 86,715 |
+| Bỏ `log(1+n)` | 20 | 70,791 | 64,122 | 74,445 | 60,785 | 59,200 | 62,059 | 85,714 |
+| Bỏ `C` và `z_matched` | 20 | 71,027 | 64,456 | 74,630 | 62,761 | 60,554 | 59,877 | 86,492 |
+| Chỉ giữ `log(1+n)` trong `d` | 20 | 66,590 | 60,457 | 69,911 | 60,413 | 53,805 | 57,699 | 83,880 |
+| Bỏ `d`, chỉ dùng `z` | 15 | 66,770 | 60,729 | 70,064 | 59,730 | 55,840 | 57,280 | 84,491 |
+| Chỉ giữ `z_caption` trong `d` | 10 | 70,638 | 63,689 | 74,461 | 60,574 | 60,167 | 59,555 | 86,326 |
+| Chỉ giữ `z_caption` và `log(1+n)` trong `d` | 20 | 70,920 | 64,368 | 74,515 | 61,983 | 60,441 | 60,535 | 85,937 |
+
+**Δ so với baseline đủ năm cột**, tính bằng điểm phần trăm. Ghép cặp AP theo query trên cùng 80 cụm album, lấy mẫu lại toàn cụm 8.000 lần (seed bootstrap 94). Tính lại trung bình của bốn loại query và Macro trong từng lượt. Cả 8.000 lượt đều đủ bốn loại. CI 95% theo phân vị 2,5% và 97,5% cho từng so sánh, có điều kiện trên seed 0.
+
+| Scorer | ΔFull [CI 95%] | ΔMacro [CI 95%] |
+|---|---:|---:|
+| Bỏ `z_id` | +0,060 [−0,232 đến +0,337] | −0,074 [−0,662 đến +0,308] |
+| Bỏ `z_caption` | −4,563 [−5,903 đến −3,399] | −3,375 [−4,741 đến −2,156] |
+| Bỏ `C` | +0,002 [−0,248 đến +0,241] | −0,202 [−0,628 đến +0,326] |
+| Bỏ `z_matched` | −0,159 [−0,610 đến +0,168] | +0,111 [−0,260 đến +0,717] |
+| Bỏ `log(1+n)` | −0,427 [−0,941 đến −0,100] | −0,535 [−1,626 đến +0,150] |
+| Bỏ `C` và `z_matched` | −0,191 [−0,796 đến +0,144] | −0,202 [−1,546 đến +1,018] |
+| Chỉ giữ `log(1+n)` trong `d` | −4,628 [−5,781 đến −3,628] | −4,201 [−5,979 đến −2,967] |
+| Bỏ `d`, chỉ dùng `z` | −4,449 [−5,640 đến −3,418] | −3,929 [−5,469 đến −3,070] |
+| Chỉ giữ `z_caption` trong `d` | −0,580 [−1,091 đến −0,023] | −0,968 [−2,177 đến +0,168] |
+| Chỉ giữ `z_caption` và `log(1+n)` trong `d` | −0,299 [−0,857 đến +0,029] | −0,289 [−1,262 đến +0,753] |
+
+### Đề xuất trên seed 0
+
+- **Nếu muốn rút gọn còn hai cột, chọn `z_caption` và `log(1+n)` làm ứng viên.** So với chỉ giữ `z_caption`, thêm số người giúp Full tăng 0,282 và Macro tăng 0,679 điểm, trong khi ID-R@1 giảm 0,389 điểm. So với baseline, cả hai CI chứa 0 và vẫn cho phép mức giảm tới 0,857 điểm Full và 1,262 điểm Macro. Chưa thể kết luận ba cột bị bỏ cùng lúc là dư thừa.
+- **Ưu tiên bỏ riêng `z_id` khỏi scorer.** Full tăng 0,060 điểm, Macro giảm 0,074 và ID-R@1 tăng 0,500. Hai CI của ΔFull và ΔMacro đều chứa 0. Đây là ứng viên đơn giản hóa, chưa đủ bằng chứng để khẳng định tương đương.
+- **Giữ `z_caption` và `log(1+n)`.** Bỏ riêng từng cột làm Full giảm lần lượt 4,563 và 0,427 điểm với cả hai CI nằm dưới 0. Chỉ giữ `z_caption` cũng làm Full giảm 0,580 điểm. GROUP giảm 2,265 và REL giảm 1,720 điểm so với baseline trong arm này.
+- **Cân nhắc bỏ riêng `C` hoặc `z_matched` tùy mục tiêu.** Bỏ `C` cho Full gần bằng baseline nhưng DUAL giảm 0,738 điểm. Bỏ `z_matched` cho Macro cao nhất (64,768) và ID-R@1 cao nhất (86,715), với ΔFull −0,159. Bỏ đồng thời cả hai làm REL giảm 1,398 điểm và khoảng bất định của ΔMacro còn rộng. Các phép đo chỉ đánh giá đầu vào scorer, chưa đánh giá việc bỏ Hungarian ở upstream.
+
+**Đối chiếu artifact.** Checkpoint `rerank/main/seed-0.pt` ở epoch 20 đạt Full 70,880 và Macro 64,297. Trên GPU7 chưa có artifact đủ điều kiện ghép cặp cho baseline `ρ([z; d])`, nên vòng này train baseline để lấy AP từng query. Đã kiểm tra hash checkpoint, normalization, thứ tự batch, khởi tạo sau bước fit normalization, membership, candidate bank và tail. Các bảng dùng cùng 1.320 IND, 168 GROUP, 149 DUAL và 162 REL. Chỉ dùng TRAIN và VAL, giữ main chính thức để chờ quyết định.
+
+Artifact trên GPU7 nằm trong `/workspace/whoweave-scorer-val/outputs/seed-0/<arm>/`, gồm checkpoint, lịch sử train, bảng chọn epoch, normalization, `result.json` và `per-query.npz`. File `/workspace/whoweave-scorer-val/seed0-val.csv` lưu số liệu trước khi làm tròn và SHA-256 của từng checkpoint, kết quả từng query và tham số khởi tạo.
+
+## §19 · WhoWeave — Sàng lọc thành phần trên upstream cố định, VAL (13/12/2026)
+
+**Phạm vi SCREEN_FIXED_UPSTREAM.** Codex B, nhánh `research/b-minimal-c3d6979`, snapshot `c3d69790abc58965786bec514bad5a81104906fc`. Khóa thiết kế tại `37d08ef` trước khi chạy arm mới (SHA-256 manifest `a61c2b2ec12d270e2f653eec4fdd2c57035c340d70ce33a6b4b285cab195bb27`). Giữ `ρ([z_person; normalize_TRAIN(z_caption, log1p(n))])`, không cộng điểm base. Candidate, thứ tự, tail, membership và identity giữ nguyên theo seed. Việc chọn coarse lịch sử có dùng base có Hungarian để phá hòa. Seed 0 chọn epoch 10 với CandidateRecall@500 cao nhất duy nhất (98,132%). Cần đối chiếu riêng khi có upstream mới.
+
+**Quy tắc.** Học lại reranker từ đầu, 20 epoch, VAL ở 5/10/15/20, tối đa hóa (Full + Macro)/2 chưa làm tròn, hòa lấy epoch sớm. Giữ nguyên thứ tự batch và lấy cột tương ứng của khởi tạo chung. So sánh theo điểm phần trăm, arm trừ B. Khoảng 95% phân vị từ 8.000 lượt bootstrap ghép cặp theo 80 cụm album (seed 94), tính lại Macro từng lượt. Biên thực dụng cho chiến dịch mới là Full 0,30, Macro 0,50 và DUAL 1,00. Muốn kết luận không thua kém, cả ba cận dưới phải vượt âm của từng biên. Đây không phải chuẩn SIGIR hay biên đặt trước cho §18. REL được báo riêng. Khoảng theo album chỉ có điều kiện trên các lần fit hiện có.
+
+**B, seed 0.** Replay trực tiếp `whoweave-scorer-val/outputs/seed-0/caption-log-count` trên GPU7. SHA-256 checkpoint `de841f7c9b523b8575da084bcb42793d7e12f60ca60a59242bbc06dc2a300815`. Kiểm tra lại fingerprint TRAIN/VAL, thứ tự sampler, lựa chọn checkpoint và moments từ 4.893 query TRAIN. Tất cả vector per-query khớp chính xác với file gốc trên 1.799 query VAL. Epoch 20 đạt Full 70,920%, Macro 64,368%, IND 74,515%, GROUP 61,983%, DUAL 60,441%, REL 60,535%, ID-R@1/5/10 85,937/96,109/97,610%, ID-mAP 33,068% và ID-filtered Full 79,754%. Đây là replay cùng một lần fit. Artifact B tại `/workspace/whoweave-minimal-ablation-b1/runs/whoweave-minimal-ablation-b1/seed-0/B/` trên GPU7.
+
+### Thay view trực tiếp với basis U của B, seed 0
+
+**O-I** giữ nguyên phép tính visibility với tám hệ số bằng 0 và bias 3, thay riêng hai view đủ điều kiện. Sentence, fallback và hàng một Subject giữ nguyên từng giá trị của B. Mã hóa lại sentence trên RTX 4060 lệch tối đa 0,001098 so với cache RTX 3060 nên đã loại bản sentence tính lại trước khi fit. Các view có mask phải mã hóa mới trên RTX 4060, còn khác biệt số học tiềm tàng giữa GPU. O-I dùng cùng U đã fit với learned ownership, do đó kết quả chưa xác nhận việc bỏ fit ownership. **O-S** dùng cùng vector sentence cho hai Subject. Bảng ghi %, Δ và CI 95% theo điểm phần trăm.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 20 | 70.920 | 64.368 | 74.515 | 61.983 | 60.441 | 60.535 | 85.937 | — | — | — | — |
+| O-I | 20 | 71.037 | 64.655 | 74.542 | 62.119 | 61.028 | 60.930 | 86.270 | +0.117 [-0.111, +0.322] | +0.286 [-0.075, +0.590] | +0.587 [-0.044, +1.391] | +0.395 [-0.186, +0.648] |
+| O-S | 20 | 71.067 | 65.013 | 74.398 | 61.969 | 61.862 | 61.822 | 86.659 | +0.147 [-0.192, +0.360] | +0.644 [-0.314, +1.119] | +1.421 [-1.116, +3.470] | +1.287 [-0.861, +2.265] |
+
+Hai arm đều hoàn tất 1.020 bước và chọn epoch 20. **O-I** vượt cả ba ngưỡng cận dưới có điều kiện trên seed 0, là REMOVE-CANDIDATE ở scope trực tiếp. **O-S** có điểm cao hơn về Full, Macro và DUAL so với B, nhưng cận dưới DUAL −1,116 thấp hơn ngưỡng −1,00. Trạng thái INCONCLUSIVE. Chưa thể bỏ auxiliary fit từ kết quả dùng chung U. Hai view giống hệt nhau vẫn có thể đạt AP cao, vì vậy điểm DUAL đơn thuần không xác lập việc gán đúng điều kiện cho từng người.
+
+### Gate và đối chứng cơ chế, VAL seed 0
+
+Kiểm tra B xác nhận 150 bước fit ownership trên 717 nhóm TRAIN, 10.728 hàng. Norm gradient cuối của omega là 0,004965. Cả chín trọng số khác initialization và khớp cache. Kiểm tra các mốc 5/10/15/20 gồm sampler, loss, tham số, số bước và hai moment Adam hữu hạn. Không có bản ghi từng gradient để kiểm tra hồi tố. Các phép tiếp nối sau màn sàng lọc là thăm dò, ghi trong `research_b/followup.md` tại `8c982df`. A-T giảm Full và chưa qua biên nên kích hoạt A-E để tách ảnh hưởng của text trực tiếp và log-partition.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A-T | 20 | 70.758 | 64.359 | 74.262 | 62.740 | 60.206 | 60.226 | 85.992 | -0.162 [-0.430, +0.029] | -0.010 [-0.545, +0.265] | -0.235 [-1.057, +0.987] | -0.309 [-1.633, +0.281] |
+| A-G | 20 | 70.848 | 64.690 | 74.212 | 62.913 | 59.948 | 61.688 | 86.215 | -0.072 [-0.415, +0.214] | +0.322 [-0.434, +0.751] | -0.493 [-1.022, +1.192] | +1.153 [-1.407, +2.753] |
+| CROP | 15 | 69.828 | 63.605 | 73.219 | 63.167 | 58.653 | 59.382 | 85.548 | -1.092 [-1.800, -0.300] | -0.763 [-1.993, +0.322] | -1.788 [-3.295, -0.516] | -1.153 [-2.991, -0.296] |
+| IMG | 10 | 49.899 | 39.727 | 55.457 | 38.043 | 32.525 | 32.883 | 54.808 | -21.021 [-25.234, -18.734] | -24.641 [-32.565, -21.725] | -27.916 [-43.152, -23.699] | -27.652 [-37.889, -22.318] |
+| UNBOUND | 15 | 70.473 | 64.119 | 73.934 | 62.751 | 58.460 | 61.331 | 85.381 | -0.446 [-1.368, +0.271] | -0.249 [-1.963, +0.567] | -1.981 [-3.974, -0.383] | +0.795 [-2.545, +2.235] |
+| A-E | 20 | 70.983 | 64.785 | 74.378 | 62.756 | 60.674 | 61.331 | 85.992 | +0.063 [-0.339, +0.324] | +0.416 [-0.340, +0.832] | +0.233 [-0.237, +1.766] | +0.796 [-1.573, +2.021] |
+| POS | 20 | 70.784 | 64.023 | 74.490 | 62.052 | 59.780 | 59.771 | 86.326 | -0.135 [-0.430, +0.177] | -0.345 [-1.037, +0.386] | -0.661 [-1.245, +0.851] | -0.764 [-2.398, +0.366] |
+| NATIVE | 15 | 67.521 | 60.985 | 71.105 | 59.302 | 57.206 | 56.325 | 83.713 | -3.399 [-4.462, -2.514] | -3.384 [-5.251, -1.628] | -3.235 [-5.520, -0.935] | -4.210 [-7.222, -0.289] |
+
+**Đọc kết quả seed 0.** A-G là ứng viên gate đơn giản nhất để đo tương tác, chưa qua biên Full và DUAL. A-T không qua cả ba biên và giảm REL 0,309 điểm. A-E không qua biên Full, text vẫn ảnh hưởng qua E. POS tiết kiệm 99,3 giây train (184,8 so với 284,1), song giảm cả Full, Macro, DUAL và REL. NATIVE bỏ correction ở cả crop và scene value, giảm rõ trên ba endpoint. Giữ bilinear reader ở scope này.
+
+**Cơ chế.** IMG khởi tạo lớp đầu ρ bằng hai cột tương ứng, có 1.185 so với 46.741 tham số reranker. Mức giảm lớn xác nhận giá trị thêm của nhánh person sau coarse, có khác biệt capacity. CROP giảm Full, DUAL, REL nhưng tăng GROUP 1,184 điểm. UNBOUND làm DUAL giảm 1,981 điểm, GROUP tăng 0,769 và REL tăng 0,795. Trên TRAIN, số bộ qua φ tính theo member hợp lệ tăng từ 17.118.897 lên 303.040.115 mỗi epoch. Thời gian train 2.005,9 giây, scoring 6,23 giây so với B 284,1 và 1,55. Max trên n² có thêm cơ hội chọn cực trị. Cả 431 cặp query–ảnh dương DUAL trong Top-500 có ít nhất hai detection. Chưa có cohort được xác nhận riêng là đúng identity nhưng sai phân bổ điều kiện. Không suy diễn tỷ lệ gán đúng vai từ AP.
+
+Kết quả chưa xác nhận ba seed. Theo cập nhật của người dùng, chỉ mở seed khác khi đã chốt kiến trúc cuối.
+
+### Kiểm tra cơ chế trên checkpoint đã chọn
+
+Chênh lệch là AP gốc trừ AP sau can thiệp, điểm phần trăm, kèm CI theo album. Swap dùng 145 DUAL có đủ hai mention, view hợp lệ và member dự đoán ở cả hai vai. Reassign dùng cả 149 DUAL hoặc 162 REL, dịch vòng khác 0 theo SHA-256 của seed 94 và ID công khai của query, ảnh. Body, head và cảnh neo theo người đi cùng nhau, identity giữ nguyên. Cos là cosine trung bình hai view trên 311 query hai Subject. Đóng góp đo trung bình trị tuyệt đối của `(1−λ)(scene−crop)`.
+
+| Arm | Cos | b | ‖w‖ | κ | λ p05 / p50 / p95 | Mean abs contribution | Swap DUAL | Reassign DUAL | Reassign REL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 0.9661 | 1.4571 | 3.9493 | 0.2593 | 0.4696 / 0.5962 / 0.7184 | 0.0145 | +0.146 [-0.408, +0.479] | +4.739 [+2.009, +6.485] | +0.198 [-2.218, +3.160] |
+| O-I | 0.9698 | 1.4550 | 3.9951 | 0.2684 | 0.4613 / 0.5890 / 0.7168 | 0.0147 | +0.622 [-0.320, +1.049] | +5.033 [+2.780, +6.692] | -0.097 [-3.039, +2.834] |
+| O-S | 1.0000 | 1.4722 | 3.8668 | 0.2454 | 0.4788 / 0.5952 / 0.7201 | 0.0142 | +0.000 [+0.000, +0.000] | +5.704 [+3.064, +7.944] | +1.394 [-1.031, +2.703] |
+| A-T | 0.9661 | 1.5113 | 3.7421 | 0.0000 | 0.5068 / 0.6088 / 0.7020 | 0.0135 | +0.003 [-0.785, +0.617] | +4.602 [+2.758, +6.361] | -0.190 [-3.052, +3.163] |
+| A-G | 0.9661 | 0.8370 | 0.0000 | 0.0000 | 0.6978 / 0.6978 / 0.6978 | 0.0092 | -0.059 [-0.626, +0.321] | +3.051 [+1.403, +5.188] | +1.292 [-1.914, +3.352] |
+| A-E | 0.9661 | 0.7870 | 0.0000 | 0.0811 | 0.6696 / 0.6950 / 0.7229 | 0.0095 | +0.483 [+0.234, +0.933] | +4.173 [+2.103, +6.942] | +0.638 [-2.454, +3.112] |
+
+Đổi nhãn đồng bộ member và view giữ nguyên mọi score ở cả sáu arm. O-S bất biến với swap. Đủ hai mention ở 311/311 query hai Subject, đủ hai nhóm member ở 306/311. Không có truncation, partial mention, mất mention hoặc thiếu view. 1.488 query một Subject dùng sentence. Mỗi arm đo gate trên 5.220.874 tổ hợp query, Subject có member và detection trong shortlist, không nhân theo số reference member. Scene phủ 100% trên các hàng này, detection phủ 99,965% trên các candidate. Không có λ ≤ 0,01 hoặc ≥ 0,99. A-G học gate hằng 0,6978. A-T có độ biến thiên trong cùng Subject bằng 0. Ở B, đóng góp có dấu trung bình −0,01022. Chi tiết omega, visibility từng vị trí, quantile và saturation nằm tại `diagnostics/seed-0/<arm>/summary.json`.
+
+O-S vẫn nhạy mạnh với reassign dù hai view giống nhau. Cần phân biệt liên kết evidence cùng detection với khả năng đọc đúng điều kiện riêng của từng Subject. B và O-I chưa chứng minh được khả năng thứ hai. A-E nhạy với swap trên DUAL trong phép đo thăm dò. Không dùng mức giảm AP làm xác suất gán đúng vai hay hiệu quả nhân quả.
+
+### Xác nhận phụ thuộc ownership trên seed 0, VAL
+
+Đây là bước thăm dò sau sàng lọc. Patch thô lịch sử không còn để chiếu lại nên đã trích xuất một lần 22.642 ảnh bằng encoder đóng băng, dùng chung các byte đó cho cả panel. Tách riêng bảng sentence. Fit U riêng trên TRAIN cho từng loại view, chiếu lại scene, fit lại moments trên TRAIN và train từng reranker từ đầu. B đọc ownership đã học. O-I chỉ dùng operator với omega khởi tạo. O-S dùng cùng sentence cho hai Subject. Cả O-I và O-S trong bảng này đều không nạp omega đã học hoặc nuisance head. Cùng coarse, membership, thứ tự candidate và tail. Không gộp delta với bảng U lịch sử.
+
+B mới hoàn tất 20 epoch, 1.020 bước, đã kiểm tra optimizer, moments, init, thứ tự batch và bốn lần VAL. B mới chọn epoch 20. Điểm dưới đây tính theo %. Delta và CI theo điểm phần trăm, so với B mới.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 20 | 70.863 | 64.170 | 74.536 | 61.549 | 60.203 | 60.393 | 85.825 | — | — | — | — |
+| O-I | 20 | 71.034 | 64.615 | 74.557 | 62.387 | 60.900 | 60.614 | 86.159 | +0.171 [+0.038, +0.414] | +0.444 [+0.192, +1.107] | +0.697 [+0.052, +1.586] | +0.221 [-0.399, +0.725] |
+| O-S | 20 | 71.082 | 65.044 | 74.405 | 62.005 | 61.989 | 61.775 | 86.604 | +0.219 [-0.060, +0.445] | +0.873 [+0.153, +1.352] | +1.786 [-0.674, +3.822] | +1.382 [-0.625, +2.383] |
+| A-G | 20 | 70.847 | 64.668 | 74.224 | 62.934 | 60.067 | 61.448 | 86.048 | -0.016 [-0.385, +0.356] | +0.498 [-0.037, +0.932] | -0.136 [-0.896, +1.827] | +1.055 [-1.079, +2.849] |
+| O-S+A-G | 20 | 70.939 | 64.962 | 74.212 | 62.918 | 60.903 | 61.814 | 86.548 | +0.076 [-0.330, +0.414] | +0.792 [-0.312, +1.179] | +0.700 [-1.740, +1.938] | +1.421 [-1.145, +2.957] |
+
+### Panel 2×2 đã đo, VAL seed 0
+
+Trong hai cách bỏ fit ownership, O-S có trung bình Full và Macro cao hơn và đủ ba biên so với B trong vòng U mới. Chênh lệch O-S trừ O-I là Full +0,048 [−0,287, +0,242], Macro +0,429 [−0,654, +0,895] và DUAL +1,089 [−1,608, +3,192]. Chưa chứng minh O-S hơn O-I. Theo thứ tự đã ghi trước khi xem kết quả U mới, chỉ O-S đi tiếp. Sự lựa chọn sau sàng lọc mang tính thăm dò.
+
+Tương tác = (O-S+A-G trừ O-S) trừ (A-G trừ B). Kiểm tra hash U, view, moments không đổi khi thay gate trong từng hàng, cùng thứ tự, cùng 80 cụm album.
+
+| So sánh | ΔFull | ΔMacro | ΔGROUP | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|
+| O-S trừ B | +0.219 [-0.060, +0.445] | +0.873 [+0.153, +1.352] | +0.456 [-0.190, +1.608] | +1.786 [-0.674, +3.822] | +1.382 [-0.625, +2.383] |
+| A-G trừ B | -0.016 [-0.385, +0.356] | +0.498 [-0.037, +0.932] | +1.385 [+0.213, +2.148] | -0.136 [-0.896, +1.827] | +1.055 [-1.079, +2.849] |
+| O-S+A-G trừ A-G | +0.092 [-0.329, +0.500] | +0.294 [-0.732, +0.798] | -0.016 [-0.932, +0.351] | +0.836 [-2.719, +1.887] | +0.366 [-0.699, +1.714] |
+| O-S+A-G trừ O-S | -0.143 [-0.466, +0.186] | -0.082 [-0.865, +0.218] | +0.914 [-0.876, +1.629] | -1.086 [-3.077, +0.151] | +0.039 [-1.479, +1.095] |
+| O-S+A-G trừ B | +0.076 [-0.330, +0.414] | +0.792 [-0.312, +1.179] | +1.369 [-0.139, +2.131] | +0.700 [-1.740, +1.938] | +1.421 [-1.145, +2.957] |
+| Tương tác | -0.127 [-0.537, +0.323] | -0.580 [-1.361, +0.010] | -0.471 [-2.266, +0.477] | -0.950 [-3.657, +0.124] | -1.016 [-2.087, +0.670] |
+
+Bỏ gate thích nghi trên O-S làm tăng GROUP nhưng giảm DUAL 1,086 điểm. Chưa đạt biên không thua kém. Chưa kết luận có tương tác vì CI của tương tác còn chứa 0. Dùng O-S giữ full gate để kiểm tra riêng chi phí và chất lượng của position logits. Các so sánh và quyết định trên chỉ có điều kiện trên seed 0.
+
+### Can thiệp trên bốn checkpoint của panel U riêng
+
+Cùng định nghĩa và tập query như kiểm tra cơ chế trước. SHA-256 khớp checkpoint chọn. Cả bốn có độ lệch tối đa 0 khi đổi đồng bộ nhãn và view.
+
+| Arm | Cos | b | ‖w‖ | κ | λ p05 / p50 / p95 | Mean abs contribution | Swap DUAL | Reassign DUAL | Reassign REL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 0.9661 | 1.4585 | 3.9384 | 0.2594 | 0.4715 / 0.5976 / 0.7198 | 0.0145 | +0.178 [-0.457, +0.469] | +4.703 [+1.692, +6.036] | +0.089 [-2.300, +3.047] |
+| O-S | 1.0000 | 1.4725 | 3.8622 | 0.2445 | 0.4791 / 0.5954 / 0.7203 | 0.0143 | +0.000 [+0.000, +0.000] | +5.877 [+3.307, +8.266] | +1.343 [-0.920, +2.647] |
+| A-G | 0.9661 | 0.8351 | 0.0000 | 0.0000 | 0.6974 / 0.6974 / 0.6974 | 0.0092 | +0.158 [-0.447, +1.000] | +3.201 [+1.463, +5.745] | +1.060 [-1.969, +3.382] |
+| O-S+A-G | 1.0000 | 0.8099 | 0.0000 | 0.0000 | 0.6921 / 0.6921 / 0.6921 | 0.0094 | +0.000 [+0.000, +0.000] | +4.514 [+1.433, +6.730] | +1.055 [-1.298, +3.126] |
+
+O-S bất biến tuyệt đối với hoán đổi view nhưng giảm DUAL khi đổi correspondence ở detection. Hai phép thử đo hai khía cạnh khác nhau. Không thể gán mức giảm này cho khả năng xác định điều kiện riêng của từng Subject.
+
+### Position logits avec sentence, seed 0
+
+Delta của O-S+POS được tính so với O-S, giữ nguyên full gate.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| O-S | 20 | 71.082 | 65.044 | 74.405 | 62.005 | 61.989 | 61.775 | 86.604 | — | — | — | — |
+| O-S+POS | 20 | 71.065 | 64.858 | 74.482 | 61.784 | 61.764 | 61.402 | 86.326 | -0.017 [-0.250, +0.356] | -0.186 [-0.858, +0.443] | -0.225 [-1.136, +0.564] | -0.373 [-0.990, +0.666] |
+
+So với B cùng panel, O-S+POS có kết quả sau.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 20 | 70.863 | 64.170 | 74.536 | 61.549 | 60.203 | 60.393 | 85.825 | — | — | — | — |
+| O-S+POS | 20 | 71.065 | 64.858 | 74.482 | 61.784 | 61.764 | 61.402 | 86.326 | +0.202 [-0.081, +0.585] | +0.688 [-0.163, +1.308] | +1.561 [-0.870, +3.540] | +1.009 [-0.680, +2.156] |
+
+Cấu hình gộp vượt ba biên so với B, nhưng bỏ position trên O-S chưa đạt biên Macro và DUAL. REL giảm 0,373 điểm so với O-S. Giữ position trong cấu hình dùng để đo các control. Quyết định tạm giữ vì thiếu bằng chứng cho removal. Chưa xác nhận lợi ích riêng của position logits.
+
+### Đối chứng khớp O-S, seed 0
+
+Delta so với O-S. IMG chỉ sử dụng d. CROP loại đường scene, bao gồm gate và position. U và các view vẫn được xác thực bằng hash trong panel. Bảng ghi mỗi lần fit một dòng.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| O-S | 20 | 71.082 | 65.044 | 74.405 | 62.005 | 61.989 | 61.775 | 86.604 | — | — | — | — |
+| O-S+IMG | 10 | 49.899 | 39.727 | 55.457 | 38.043 | 32.525 | 32.883 | 54.808 | -21.183 [-25.283, -18.928] | -25.316 [-32.720, -22.623] | -29.464 [-44.488, -25.133] | -28.893 [-38.174, -23.857] |
+| O-S+CROP | 15 | 70.125 | 64.291 | 73.303 | 63.521 | 59.361 | 60.978 | 86.048 | -0.956 [-1.578, -0.173] | -0.753 [-1.812, +0.344] | -2.628 [-5.178, -0.320] | -0.797 [-2.952, +0.581] |
+| O-S+UNBOUND | 20 | 70.668 | 64.572 | 73.994 | 62.294 | 59.228 | 62.769 | 85.770 | -0.414 [-1.300, +0.388] | -0.472 [-1.808, +0.217] | -2.761 [-4.547, -1.162] | +0.994 [-1.436, +2.817] |
+
+O-S+IMG giảm 21,183 Full và 29,464 DUAL. O-S+CROP tăng 1,516 GROUP nhưng giảm 0,956 Full, 2,628 DUAL và 0,797 REL. O-S+UNBOUND tăng 0,289 GROUP và 0,994 REL nhưng giảm 2,761 DUAL. Ba control đều đã train lại 20 epoch, 1.020 bước. UNBOUND chạy 2.025,7 giây và score 6,36 giây so với 282,8 và 1,37 cho O-S. Số phần tử max tăng từ n lên n².
+
+#### DUAL theo số detection của các ảnh dương trong Top-500
+
+Phân tích thăm dò sau sàng lọc. all2 là mọi ảnh dương trong shortlist có đúng 2 detection, all3plus là mọi ảnh dương trong shortlist có ít nhất 3, mixed gồm cả hai loại ảnh. Đơn vị đếm là query. Một cụm có thể hiện diện ở nhiều hàng. B dùng U lịch sử, O-S dùng U riêng. Mỗi delta so với chính cấu hình bound tương ứng. Reassign báo AP gốc trừ AP sau can thiệp.
+
+| View | Nhóm | Query | Cụm | ΔDUAL UNBOUND | Giảm AP khi reassign |
+|---|---|---:|---:|---:|---:|
+| B | all2 | 14 | 6 | +2.143 | -0.084 |
+| B | mixed | 11 | 6 | -2.153 | +1.052 |
+| B | all3plus | 124 | 18 | -2.432 | +5.610 |
+| O-S | all2 | 14 | 6 | +4.405 | -4.137 |
+| O-S | mixed | 11 | 6 | -0.499 | -0.154 |
+| O-S | all3plus | 124 | 18 | -3.770 | +7.543 |
+
+Trong 149 query DUAL chỉ có 23 cụm album. 431 ảnh dương tính theo cặp query–ảnh đều có ít nhất 2 detection, trong đó 52 cặp có đúng 2. Ở all2 xu hướng ngược lại, mẫu nhỏ và có thể chịu ảnh hưởng của lỗi detection. Không có ground truth riêng cho cohort đúng ID và sai phân bổ điều kiện. Chỉ kết luận lợi ích trung bình của ghép cùng detection trên DUAL, tập trung ở nhóm có nhiều detection. Không quy về tỷ lệ đọc đúng vai. Không tạo nhãn sai cho quan hệ đối xứng.
+
+#### Khóa kiến trúc sau seed 0
+
+Sau khi hoàn tất cả 20 cấu hình seed 0, chốt một công thức cho bước xác nhận. O-S dùng chung sentence, bỏ fitting ownership và nuisance scorer, giữ APSI với full gate, position logits, bilinear reader ở crop và scene, ghép identity và condition trên cùng detection, giữ nguyên pooling và ρ trực tiếp. Không chọn lại kiến trúc sau khi xem seed xác nhận. Chỉ có B, O-S và ba control khớp O-S đi tiếp. A-G và POS chưa có đủ bằng chứng để bỏ các thành phần tương ứng. Việc chọn này là adaptive. Chưa có xác nhận ba seed hay end-to-end trên upstream mới.
+
+
+### Xác nhận cấu hình đã chốt, VAL seed 21
+
+Khóa O-S lúc 11:21 UTC, sau khi hoàn thành 20 cấu hình seed 0. SHA-256 của architecture.lock.json là `848b53dd60445cbdf6deefc9612fbe8f14dabb0d4a45a7b276c4f30ae5c99604`. Seed 21 dùng riêng grounding, membership, identity, shortlist và coarse epoch 7, CandidateRecall@500 đạt 98,110%. Kiểm tra ownership B đủ 150 updates, mọi trọng số đã thay đổi. Chỉ chia sẻ các hàng patch thô trùng image ID với cùng encoder, kiểm tra hash và trích xuất bổ sung 10 ảnh. Fit lại U, moments và reranker của seed 21. B chọn epoch 10 sau khi train đủ 20 epoch. So sánh với B seed 21 trong bảng sau.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 10 | 70.566 | 64.271 | 73.994 | 63.075 | 58.725 | 61.288 | 85.825 | — | — | — | — |
+| O-S | 15 | 71.006 | 64.689 | 74.456 | 62.887 | 59.730 | 61.684 | 86.770 | +0.440 [+0.023, +0.944] | +0.419 [-0.115, +1.670] | +1.004 [-0.351, +2.992] | +0.397 [-1.708, +2.693] |
+
+Đối chứng seed 21 so trực tiếp với O-S seed 21.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| O-S | 15 | 71.006 | 64.689 | 74.456 | 62.887 | 59.730 | 61.684 | 86.770 | — | — | — | — |
+| O-S+IMG | 20 | 49.941 | 39.734 | 55.520 | 37.992 | 32.549 | 32.876 | 54.975 | -21.064 [-25.440, -18.813] | -24.955 [-32.909, -22.324] | -27.181 [-44.090, -21.785] | -28.808 [-37.943, -23.596] |
+| O-S+CROP | 10 | 70.163 | 64.419 | 73.285 | 63.557 | 58.958 | 61.877 | 85.659 | -0.843 [-1.588, -0.275] | -0.270 [-1.198, +0.633] | -0.771 [-1.822, +0.411] | +0.193 [-2.045, +3.812] |
+| O-S+UNBOUND | 15 | 70.092 | 63.789 | 73.520 | 62.375 | 57.785 | 61.476 | 85.548 | -0.914 [-1.873, -0.323] | -0.900 [-2.442, +0.035] | -1.944 [-3.179, -0.766] | -0.208 [-2.285, +1.646] |
+
+#### Diagnostics seed 21 và kết luận
+
+Gate tính trên 5.200.289 hàng hợp lệ, không đếm lặp theo reference member. Scene phủ xấp xỉ 100%, detection phủ 99,967%. Có 311 query hai Subject, 306 có member ở cả hai vai. Không thiếu view. Đổi nhãn đồng bộ không đổi score. Chênh lệch can thiệp tính bằng AP gốc trừ AP khi can thiệp, điểm phần trăm.
+
+| Arm | Cos | b | ‖w‖ | κ | λ p05 / p50 / p95 | Mean abs contribution | Swap DUAL | Reassign DUAL | Reassign REL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B | 0.9398 | 1.6952 | 3.3969 | 0.1491 | 0.5803 / 0.6830 / 0.7724 | 0.0129 | -0.326 [-2.058, +0.152] | +4.313 [+0.607, +6.636] | +2.395 [+0.157, +5.437] |
+| O-S | 1.0000 | 1.5867 | 3.5524 | 0.2020 | 0.5279 / 0.6352 / 0.7443 | 0.0142 | +0.000 [+0.000, +0.000] | +4.635 [+1.341, +7.931] | +2.983 [+0.493, +6.393] |
+
+DUAL seed 21 theo số detection trong ảnh dương thuộc Top-500. Định nghĩa nhóm như seed 0.
+
+| View | Nhóm | Query | Cụm | ΔDUAL UNBOUND | Giảm AP khi reassign |
+|---|---|---:|---:|---:|---:|
+| O-S | all2 | 14 | 6 | +1.708 | -3.482 |
+| O-S | mixed | 11 | 6 | -0.982 | -0.095 |
+| O-S | all3plus | 124 | 18 | -2.442 | +5.971 |
+
+**Ghép evidence cùng detection · KEEP-SUPPORTED cho DUAL trung bình.** O-S+UNBOUND trừ O-S trên DUAL là −2,761 [−4,547, −1,162] ở seed 0 và −1,944 [−3,179, −0,766] ở seed 21. Trên 124 query all3plus, chênh lệch lần lượt −3,770 và −2,442. Trên 14 query all2, chênh lệch đảo chiều +4,405 và +1,708. Cùng bộ VAL, chỉ 6 cụm cho nhóm all2. Đây là phân tích thăm dò, không chứng minh hiểu đúng điều kiện theo vai. REL tăng 0,994 khi bỏ binding ở seed 0 và giảm 0,208 ở seed 21.
+
+**Kiến trúc và bước tiếp theo.** O-S trừ B seed 21 đạt ba biên khi xét riêng CI theo album. GROUP giảm 0,188, REL tăng 0,397. Giữ O-S cho bước xác nhận, đề xuất bỏ fitting ownership và view riêng cho mục tiêu retrieval. Chi phí giảm ở bước phụ 150 update, chưa đo được mức tiết kiệm end-to-end. Cùng 46.741 tham số reranker. Giữ person, bilinear, scene và ghép cùng detection trong phạm vi đã kiểm tra. CROP làm Full giảm ở cả hai seed, GROUP tăng ở cả hai seed, REL giảm ở seed 0 và tăng ở seed 21. Gate thích nghi và position giữ tạm. Chưa có kết luận về lợi ích riêng của từng input gate hoặc position.
+
+**BLOCKED.** Chưa đủ seed 7. Bản có trên GPU7 chỉ có grounding, thiếu checkpoint coarse, ownership B và candidate banks cùng seed. Chưa có commit cleanup bất biến của A. Không báo mean ± SD ba seed hay kết quả end-to-end. Không mở TEST, không đổi production. 25 run gồm 24 lần train và một replay B. Đã kiểm tra thành công 749 test CPU, 3 skip, Ruff check và format.
+
+Bàn giao tại `/Volumes/T9/rcr-b-minimal-c3d6979/runs/whoweave-minimal-ablation-b1/` gồm REPORT.md, all-runs.csv, COMMANDS.md, experimental-final.patch, resume.json. Mỗi thư mục báo cáo có registry.json và AP delta theo query. Bản ghi phụ thuộc và SHA ở result.json. Nhánh B tại `f56bd688d3453cc6599e934a6d4bbc7d6fce7625`.
+
+### Rà soát độ phức tạp sau khi chốt O-S · 13/12/2026
+
+Ba phép thử thăm dò bổ sung đã khóa tại commit `94c3c2a` trước khi xem kết quả mới. SHA-256 của review.json là `b57efd20a2710b21ef4d4a1eeaf7d16192b2291d1508921fb37ccf316ea50cda`. Không đổi kiến trúc tham chiếu giữa các phép thử. Mỗi hàng mới chỉ thay một thành phần so với O-S có U riêng của seed 0. Giữ nguyên coarse, đầu vào, view, U, tọa độ, shortlist, thứ tự và tail. Khớp moment probe TRAIN, config, RNG khởi tạo tham số chung, batch order, 20 epoch, 1.020 bước và lựa chọn theo Full và Macro tại 5/10/15/20. Dừng nếu gặp gradient không hữu hạn. Delta tính theo điểm phần trăm, arm trừ O-S. CI 95% theo 8.000 lần bootstrap cặp trên 80 cụm album. Chỉ cân nhắc đề xuất bỏ thêm khi đạt đủ các cận dưới −0,30 Full, −0,50 Macro và −1,00 DUAL.
+
+- BIAS giữ 33 bias vị trí học được với khởi tạo cũ. Bỏ phần hiệu chỉnh vị trí phụ thuộc text, giữ gamma, gate, scene value và attention.
+- HEAD giữ native head cosine, bao gồm fallback cũ khi thiếu head, và giữ identity head. Chỉ bỏ bilinear correction riêng của head. Body và scene vẫn dùng correction.
+- SUM chỉ giữ sum/(n+1) và trung bình qua member. Loại max và 8 cột đầu vào tương ứng của ρ. Chiều vào ρ đổi từ 18 xuống 10, lấy đúng cột khởi tạo và giữ chiều ẩn.
+
+| Arm | Epoch | Full | Macro | IND | GROUP | DUAL | REL | ID-R1 | ΔFull | ΔMacro | ΔDUAL | ΔREL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| O-S | 20 | 71.082 | 65.044 | 74.405 | 62.005 | 61.989 | 61.775 | 86.604 | — | — | — | — |
+| O-S+BIAS | 20 | 71.079 | 65.020 | 74.410 | 61.925 | 61.609 | 62.138 | 86.437 | -0.003 [-0.150, +0.109] | -0.023 [-0.522, +0.226] | -0.380 [-1.956, +0.024] | +0.362 [-0.226, +1.083] |
+| O-S+HEAD | 20 | 70.990 | 65.081 | 74.233 | 62.738 | 61.560 | 61.793 | 86.103 | -0.091 [-0.421, +0.399] | +0.038 [-0.688, +1.076] | -0.429 [-1.939, +2.598] | +0.018 [-1.305, +1.450] |
+| O-S+SUM | 15 | 68.752 | 62.371 | 72.252 | 60.698 | 58.647 | 57.885 | 83.157 | -2.329 [-3.411, -1.247] | -2.673 [-4.046, -0.751] | -3.342 [-7.074, +0.698] | -3.890 [-5.624, +0.522] |
+
+#### Kết quả về chi phí và quyết định
+
+| Arm | ID-R@1 | ID-R@5 | ID-R@10 | ID-mAP | ID-filtered Full | P | Train (s) | Score (s) | MiB | View | U |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| O-S | 86.604 | 96.053 | 97.665 | 33.131 | 79.925 | 46741 | 282.8 | 1.37 | 4516 | ae59e096 | 2535cb5e |
+| O-S+BIAS | 86.437 | 96.053 | 97.610 | 33.139 | 79.906 | 40333 | 377.2 | 1.35 | 4515 | ae59e096 | 2535cb5e |
+| O-S+HEAD | 86.103 | 96.053 | 97.665 | 32.873 | 79.895 | 34453 | 270.5 | 1.27 | 3965 | ae59e096 | 2535cb5e |
+| O-S+SUM | 83.157 | 95.831 | 97.221 | 32.336 | 78.695 | 46485 | 280.6 | 1.35 | 4227 | ae59e096 | 2535cb5e |
+
+P đếm tham số reranker hoạt động. Train là tổng thời gian trong các epoch. Score là một lần chạy VAL sau nạp bằng chứng. MiB là đỉnh cấp phát PyTorch trong tiến trình. Giữ nguyên fingerprint theo seed. Thời gian giữa các job khác nhau có thể chịu ảnh hưởng của tải máy.
+
+- **BIAS · INCONCLUSIVE.** Full qua biên, cận dưới Macro −0,522 và DUAL −1,956 chưa đạt. GROUP giảm 0,080 nhưng REL tăng 0,362. Bỏ 6.408 tham số, bản triển khai tra bias theo bucket tăng thời gian train 94,4 giây. Chưa kết luận mọi cách triển khai bias sẽ chậm hơn.
+- **HEAD · INCONCLUSIVE.** Bỏ 12.288 tham số (26,3%), giảm khoảng 550 MiB và 12,3 giây train. GROUP tăng 0,734, REL tăng 0,018, DUAL giảm 0,429. Ba cận dưới đều chưa đạt. Có tiềm năng giảm bộ nhớ, chưa xác nhận được lợi ích riêng của correction head hay tính không thua kém của việc bỏ nó.
+- **Max pooling · KEEP-SUPPORTED trong O-S seed 0.** SUM giảm Full 2,329 và Macro 2,673 với CI đều dưới 0. REL giảm 3,890 và DUAL giảm 3,342, hai CI theo case còn chứa 0. Tiết kiệm 256 tham số và 2,2 giây train. Khi bỏ max, ρ cũng mất tám cột nên phép đo bao gồm thay đổi dung lượng tương ứng.
+
+Không mở thêm tổ hợp hoặc seed cho ba giả thuyết. O-S giữ nguyên công thức và các control trước đây. Chưa thay đổi production.
+
+#### Rà lại luồng
+
+| Đoạn | Kết quả kiểm tra | Hành động |
+|---|---|---|
+| Grounder, solver và OOF | Membership là đầu vào của coarse và evidence. Không thể suy ra giá trị riêng của từng hạng trong grounder từ bảng trên. | Giữ nguyên. Không huấn luyện lại grounder. |
+| Identity và caption | Cần identity ở coarse và person pair. Caption giữ phép làm tròn FP16 của bank cũ. | Chỉ dùng caption và log1p(n) làm d trong ρ. Không thêm S_base. Không tính lại Hungarian reference–candidate. |
+| Đường sentence | O-S chỉ cần vector sentence và index. Export chung trong thí nghiệm vẫn lấy sentence từ artifact do B chuẩn bị. | Khi tích hợp, xuất sentence trực tiếp từ encoder đóng băng. Kiểm tra hash trước khi bỏ dependency B. |
+| U và scene | U joint dùng patch, text, body crop TRAIN, chuẩn hóa Gram từng nguồn theo trace. | Giữ sampling và U của seed. Không đổi thứ tự hay tập ảnh fit. |
+| Đọc body, head, identity và pooling | Khi thiếu head, body thay thế embedding head. Correction của body còn dùng cho scene. | Không gộp hai reader dựa vào riêng các hàng fallback. |
+| Khởi tạo | Lệnh lấy mẫu theo appearance_rank không trực tiếp tham gia forward của O-S nhưng làm thay đổi RNG khởi tạo ρ và reader tiếp theo. | Không xóa độc lập nếu cần giữ paired init. |
+
+O-S có 6.624 hàng, ba bản sao sentence mỗi hàng đều bằng nhau từng bit. Có thể lưu một vector rồi dùng expand lúc đọc. Dung lượng tensor giảm từ 29,11 xuống 9,70 MiB với dtype hiện tại. Với U, lấy một hàng thay ba cho mỗi query TRAIN đưa số hàng từ 14.679 về 4.893. Sai lệch tối đa giữa hai Gram chuẩn hóa là 8,33 × 10⁻¹⁷. Để bảo toàn bytes của basis, nên giữ phép lặp logic trong lúc fit. Chưa đo độ lệch của eigendecomposition nếu bỏ lặp.
+
+#### Chia sẻ attention tại inference O-S · REMOVE-CANDIDATE cho tính toán trùng lặp
+
+Trên checkpoint O-S seed 0 đã chọn, hai view của mỗi query giống nhau. Giữ kích thước phép nhân ma trận trước attention để giữ thứ tự làm tròn. Dùng chung một lần tính position, softmax, tổng có trọng số và logsumexp trên từng detection cho hai slot, rồi mở rộng kết quả. Bản thử vẫn tính phép chiếu ban đầu cho cả hai slot. Chỉ áp dụng khi đã kiểm chứng mọi slot sentence trùng khớp và khi không tính gradient. Giữ đường cũ cho các view khác nhau.
+
+- 1.799 query × 500 candidate, toàn bộ 899.500 score trùng từng bit, mọi vector chỉ số trên từng query khớp. Cùng checkpoint, cùng GPU7, batch 48, mỗi cách warm-up một lượt rồi đo 6 lượt xen kẽ, đảo thứ tự. Thời gian scoring VAL trung vị 1,3571 → 1,2411 giây, giảm 8,54%. Đỉnh cấp phát PyTorch khi score 1.983,3 → 1.932,8 MiB. Chưa đo latency toàn pipeline.
+- Đối chiếu 3 batch TRAIN trên checkpoint đã chọn, không cập nhật trọng số. Loss khớp, gradient lệch L2 tương đối từ 0,0176% đến 0,0426%. Chỉ đề xuất tối ưu inference trên O-S sau kiểm tra lại với upstream cuối. Không thay đường train và không dùng kết quả replay để kết luận về training.
+- Phạm vi kiểm tra là VAL seed 0 trên upstream lịch sử, CI chỉ có điều kiện trên run hiện tại. Seed 7 và xác nhận sau cleanup của A vẫn thiếu. Tất cả đã hoàn tất, GPU7 không còn tiến trình tính toán của nhánh B. Không mở TEST.
+
+**Bàn giao.** Nhánh `research/b-minimal-c3d6979`, triển khai ba phép thử `2533794`, phép đo attention `0bd3971`. Đã qua Ruff check, format và 756 CPU tests, 3 skip do thiếu transformers hoặc CUDA opt-in. Kết quả mới ở `/Volumes/T9/rcr-b-minimal-c3d6979/runs/whoweave-minimal-ablation-b1/review/`, gồm REPORT.md, all-28.csv, panel/registry.json, attention.json, storage.json, review.patch và resume.json. 28 dòng gồm 27 lần train và một replay tham chiếu, không tính benchmark inference là arm huấn luyện.

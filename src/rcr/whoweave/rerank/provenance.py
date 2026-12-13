@@ -13,7 +13,6 @@ from rcr.whoweave.ablation import reranker_evidence_class
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.evidence import (
     load_candidate_bank_split,
-    load_condition_index,
     load_crop_vectors,
     load_evidence_artifact,
     validate_splits,
@@ -23,7 +22,7 @@ from rcr.whoweave.evidence import (
 def evidence_fingerprint(
     cfg: dict, splits: tuple[str, ...] | list[str] = ("train",)
 ) -> dict:
-    """Hash bank tensors, used crop/view/patch rows and identity projections."""
+    """Hash bank tensors, used crop/sentence/patch rows and identity projections."""
     splits = validate_splits(cfg, splits)
     if splits == ["test"]:
         from rcr.whoweave.features.test_inputs import (
@@ -73,9 +72,10 @@ def evidence_fingerprint(
         "candidate_detection_rows": rows,
     }
     crops = load_crop_vectors(cfg)
-    views = load_evidence_artifact(ev["condition_views_path"])["vectors"]
-    index = load_condition_index(ev["condition_view_index_path"])
-    memberships.check_evidence(index, "condition views index")
+    from rcr.whoweave.evidence.condition_sentences import load_sentences
+
+    vectors, index = load_sentences(cfg)
+    memberships.check_evidence(index, "condition sentence index")
     index = index["sample_to_encoding_row"]
     fingerprint = {
         "splits": splits,
@@ -85,9 +85,9 @@ def evidence_fingerprint(
         "crop_vectors": tensor_digest(
             {key: crops[key][rows] for key in ("body", "head")}
         ),
-        "condition_views": tensor_digest(
+        "condition_sentences": tensor_digest(
             {
-                sid: views[index[sid]] if sid in index else None
+                sid: vectors[index[sid]] if sid in index else None
                 for sid in sorted(sample_ids)
             }
         ),

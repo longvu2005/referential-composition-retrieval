@@ -121,7 +121,7 @@ def test_full_filtered_tail_candidate_fraction_and_success_are_distinct():
     assert result["overall"]["macro_full_map"] is None
 
 
-def test_component_probes_copy_inputs_and_preserve_nonzero_residual():
+def test_component_probes_copy_inputs_and_preserve_direct_scorer():
     import torch
     from test_whoweave_pass4 import synthetic_case
 
@@ -135,16 +135,14 @@ def test_component_probes_copy_inputs_and_preserve_nonzero_residual():
     original = tensor_digest({"run": run, "stats": stats})
     scene = ev.scene_tokens.coordinates.clone()
     for kind in COMPONENT_PROBES:
-        evidence, modified, moments = component_probe_inputs(
-            ev, run, stats, kind, [0.5, 1, 1, 0.5]
-        )
+        evidence, modified, moments = component_probe_inputs(ev, run, stats, kind)
         scores = score_shortlist(evidence, case.model, moments, modified, 2)
         assert torch.isfinite(scores).all()
         assert tensor_digest({"run": run, "stats": stats}) == original
         assert torch.equal(scene, ev.scene_tokens.coordinates)
     run["split"] = "test"
     with pytest.raises(PermissionError, match="VAL-only"):
-        component_probe_inputs(ev, run, stats, COMPONENT_PROBES[0], [0.5, 1, 1, 0.5])
+        component_probe_inputs(ev, run, stats, COMPONENT_PROBES[0])
 
 
 def test_frozen_baseline_is_one_deterministic_full_gallery_run():
@@ -197,20 +195,20 @@ def test_benchmark_audit_only_decodes_permitted_labels(tmp_path, monkeypatch):
     assert "test" not in report.get("splits", {})
 
 
-def test_unused_query_batch_key_has_explicit_migration(tmp_path):
+@pytest.mark.parametrize("section", ["retrieve", "scoring"])
+def test_retired_assignment_options_rejected(tmp_path, section):
     import yaml
 
     from rcr.common.config import load_config
-    from rcr.whoweave.coarse.ranking import retrieval_settings
 
     settings = yaml.safe_load(open("configs/whoweave.yaml"))
-    settings["coarse"]["retrieve"]["query_batch_size"] = 16
+    settings["coarse"].setdefault(section, {})[
+        "assignment_threshold" if section == "scoring" else "candidate_batch_size"
+    ] = 1
     path = tmp_path / "stale.yaml"
     path.write_text(yaml.safe_dump(settings))
-    with pytest.raises(ValueError, match="never implemented"):
+    with pytest.raises(ValueError, match="unknown|unexpected"):
         load_config(path)
-    with pytest.raises(ValueError, match="never implemented"):
-        retrieval_settings({"query_batch_size": 16, "candidate_batch_size": 500})
 
 
 def test_export_only_val_ignores_test_arrays_and_checks_gallery(tmp_path):
@@ -245,29 +243,3 @@ def test_missing_case_is_not_reported_as_four_case_macro():
     )
     # Selection on tiny fixtures retains its accepted available-case criterion.
     assert "macro_full_map" in metric_values(query, query["case_types"])
-
-
-def test_partial_hungarian_null_threshold_and_exclusive_targets():
-    import torch
-
-    from rcr.whoweave.coarse.matching import partial_identity_matching
-
-    membership = torch.eye(2)[None]
-    valid = torch.tensor([[True, True]])
-    similarity = torch.tensor([[[0.30, 0.29], [0.9, 0.30]]])
-    assignment, coverage = partial_identity_matching(
-        similarity, membership, valid, 0.30
-    )
-    assert assignment.tolist() == [[-1, 0]]
-    assert coverage.tolist() == [0.5]
-    # Both roles prefer the same person; the lower utility uses its private NULL.
-    similarity = torch.tensor([[[0.9, 0.99], [0.8, 0.99]]])
-    assignment, coverage = partial_identity_matching(
-        similarity, membership, torch.tensor([[True, False]]), 0.30
-    )
-    assert assignment.tolist() == [[0, -1]]
-    assert coverage.tolist() == [0.5]
-    assignment, coverage = partial_identity_matching(
-        torch.empty(1, 2, 0), membership, torch.empty(1, 0, dtype=torch.bool), 0.30
-    )
-    assert assignment.tolist() == [[-1, -1]] and coverage.tolist() == [0.0]

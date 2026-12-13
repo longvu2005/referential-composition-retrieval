@@ -58,7 +58,6 @@ def main(argv=None):
         "build-evidence",
         "export-scene-inputs",
         "train-reranker",
-        "prepare-ablation",
         "evaluate-reranker",
     ):
         command = commands.add_parser(name, parents=[shared])
@@ -66,7 +65,12 @@ def main(argv=None):
             command.add_argument("--split", choices=("train", "val", "test"))
             command.add_argument(
                 "--part",
-                choices=("candidate-bank", "condition-views", "scene-tokens", "all"),
+                choices=(
+                    "candidate-bank",
+                    "condition-sentences",
+                    "scene-tokens",
+                    "all",
+                ),
                 default="all",
             )
             command.add_argument(
@@ -166,7 +170,6 @@ def main(argv=None):
         "train-coarse",
         "train-reranker",
         "fit-evidence",
-        "prepare-ablation",
         "build-identity-supervision",
         "lock-official",
     ):
@@ -212,10 +215,6 @@ def main(argv=None):
         check_environment(cfg)
     if command in ("train-grounding", "train-reranker"):
         validate_training_schedule(cfg)
-    if command == "prepare-ablation":
-        from rcr.whoweave.ablation.prepare import prepare_ablation
-
-        return prepare_ablation(cfg)
     if command == "fit-evidence":
         validate_training_schedule(cfg)
         from rcr.whoweave.evidence import fit_evidence

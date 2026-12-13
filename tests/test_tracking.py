@@ -293,61 +293,13 @@ def test_reranker_tracking_keeps_weights_metrics_and_rng(tmp_path):
     } <= vals[0].keys()
 
 
-def test_ownership_progress_resume_is_exact(tmp_path, monkeypatch):
-    from rcr.whoweave.evidence import ownership as stage
-
+def test_evidence_tracking_resume_has_no_auxiliary_step(tmp_path):
     cfg = _cfg()
-    cfg["evidence"]["ownership_fit"].update(
-        steps=3, groups_per_step=1, binding_weight=0.2
-    )
-
-    class Tower(torch.nn.Module):
-        def forward(self, ids, visibility=None):
-            v = torch.ones_like(ids) if visibility is None else visibility
-            return torch.nn.functional.normalize(
-                torch.sin((ids * v).float() @ torch.arange(1.0, 9.0).reshape(4, 2)),
-                dim=-1,
-            )
-
-    ids = torch.tensor([[2, 4, 5, 1], [3, 6, 5, 1]])
-    mention = torch.tensor([[[1, 0, 0, 0], [0, 0, 1, 0]]] * 2).bool()
-    content = torch.tensor([[1, 1, 1, 0]] * 2).bool()
-    g = torch.Generator().manual_seed(3)
-    rows = {
-        "group": torch.tensor([0, 0, 1, 1]),
-        "text": torch.tensor([0, 0, 1, 1]),
-        "label": torch.tensor([1.0, 0.0, 1.0, 0.0]),
-        "offset": torch.zeros(4),
-        "people": torch.randn(4, 2, 3, 2, generator=g),
-        "scene": torch.randn(4, 2, generator=g),
-        "pairs": torch.randn(4, 3, 2, generator=g),
-    }
-    args = (cfg, Tower(), ids, mention, content, rows)
-    reference = stage.fit_ownership_tensors(*args, device="cpu")
-    expected_rng = tensor_digest(rng_state())
-    output, stub = tmp_path / "progress.pt", Stub()
-    save = stage.save_torch
-
-    def interrupt(value, path):
-        save(value, path)
-        if value["steps"] == 1:
-            raise InterruptedError
-
-    with Tracker(cfg, tmp_path, "evidence", backend=stub) as tracker:
-        with monkeypatch.context() as patch:
-            patch.setattr(stage, "save_torch", interrupt)
-            with pytest.raises(InterruptedError):
-                stage.fit_ownership_tensors(
-                    *args, device="cpu", tracker=tracker, output=output
-                )
-    with Tracker(cfg, tmp_path, "evidence", backend=stub) as tracker:
-        resumed = stage.fit_ownership_tensors(
-            *args, device="cpu", tracker=tracker, output=output
-        )
-    assert tensor_digest(resumed) == tensor_digest(reference)
-    assert tensor_digest(rng_state()) == expected_rng
-    assert [v["update"] for _, v in stub.runs[1].logs if "update" in v] == [2, 3]
-    assert stub.runs[1].settings["resume"] == "must"
+    with Tracker(cfg, tmp_path, "evidence") as t:
+        t.event("sentences", {"rows": 12})
+    with Tracker(cfg, tmp_path, "evidence") as t:
+        t.event("sentences", {"rows": 12})
+        assert sum(e["key"] == "event/sentences" for e in t.events) == 1
 
 
 def test_completed_resume_recovers_selection_without_evaluation(tmp_path, monkeypatch):

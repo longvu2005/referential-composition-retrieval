@@ -344,7 +344,6 @@ def prepared_workflow(root: Path, *, train_queries=4):
     cfg["runtime"]["environment_lock"] = None
     cfg["runtime"]["device"] = "cpu"
     cfg["wandb"]["enabled"] = False
-    cfg["coarse"]["scoring"]["assignment_threshold"] = -1.0
     cfg["coarse"]["train"]["identity"].update(
         epochs=3,
         validation_epochs=[1, 2, 3],
@@ -437,23 +436,6 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
         "grounding": {},
         "identity": {},
         "pretrained": {"scene_logit_scale": 112.9, "eos_token_id": 1},
-        "ownership": {
-            "diagnostics": {"updates": cfg["evidence"]["ownership_fit"]["steps"]},
-            "loss": [0.0] * cfg["evidence"]["ownership_fit"]["steps"],
-            "weights": torch.tensor(
-                [
-                    1.8791476488113403,
-                    -5.922329425811768,
-                    -2.98441743850708,
-                    0.035241443663835526,
-                    2.3731865882873535,
-                    -4.27268123626709,
-                    1.8753043413162231,
-                    -4.4225664138793945,
-                    -1.920123815536499,
-                ]
-            ),
-        },
         "scene-basis": {
             "basis": torch.eye(768)[:, : cfg["evidence"]["scene_tokens"]["basis_rank"]]
             if basis is None
@@ -556,7 +538,7 @@ def synthetic_completed_upstream(cfg):
     write_json(
         coarse / "selection.json",
         [
-            {"epoch": e, "candidate_recall_500": 0.9, "full_map": 0.5}
+            {"epoch": e, "candidate_recall": 0.9, "full_map": 0.5}
             for e in settings["validation_epochs"]
         ],
     )

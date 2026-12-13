@@ -21,28 +21,36 @@ normalization; an empty text is zero.
 
 ## Checkpoint
 
-The production architecture is `whoweave-reference-grounded-coarse`, checkpoint format 5:
+The production architecture is `whoweave-reference-grounded-coarse`, checkpoint format 6:
 
 | Field | Contents |
 | --- | --- |
 | `identity_projections` | Body and head `[256, 768]` projections |
-| `scoring` | `shortlist_size`, `initial_weights`, `correspondence_weights`, `assignment_threshold` |
+| `scoring` | `shortlist_size`, `initial_weights` |
 | `encoder`, `detector`, `contracts` | Pinned SigLIP 2 towers, BPJDet-S settings, crop and text policies |
 | `training`, `provenance` | Mode, stage reports, data and cache signatures, source, runtime and the `membership_sha256` of `grounding.predictions_path` |
 | `fingerprint` | Digest of all fields above; any edit is rejected |
 
-Score schema 12 stores initial full order, original shortlist order, four components,
-`correspondence_base_scores`, base-sorted full ranking, coverage, matched identity,
-binary membership, shared assignment and grounding statuses. No BHC fields remain.
-Checkpoints bind current architecture, policies, membership seed/SHA and fingerprint.
+Score schema 13 stores the complete `rankings` in stable S_init order,
+`shortlist_indices`, gallery-normalized `z_caption` for the prefix, reference
+membership and grounding statuses. The selected checkpoint maximizes
+CandidateRecall@K on VAL, with earliest epoch breaking ties.
+
+Within frozen evidence, `whoweave-candidate-bank-2` declares ordered columns
+`[z_caption, log1p(n)]`. The FP32 `image_features[Q,K,2]` tensor contains the
+FP16-rounded caption and FP32 log count. Counts match gallery offsets.
+Normalization stores two TRAIN means and two sample deviations. Selected
+checkpoints and result manifests bind the schema, including the default
+16+2 input width and direct `rho([z_person; normalize_TRAIN(d)])` formula.
+Rebuild incompatible banks and rerankers in a fresh root.
 
 Use [cache preparation](detection_cache.md) and the [run guide](whoweave_runs.md)
 for the current entry points.
 
-The canonical configuration schema is `whoweave-config-4`; frozen evidence uses
+The canonical configuration schema is `whoweave-config-5`; frozen evidence uses
 `whoweave-frozen-evidence-4`, reference predictions use
 `whoweave-reference-memberships-2`, the reranker uses
-`whoweave-residual-reranker-7`, and evaluation uses `whoweave-evaluation-4` (evaluator protocol `rcr-id-full-v2`).
+`whoweave-direct-reranker-8`, and evaluation uses `whoweave-evaluation-5` (evaluator protocol `rcr-id-full-v2`).
 Readers reject other run formats with “rebuild with the current code”.
 Frozen detection, crop, image feature, pooled text and supervision cache formats
 and identity strings are unchanged. In those caches the encoder record retains

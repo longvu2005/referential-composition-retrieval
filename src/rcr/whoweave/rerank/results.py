@@ -21,6 +21,7 @@ from rcr.common.protocol import (
 from rcr.common.provenance import artifact_provenance, config_digest
 from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.statistics import album_bootstrap
+from rcr.whoweave import SCORER_ARCHITECTURE, bank_schema, scorer_schema
 from rcr.whoweave.ablation import ABLATION_LABELS, ABLATION_REGISTRY
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.rerank.metrics import METRIC_DECIMALS
@@ -43,8 +44,8 @@ METRICS = {
     "Full-R@1": "full_r1",
     "Full-R@5": "full_r5",
     "Full-R@10": "full_r10",
-    "CandidateRecall@500": "candidate_recall_500",
-    "success@500": "candidate_success_at_500",
+    "CandidateRecall@K": "candidate_recall",
+    "success@K": "candidate_success_at_k",
     "ID-negative subset Full-mAP": "id_negative_subset_full_map",
     "ID-negative subset n": "id_negative_subset_n",
 }
@@ -80,7 +81,7 @@ def metric_values(
         result["macro_full_map"] = float(
             np.mean([result[c] for c in CASE_TYPES if c in result])
         )
-    for key in ("candidate_recall_500", "candidate_success_at_500"):
+    for key in ("candidate_recall", "candidate_success_at_k"):
         if key in per_query:
             result[key] = 100 * float(per_query[key].mean())
     if "has_id_negative" in per_query:
@@ -131,7 +132,9 @@ def evaluation_manifest(
         membership_sha256=memberships.sha256,
     )
     manifest.update(
-        format="whoweave-evaluation-4",
+        format="whoweave-evaluation-5",
+        scorer_schema=scorer_schema(cfg),
+        shortlist_size=cfg["coarse"]["scoring"]["shortlist_size"],
         split=split,
         ablation=cfg["ablation"],
         comparison_config_digest=config_digest(comparison_config(cfg)),
@@ -236,11 +239,19 @@ def _load_group(directory: Path) -> tuple[list[dict], list[dict]]:
     manifests, queries = [], []
     for path in paths:
         manifest = json.loads(path.read_text())
-        if manifest.get("format") != "whoweave-evaluation-4":
+        if manifest.get("format") != "whoweave-evaluation-5":
             raise ValueError(
                 f"{path}: unsupported evaluation format; rebuild with the current code"
             )
+        if manifest.get("scorer_schema", {}).get("architecture") != SCORER_ARCHITECTURE:
+            raise ValueError(f"{path}: expected shared-sentence direct scorer")
+        if manifest["scorer_schema"].get("bank") != bank_schema() or (
+            "resolved_config" in manifest
+            and manifest["scorer_schema"] != scorer_schema(manifest["resolved_config"])
+        ):
+            raise ValueError(f"{path}: incompatible image feature schema")
         required = {
+            "shortlist_size",
             "config_digest",
             "comparison_config_digest",
             "data_snapshot",
@@ -302,7 +313,9 @@ def _load_group(directory: Path) -> tuple[list[dict], list[dict]]:
             f"{expected}, found {actual}"
         )
     keys = (
+        "scorer_schema",
         "comparison_config_digest",
+        "shortlist_size",
         "data_snapshot",
         "source_digest",
         "expected_fit_seeds",
@@ -331,9 +344,9 @@ def _validate_query(query: dict, split: str) -> None:
     required = {
         *QUERY_KEYS,
         *IDENTITY_KEYS,
-        "base_full_ap",
-        "base_id_filtered_full_ap",
-        "base_id_r1",
+        "initial_full_ap",
+        "initial_id_filtered_full_ap",
+        "initial_id_r1",
     }
     if missing := required - query.keys():
         raise ValueError(f"per-query bundle lacks fields: {sorted(missing)}")
@@ -411,6 +424,7 @@ def _compatible(
 ) -> None:
     for key in (
         "comparison_config_digest",
+        "shortlist_size",
         "data_snapshot",
         "source_digest",
         "expected_fit_seeds",
@@ -439,11 +453,7 @@ def _same_pipeline(main, other, *, same_split):
     for key in ("membership_sha256", "coarse_checkpoint_sha256"):
         if main[key] != other[key]:
             raise ValueError(f"paired seed manifests disagree on {key}")
-    arm = ABLATION_REGISTRY.get(other.get("ablation"))
-    allowed = {"condition_views"} if getattr(arm, "ownership_mode", None) else set()
-    if getattr(arm, "refit_joint_basis", False):
-        allowed.add("scene_tokens")
-    _compatible(main, other, same_split=same_split, allowed_evidence=allowed)
+    _compatible(main, other, same_split=same_split)
 
 
 def aggregate_results(
@@ -499,77 +509,50 @@ def aggregate_results(
             for m, r in zip(manifests, seed_rows, strict=True)
         )
         if name == "WhoWeave":
-            if all("initial_full_ap" in q for q in queries):
-                initial = [
-                    metric_values(
-                        {
-                            **{
-                                k: q[k]
-                                for k in (
-                                    "candidate_recall_500",
-                                    "candidate_success_at_500",
-                                    "has_id_negative",
-                                )
-                                if k in q
-                            },
-                            **{
-                                k.removeprefix("initial_"): v
-                                for k, v in q.items()
-                                if k.startswith("initial_")
-                            },
+            initial = [
+                metric_values(
+                    {
+                        **{
+                            k: q[k]
+                            for k in (
+                                "candidate_recall",
+                                "candidate_success_at_k",
+                                "has_id_negative",
+                            )
+                            if k in q
                         },
-                        q["case_types"],
-                        reporting=True,
-                    )
-                    for q in queries
-                ]
-                rows.extend(
-                    {
-                        "configuration": "Initial retrieval",
-                        "split": split,
-                        "row_type": "initial_reference_seed",
-                        "fit_seed": m["fit_seed"],
-                        "metrics": values,
-                    }
-                    for m, values in zip(manifests, initial, strict=True)
+                        **{
+                            k.removeprefix("initial_"): v
+                            for k, v in q.items()
+                            if k.startswith("initial_")
+                        },
+                    },
+                    q["case_types"],
+                    reporting=True,
                 )
-                rows.append(
-                    {
-                        "configuration": "Initial retrieval",
-                        "split": split,
-                        "row_type": "initial_reference",
-                        "metrics": seed_statistics(initial),
-                    }
-                )
-            base_rows = []
-            for manifest_row, query in zip(manifests, queries, strict=True):
-                coarse = {
-                    key.removeprefix("base_"): value
-                    for key, value in query.items()
-                    if key.startswith("base_")
+                for q in queries
+            ]
+            rows.extend(
+                {
+                    "configuration": "Initial retrieval",
+                    "split": split,
+                    "row_type": "initial_reference_seed",
+                    "fit_seed": m["fit_seed"],
+                    "metrics": values,
                 }
-                values = metric_values(coarse, query["case_types"], reporting=True)
-                base_rows.append(values)
-                rows.append(
-                    {
-                        "configuration": "Correspondence base",
-                        "split": split,
-                        "row_type": "base_reference_seed",
-                        "fit_seed": manifest_row["fit_seed"],
-                        "metrics": values,
-                    }
-                )
+                for m, values in zip(manifests, initial, strict=True)
+            )
             rows.append(
                 {
-                    "configuration": "Correspondence base",
+                    "configuration": "Initial retrieval",
                     "split": split,
-                    "row_type": "base_reference",
-                    "metrics": seed_statistics(base_rows),
+                    "row_type": "initial_reference",
+                    "metrics": seed_statistics(initial),
                 }
             )
             for prefix, label in (
                 ("reassigned", "condition reassignment"),
-                ("view_swap", "Subject-view swap"),
+                ("membership_swap", "Singleton membership swap"),
             ):
                 if all(f"{prefix}_full_ap" in q for q in queries):
                     diagnostic = [

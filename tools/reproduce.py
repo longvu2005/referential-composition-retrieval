@@ -106,11 +106,15 @@ def main(argv=None):
         predictions = torch.load(
             directory / "rankings.pt", map_location="cpu", weights_only=True
         )
+        from rcr.whoweave.coarse.schema import SCORE_SCHEMA_VERSION
+
+        if predictions.get("score_schema_version") != SCORE_SCHEMA_VERSION:
+            raise ValueError("unsupported score schema; rebuild with the current code")
         report = evaluate_retrieval_output(
             data,
             split_samples(data, "val"),
             predictions,
-            tuple(sorted({500, cfg["coarse"]["scoring"]["shortlist_size"]})),
+            (cfg["coarse"]["scoring"]["shortlist_size"],),
             split="val",
         )
         report["reproduction"] = {

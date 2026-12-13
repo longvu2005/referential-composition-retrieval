@@ -48,11 +48,11 @@ ALLOW_TEST=1 bash scripts/whoweave.bash test
 The driver separates TRAIN/VAL ablations, locking and final TEST. `train` prepares shared frozen caches, then
 completes each independent pipeline in `pipeline.seeds: [0,7,21]`. Grounding,
 coarse, scene basis and reranker all use the same seed and separate directories
-under `runs/official/whoweave-v2/seed-<s>/`. `val` evaluates selected models. Gated `test`
+under `runs/official/whoweave-sentence-v1/seed-<s>/`. `val` evaluates selected models. Gated `test`
 verifies the all-seed/all-method manifest, extracts public TEST features,
-predicts membership, builds label-free evidence and evaluates all locked methods. All 19 reranker arms use the same
-20-epoch selection protocol; ownership evidence dependencies are prepared first.
-The end-to-end ownership arm and grounding registry have separate upstream chains.
+predicts membership, builds label-free evidence and evaluates all locked methods. All 15 reranker arms use the same
+20-epoch selection protocol and share the main frozen evidence.
+Grounding controls require separate upstream chains.
 
 `PYTHON` defaults to `.venv-whoweave/bin/python`, `CONFIG` to
 `configs/whoweave.yaml`, and `EXTRA` accepts dotted overrides such as
@@ -60,8 +60,8 @@ The end-to-end ownership arm and grounding registry have separate upstream chain
 environment lock must be populated before official execution. See the
 [run guide](../docs/whoweave_runs.md) for resume and evidence reuse.
 
-Immutable results are published to `results/official/whoweave-v2/<split>/seed-<s>/` and
-`results/official/whoweave-v2/ablations/<name>/<split>/seed-<s>/`. Reports contain all three
+Immutable results are published to `results/official/whoweave-sentence-v1/<split>/seed-<s>/` and
+`results/official/whoweave-sentence-v1/ablations/<name>/<split>/seed-<s>/`. Reports contain all three
 independent pipelines, Mean ± sample Std (ddof=1), selected checkpoint hashes,
 full selection tables and paired per-seed ablation deltas.
 
@@ -70,14 +70,15 @@ full selection tables and paired per-seed ablation deltas.
 | `prepare-assets` | Fetch BPJDet-S and the pinned SigLIP 2 towers |
 | `build-features` | Build or reuse detections, crops, scene and text caches; `--part text` builds text independently |
 | `build-identity-supervision` | Align TRAIN head identities to detection slots |
-| `train-coarse` | Fit identity correspondence on TRAIN using the `train-grounding` membership. `--resume` continues from `last.pt`. |
-| `retrieve-coarse` | Generate rankings |
+| `train-coarse` | Fit TRAIN identity projections with OOF membership. Select by VAL CandidateRecall@K and earliest epoch. `--resume` continues from `last.pt`. |
+| `retrieve-coarse` | Generate the full stable S_init order and shortlist |
 | `evaluate-coarse` | Evaluate saved rankings |
 | `run-coarse-evaluation` | Retrieve and evaluate a split |
 | `train-grounding` | TRAIN full/fold fits, VAL epoch selection and aligned OOF prediction |
 | `predict-grounding` | Public TEST predictions from the locked selected model; no fitting |
-| `build-evidence` | Build frozen banks, Subject views and APSI scene-tokenes; `--part`, `--split` and `--compare-with` control the build |
-| `train-reranker` | Train stage 2 using `rerank.model` and `rerank.train` |
+| `fit-evidence` | Export selected parameters, build the TRAIN candidate bank, encode shared sentences and fit the TRAIN scene basis |
+| `build-evidence` | Build frozen caption/count banks, shared sentences and APSI scene tokens. `--part`, `--split` and `--compare-with` control the build |
+| `train-reranker` | Fit or verify TRAIN normalization, then train direct rho using `rerank.model` and `rerank.train` |
 | `evaluate-reranker` | Evaluate stage 2 using `rerank.evaluate`; `--split` overrides its split |
 
 Each command takes `--config`. Pass `--set key=value` to override a key present

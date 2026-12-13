@@ -2,7 +2,7 @@
 
 Run `python tools/run.py build-evidence --config configs/whoweave.yaml --seed S` from the
 repository root. `--split` overrides `evidence.splits` (TRAIN and VAL by default).
-`--part` selects `candidate-bank`, `condition-views`, `scene-tokens`, or `all`.
+`--part` selects `candidate-bank`, `condition-sentences`, `scene-tokens`, or `all`.
 `fit-evidence --seed S` is a separate TRAIN-only phase in the train driver.
 Builds require the matching fitted artifacts and never fit, including a fresh
 VAL-only build.
@@ -16,7 +16,8 @@ reference-member and coarse-seed order.
 ## Candidate banks
 
 `candidate-bank` uses the coarse model and frozen reference membership. It stores
-the original S_init shortlist and its four-component S_base scores. TRAIN retains the greedy three-way album-component
+the original S_init shortlist and FP32 `image_features[Q,K,2]` in fixed order
+`[z_caption, log1p(n)]`. Here n counts valid person detections. TRAIN retains the greedy three-way album-component
 partition and its group/chunk query order. VAL/TEST retain the complete coarse tail;
 TRAIN omits it, so `evaluate-reranker --split train` refuses complete-gallery metrics.
 
@@ -27,21 +28,15 @@ without opening held-out labels. TEST uses a separate label-free extension and
 never enters the combined TRAIN/VAL bank. Banks record `membership_sha256` and
 `coarse_checkpoint_sha256`. Rebuilding one split preserves the others.
 
-## Condition views
+## Shared condition sentences
 
-`condition-views` encodes anonymized pair sentences using mention spans, nine
-learned token ownership features, and log visibility in every text attention layer.
-It uses 64 tokens including end-of-sequence (EOS) and visible padding. Eligibility is determined after tokenization: both roles need a complete mention.
-Missing or partial mentions use the same sentence view for both roles and do not
-fit ownership. Single Subjects always use the sentence. Plural nouns follow public
-text, independent of predicted member count. Plans use only public text/slots.
-The index records truncation and fallback reasons per query/split. Only requested queries are encoded.
-
-`condition-views.pt` stores vectors and `token_ownership_weights`.
-`condition-view-index.json` is a versioned record with `sample_to_encoding_row`
-and `membership_sha256`; each sample maps to an integer plan row. The frozen
-weights come from the SHA-bound `seed-S/fitted/ownership.pt`, fitted on TRAIN.
-Pretrained EOS and temperature come from `fitted/pretrained.pt`.
+`condition-sentences` reads public changes, validates Subject IDs, preserves
+plurality, anonymizes mentions and runs the pinned unmasked frozen tower.
+The last-position head is normalized and saved in `condition-sentences.pt`
+as FP16 [encoding rows,768]. The companion `condition-sentence-index.json`
+binds public sample IDs to rows and records the seed, membership SHA and
+encoder contract. Missing text has no lookup row. New splits append rows.
+This cache is independent of the initial retrieval caption readout.
 
 ## Scene tokens
 
@@ -72,7 +67,7 @@ inventory before images and requires non-null JPEG quality. See the
 
 TEST-only builds require the fitted TRAIN/VAL scene-token cache. They reuse the
 basis and retained coordinates exactly and encode only missing TEST candidates.
-Missing TRAIN banks, condition views or scene tokens cause refusal; TEST never
+Missing TRAIN banks, shared sentences or scene tokens cause refusal; TEST never
 fits a new basis. Without TEST permission, existing TEST banks are excluded from
 scene-token construction.
 
@@ -93,16 +88,16 @@ configuration and VAL fingerprint must match the selected coarse model.
 Run builders serially; shared tensor outputs are replaced atomically.
 
 Reranker checkpoints hash the consumed TRAIN bank tensors, crop rows, condition
-view rows by sample ID, candidate scene rows by image ID, basis, detection patch
+sentence rows by sample ID, candidate scene rows by image ID, basis, detection patch
 boxes and coarse identity projections. Evaluation recomputes these hashes and
 refuses changes. Extending evidence preserves provenance when retained TRAIN
 values remain identical.
 
 `--compare-with DIR` builds fresh outputs and prints one JSON line per part;
 output paths must be separate from DIR. Candidate-bank checks align sample IDs
-and compare shortlist order, correspondence scores/components, labels, reference
-membership and gallery geometry. Condition-view checks use
-`condition-view-index.json` to compare per-Subject/sentence cosine and absolute
+and compare shortlist order, caption and log count, labels, reference
+membership and gallery geometry. Shared sentence checks use
+`condition-sentence-index.json` to compare per-sentence cosine and absolute
 gaps. Scene-token checks align image rows and report raw and sign-aligned
 coordinate/basis gaps, subspace agreement, image coverage and geometry.
 `evidence.comparison.crop_vectors_path` and
@@ -110,4 +105,4 @@ coordinate/basis gaps, subspace agreement, image coverage and geometry.
 DIR. These diagnostics retain their existing calculations and thresholds.
 
 Builder settings are in `configs/whoweave.yaml`: `evidence.candidate_bank`,
-`evidence.condition_views`, `evidence.scene_tokens`, and `evidence.comparison`.
+`evidence.condition_sentences`, `evidence.scene_tokens`, and `evidence.comparison`.

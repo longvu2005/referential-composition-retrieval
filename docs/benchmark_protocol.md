@@ -6,10 +6,10 @@ excluded from scoring interfaces. See the [TEST boundary](whoweave_test_boundary
 
 Each query ranks its complete split gallery, excluding the reference. Every
 eligible image occurs once. Gallery order breaks initial ties; original S_init
-shortlist order breaks base and reranker ties. The tail retains S_init order.
-Partial Hungarian matching with private NULLs and a strict cosine >0.30 belongs
-to S_base. The reranker pools all people softly; it guarantees no distinct-person
-assignment. No BHC term or fitted calibration is used.
+shortlist order breaks direct rho ties. The tail retains S_init order.
+The scorer uses pooled person evidence and TRAIN-standardized caption and log
+count. Reference–candidate Hungarian matching has been removed. GT alignment
+and the grounder decoder keep their solvers.
 
 ID positives contain every required identity. Full positives satisfy the full
 reviewed query and must be a subset of ID positives. Projection to the query
@@ -21,8 +21,8 @@ split happens in memory; stored annotations are never rewritten.
 | Macro Full-mAP | Equal mean of INDIVIDUAL, GROUP, DUAL, RELATIONAL mAP; all four required for reported Macro inference |
 | Per-type mAP | Full AP mean within each of the four types, with n |
 | ID-R@1 | At least one ID positive at rank 1 |
-| CandidateRecall@500 | Fraction of all Full positives in the original S_init first 500 |
-| success@500 | At least one Full positive in those 500; distinct from fraction retained |
+| CandidateRecall@K | Fraction of all Full positives in the original S_init first K (default 500) |
+| success@K | At least one Full positive in those K; distinct from fraction retained |
 | ID-filtered Full-mAP | Keep ID positives from both head and tail in ranking order, then AP against all Full positives |
 | ID-negative subset | Queries with at least one ID-positive/Full-negative image; Full-mAP and n. Includes semantic errors beyond binding |
 | TRAIN usable lists | Both positive and negative in shortlist; report usable fraction and counts skipped for either missing side in bank metadata |
@@ -36,7 +36,7 @@ Grounding fits TRAIN full + five connected-album OOF folds for 15 epochs, select
 5/10/15 by aligned-subject mean F1 (each Subject has at least one aligned detection),
 and applies the same selected epoch to OOF. This is not full-ID coverage.
 Coarse completes 10 sampling epochs and selects 3/7/10 lexicographically by
-CandidateRecall@500, base Full-mAP, earlier epoch. Ownership/basis/moments fit TRAIN
+CandidateRecall@K, then earlier epoch. Basis and moments fit TRAIN
 only. Reranker completes 20 epochs and selects 5/10/15/20 by mean Full and Macro
 Full-mAP, earlier epoch on an unrounded tie. All seeds 0,7,21 are independent
 complete pipelines. The [method](whoweave_method.md) defines losses and fallbacks.

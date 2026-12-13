@@ -10,6 +10,7 @@ from unittest.mock import patch
 import torch
 
 from rcr.whoweave.ablation import normalization_probe
+from rcr.whoweave.rerank.model import IdentityBoundReranker
 
 
 @torch.no_grad()
@@ -77,11 +78,57 @@ def old_score_shortlist(
     return run["correspondence_base_scores"] + out
 
 
+# Only the archived golden tests read the historical three random rows.
+# The production sentence cache always has rank 2.
+
+_original_features = IdentityBoundReranker.features
+
+
+class _ArchivedLookup:
+    def __init__(self, table, slots):
+        self.table = table
+        self.slots = slots
+        self.ndim = 2
+        self.shape = table[:, 2].shape
+
+    def __len__(self):
+        return len(self.table)
+
+    def __getitem__(self, rows):
+        return self.table[rows, self.slots]
+
+
+def _features(self, ev, run, pick, *args, **kwargs):
+    import copy
+
+    ev = copy.copy(ev)
+    slots = run["reference_subject_indices"]
+    if getattr(self, "diagnostic", None) == "membership-swap":
+        slots = torch.where(
+            run["has_two_subjects"][:, None] & (slots >= 0), 1 - slots, slots
+        )
+        run = dict(run, reference_subject_indices=slots)
+    valid = (run["reference_detection_rows"][pick] >= 0) & (
+        run["condition_sentence_rows"][pick, None] >= 0
+    )
+    ev.condition_sentences = _ArchivedLookup(ev.historical_text, slots[pick][valid])
+    return _original_features(self, ev, run, pick, *args, **kwargs)
+
+
 @contextmanager
 def historical_reassignment_context():
     with (
+        patch.object(IdentityBoundReranker, "features", _features),
+        patch(
+            "rcr.whoweave.rerank.model.sentence_slots",
+            lambda table, rows: table.table[rows, :2],
+        ),
         patch("rcr.whoweave.rerank.model.reassign_condition_rows", old_reassign),
         patch("test_whoweave.score_shortlist", old_score_shortlist),
+        patch(
+            "rcr.whoweave.rerank.model.rho_input_layer",
+            lambda dim, hidden, extra: torch.nn.Linear(dim + 5 + extra, hidden),
+        ),
     ):
         yield
 

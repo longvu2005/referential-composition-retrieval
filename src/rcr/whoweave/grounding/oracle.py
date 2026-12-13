@@ -7,9 +7,10 @@ import numpy as np
 import torch
 
 from rcr.common.data import load_rcr_data, split_image_ids, split_inputs, split_samples
+from rcr.whoweave import bank_schema
 from rcr.whoweave.coarse.membership import ReferenceMembership
 from rcr.whoweave.coarse.model import CoarseRetrievalModel
-from rcr.whoweave.coarse.ranking import retrieval_settings, retrieve_rankings
+from rcr.whoweave.coarse.ranking import retrieve_rankings
 from rcr.whoweave.evidence import load_evidence_artifact
 from rcr.whoweave.evidence.candidate_bank import candidate_labels, pack_candidate_bank
 from rcr.whoweave.features.encoders import PooledTextCache
@@ -20,7 +21,7 @@ from rcr.whoweave.rerank.metrics import per_query_gallery_metrics
 from rcr.whoweave.rerank.probes import paired_probe_summary
 
 
-def oracle_ownership(samples, cache, data, settings, *, split):
+def oracle_memberships(samples, cache, data, settings, *, split):
     if split != "val":
         raise PermissionError("oracle membership is a VAL diagnostic only")
     owners, full = [], []
@@ -74,7 +75,7 @@ def oracle_membership_probe(cfg, ev, model, stats, *, split="val"):
     by_id = {s["sample_id"]: s for s in split_samples(data, "val")}
     public = {s["sample_id"]: s for s in split_inputs(data, "val")}
     samples = [by_id[s] for s in run["sample_ids"]]
-    owners, enough = oracle_ownership(
+    owners, enough = oracle_memberships(
         samples, cache, data, cfg["supervision"], split=split
     )
     checkpoint = torch.load(
@@ -94,8 +95,7 @@ def oracle_membership_probe(cfg, ev, model, stats, *, split="val"):
         prompts,
         ev.device,
         gallery_ids=gallery,
-        ownership=owners,
-        settings=retrieval_settings(cfg["coarse"]["retrieve"]),
+        reference_sets=owners,
     )
     raw = pack_candidate_bank(
         out,
@@ -104,10 +104,12 @@ def oracle_membership_probe(cfg, ev, model, stats, *, split="val"):
         cfg["evidence"]["candidate_bank"]["reference_capacity"],
     )
     top = out["shortlist_indices"].cpu().long()
-    initial = out["initial_rankings"].cpu().long()
+    initial = out["rankings"].cpu().long()
     indices = torch.tensor([cache.by_id[g] for g in gallery])
     raw.update(candidate_labels(data, samples, gallery, top, initial))
+
     raw.update(
+        bank_schema=bank_schema(),
         sample_ids=run["sample_ids"],
         split="val",
         case_types=run["case_types"],

@@ -1,6 +1,4 @@
-"""Frozen evidence: build identity correspondence banks, Subject
-views and APSI patch caches.
-"""
+"""Frozen evidence: build S_init banks, shared sentences and APSI patch caches."""
 
 from __future__ import annotations
 
@@ -14,6 +12,7 @@ from rcr.common.data import load_rcr_data, load_rcr_inputs
 from rcr.common.protocol import active_seeds, test_access_scope, test_gate_record
 from rcr.common.provenance import artifact_provenance, record_artifact
 from rcr.common.runtime import configure_determinism, resolve_device
+from rcr.whoweave import IMAGE_FEATURE_NAMES, bank_schema
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 
 EVIDENCE_FORMAT = "whoweave-frozen-evidence-4"
@@ -32,7 +31,7 @@ def load_crop_vectors(cfg):
 
 
 def load_condition_index(path: str | Path) -> dict:
-    """Read the canonical condition-view lookup and its provenance."""
+    """Read the canonical condition sentence lookup and its provenance."""
     record = json.loads(Path(path).read_text())
     if (
         not isinstance(record, dict)
@@ -100,6 +99,35 @@ def validate_splits(cfg: dict, splits: tuple[str, ...] | list[str]) -> list[str]
     return splits
 
 
+def validate_bank_features(record):
+    """Reject old banks before consuming even a single candidate row."""
+    ids = record.get("candidate_image_indices")
+    count = record.get("candidate_detection_counts")
+    x = record.get("image_features")
+    if (
+        record.get("bank_schema") != bank_schema()
+        or not isinstance(ids, torch.Tensor)
+        or ids.ndim != 2
+        or ids.dtype not in (torch.int32, torch.int64)
+        or not isinstance(x, torch.Tensor)
+        or x.shape != (*ids.shape, len(IMAGE_FEATURE_NAMES))
+        or x.dtype != torch.float32
+        or not torch.isfinite(x).all()
+    ):
+        raise ValueError(
+            "expected two-column image_features [Q,K,2] ordered "
+            "[z_caption, log1p(n)]; rebuild candidate bank"
+        )
+    if (
+        not isinstance(count, torch.Tensor)
+        or count.shape != ids.shape
+        or count.dtype not in (torch.int16, torch.int32, torch.int64)
+        or (count < 0).any()
+        or not torch.equal(x[..., 1], count.float().log1p())
+    ):
+        raise ValueError("candidate detection counts disagree with log1p(n)")
+
+
 def load_candidate_bank_split(cfg: dict, seed: int, split: str) -> dict:
     """Deserialize only one split, so fitting never opens held-out bank labels."""
     validate_splits(cfg, [split])
@@ -114,6 +142,7 @@ def load_candidate_bank_split(cfg: dict, seed: int, split: str) -> dict:
             f"--split {split}"
         )
     record = load_evidence_artifact(path)
+    validate_bank_features(record)
     if record.get("split", split) != split or record.get("seed", seed) != seed:
         raise ValueError("candidate bank split/seed differs from the requested source")
     if split == "test" and any(
@@ -160,7 +189,7 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
     from rcr.whoweave.evidence import (
         candidate_bank,
         checks,
-        condition_views,
+        condition_sentences,
         scene_inputs,
         scene_tokens,
     )
@@ -175,7 +204,7 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
         cfg = test_input_config(cfg)
         verify_test_features(cfg)
     ev = cfg["evidence"]
-    if part not in ("candidate-bank", "condition-views", "scene-tokens", "all"):
+    if part not in ("candidate-bank", "condition-sentences", "scene-tokens", "all"):
         raise ValueError(f"unknown evidence part: {part}")
     if list_missing_images is not None:
         if part != "scene-tokens" or compare_with is not None:
@@ -191,8 +220,8 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
             ev[k]
             for k in (
                 "candidate_bank_dir",
-                "condition_views_path",
-                "condition_view_index_path",
+                "condition_sentences_path",
+                "condition_sentence_index_path",
                 "scene_tokens_path",
                 "detection_patch_boxes_path",
                 "crop_vectors_path",
@@ -208,8 +237,8 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
     from rcr.whoweave.fitted import load_phase
 
     load_phase(cfg, "identity")
-    if part in ("condition-views", "all"):
-        load_phase(cfg, "ownership")
+    if part in ("condition-sentences", "all"):
+        load_phase(cfg, "pretrained")
     if part in ("scene-tokens", "all"):
         load_phase(cfg, "scene-basis")
     configure_determinism(cfg["runtime"]["deterministic"])
@@ -228,7 +257,7 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
     reports = {}
     for name, builder in (
         ("candidate-bank", candidate_bank.build_candidate_banks),
-        ("condition-views", condition_views.build_condition_views),
+        ("condition-sentences", condition_sentences.build_condition_sentences),
         ("scene-tokens", scene_tokens.build_scene_token_cache),
     ):
         if part not in (name, "all"):
@@ -239,16 +268,10 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
         from rcr.common.torch_io import tensor_digest
 
         state_path = Path(ev["candidate_bank_dir"]).parent / "evidence-state.json"
-        from rcr.whoweave.evidence.condition_views import ownership_mode
-
-        if ownership_mode(cfg) != "learned":
-            # TRAIN/VAL and the locked TEST extension share a variant directory,
-            # but consume different views and cache signatures. Bind state to
-            # the view artifact so inference never reuses or rewrites fit state.
-            state_path = Path(ev["condition_views_path"]).with_suffix(".state.json")
         signature = tensor_digest(
             {
                 "seed": active_seeds(cfg)[0],
+                "bank_schema": bank_schema(),
                 "source": source_digest(),
                 "config": {
                     k: v
@@ -323,9 +346,9 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
                     )
                 ],
             ],
-            "condition-views": [
-                Path(ev["condition_views_path"]),
-                Path(ev["condition_view_index_path"]),
+            "condition-sentences": [
+                Path(ev["condition_sentences_path"]),
+                Path(ev["condition_sentence_index_path"]),
             ],
             "scene-tokens": [
                 Path(ev["scene_tokens_path"]),
@@ -333,7 +356,10 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
             ],
         }
         for path in outputs[name]:
-            record_artifact(path, provenance)
+            if name == "candidate-bank" and path.name.startswith("candidate-bank-"):
+                record_artifact(path, {**provenance, "bank_schema": bank_schema()})
+            else:
+                record_artifact(path, provenance)
             state["files"][str(path)] = sha256_file(path)
         state["completed"][name] = sorted(
             set(state["completed"].get(name, [])) | set(work_splits)
@@ -355,7 +381,6 @@ def fit_evidence(cfg):
     require_training(cfg)
     from rcr.common.protocol import pipeline_seed
     from rcr.common.runtime import seed_everything
-    from rcr.whoweave.evidence.ownership import fit_token_ownership
     from rcr.whoweave.evidence.scene_tokens import fit_scene_projection
     from rcr.whoweave.features.pretrained import record_pretrained_constants
     from rcr.whoweave.fitted import export_coarse_phases
@@ -366,6 +391,11 @@ def fit_evidence(cfg):
     export_coarse_phases(cfg)
     record_pretrained_constants(cfg)
     build_frozen_evidence(cfg, split="train", part="candidate-bank")
-    fit_token_ownership(cfg)
-    build_frozen_evidence(cfg, split="train", part="condition-views")
-    fit_scene_projection(cfg)
+    build_frozen_evidence(cfg, split="train", part="condition-sentences")
+    # Match the configured CPU reduction order for the FP64 joint basis.
+    previous_threads = torch.get_num_threads()
+    try:
+        torch.set_num_threads(cfg["evidence"]["threads"])
+        fit_scene_projection(cfg)
+    finally:
+        torch.set_num_threads(previous_threads)

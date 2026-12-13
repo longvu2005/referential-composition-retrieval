@@ -19,7 +19,6 @@ from torch.nn import Module
 from rcr.common.geometry import letterbox_geometry
 from rcr.common.protocol import pipeline_seed
 from rcr.whoweave.evidence import (
-    load_condition_index,
     load_crop_vectors,
     load_evidence_artifact,
     save_evidence_artifact,
@@ -126,7 +125,7 @@ def fit_scene_basis(
     from rcr.common.protocol import require_training
 
     require_training(cfg)
-    ev, p = cfg["evidence"], cfg["evidence"]["scene_tokens"]
+    p = cfg["evidence"]["scene_tokens"]
     g = torch.Generator().manual_seed(pipeline_seed(cfg))
     train_images = torch.unique(train["candidate_image_indices"].long().flatten())
     train_slots = slot[train_images]
@@ -139,17 +138,17 @@ def fit_scene_basis(
     patch = patch[
         torch.randperm(count * units.shape[1], generator=g)[: p["max_sampled_patches"]]
     ].float()
-    vectors = F.normalize(
-        load_evidence_artifact(ev["condition_views_path"])["vectors"].float(), dim=-1
-    )
-    index = load_condition_index(ev["condition_view_index_path"])[
-        "sample_to_encoding_row"
-    ]
+    from rcr.whoweave.evidence.condition_sentences import load_sentences
+
+    vectors, lookup = load_sentences(cfg)
+    vectors = F.normalize(vectors.float(), dim=-1)
+    index = lookup["sample_to_encoding_row"]
     texts = torch.tensor([index.get(s, -1) for s in train["sample_ids"]])
-    text = vectors[texts[texts >= 0]][:, :3].reshape(-1, 768)
+    # Match the O-S TRAIN Gram accumulation, including row multiplicity.
+    text = vectors[texts[texts >= 0]].repeat_interleave(3, dim=0)
     text = text[text.norm(dim=-1) > 0.5]
     if not len(text):
-        raise ValueError("APSI basis has no TRAIN views")
+        raise ValueError("APSI basis has no TRAIN sentences")
     offsets = common["offsets"].long()
     dets = torch.cat(
         [
@@ -165,12 +164,9 @@ def fit_scene_basis(
         name: x.double().T @ x.double()
         for name, x in (("patch", patch), ("text", text), ("crop", crop))
     }
-    if p["basis_source"] == "joint":
-        gram = sum(x / torch.trace(x) for x in grams.values())
-    elif p["basis_source"] in ("patch", "text"):
-        gram = grams[p["basis_source"]]
-    else:
-        raise ValueError("APSI basis_source must be joint, patch or text")
+    if p["basis_source"] != "joint":
+        raise ValueError("APSI requires the joint TRAIN basis")
+    gram = sum(x / torch.trace(x) for x in grams.values())
     energy, vectors = torch.linalg.eigh(gram.double())
     rank = p["basis_rank"]
     if not 0 < rank <= 768:
@@ -288,7 +284,7 @@ def fit_scene_projection(cfg: dict) -> None:
     from rcr.common.runtime import resolve_device
     from rcr.whoweave.fitted import load_phase, phase_path, publish_phase
 
-    load_phase(cfg, "ownership")
+    load_phase(cfg, "identity")
     if phase_path(cfg, "scene-basis").exists():
         load_phase(cfg, "scene-basis")
         return
@@ -300,7 +296,7 @@ def fit_scene_projection(cfg: dict) -> None:
     images = sorted(chosen, key=lambda i: str(data.image_path(common["image_ids"][i])))
     slot = torch.full((len(common["image_ids"]),), -1, dtype=torch.long)
     slot[images] = torch.arange(len(images))
-    diagnostics = {}
+    diagnostics: dict = {}
     with native_scene_units(cfg, data, common, images, resolve_device(cfg)) as units:
         basis, energy = fit_scene_basis(
             units, slot, common, banks[0]["train"], cfg, diagnostics=diagnostics
@@ -309,35 +305,16 @@ def fit_scene_projection(cfg: dict) -> None:
         Path(cfg["evidence"]["candidate_bank_dir"])
         / f"candidate-bank-seed-{pipeline_seed(cfg)}-train.pt"
     )
-    # The live view table later appends VAL. Freeze only the TRAIN rows actually
-    # consumed by the basis, so extension cannot invalidate fitted provenance.
-    train = banks[0]["train"]
-    index = load_condition_index(cfg["evidence"]["condition_view_index_path"])[
-        "sample_to_encoding_row"
-    ]
-    vectors = load_evidence_artifact(cfg["evidence"]["condition_views_path"])["vectors"]
-    train_text_path = phase_path(cfg, "scene-basis").with_name(
-        "scene-basis-text-train.pt"
-    )
-    save_evidence_artifact(
-        {
-            "sample_ids": train["sample_ids"],
-            "vectors": {
-                sid: vectors[index[sid]] if sid in index else None
-                for sid in train["sample_ids"]
-            },
-        },
-        train_text_path,
-    )
+    from rcr.whoweave.evidence.condition_sentences import training_sentence_digest
+
     publish_phase(
         cfg,
         "scene-basis",
         {"basis": basis, "retained_energy_fraction": energy},
         [
-            phase_path(cfg, "ownership"),
+            phase_path(cfg, "identity"),
             phase_path(cfg, "pretrained"),
             train_path,
-            train_text_path,
         ],
         tracking_metrics={
             "scene-basis/fit_seconds": perf_counter() - started,
@@ -347,6 +324,7 @@ def fit_scene_projection(cfg: dict) -> None:
         details={
             "basis_source": cfg["evidence"]["scene_tokens"]["basis_source"],
             "sampling_seed": pipeline_seed(cfg),
+            "train_sentence_digest": training_sentence_digest(cfg),
             **diagnostics,
         },
     )

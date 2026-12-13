@@ -68,8 +68,8 @@ def test_input_config(cfg):
     for key in (
         "scene_tokens_path",
         "detection_patch_boxes_path",
-        "condition_views_path",
-        "condition_view_index_path",
+        "condition_sentences_path",
+        "condition_sentence_index_path",
     ):
         path = Path(cfg["evidence"][key])
         view["evidence"][key] = str(path.with_name(path.stem + "-test" + path.suffix))

@@ -21,21 +21,19 @@ seed straightforward. They have their own reranker output and tracking journal.
 | Name | job_type / phase | Recorded values |
 | --- | --- | --- |
 | `seed-S/grounding` | `grounding` | `full/*` and `fold-K/*`: actual total loss, membership CE, count NLL, within-set contrast; full-model VAL aligned-Subject mean F1 and eligible/total query counts; full-model selection only; OOF report, fold and input hashes |
-| `seed-S/coarse` | `coarse` | Identity loss and body/head contrastive terms; all existing milestone VAL overall/case metrics and ID-filtered Full-mAP; CandidateRecall@500 and Full-mAP selection values |
-| `seed-S/evidence` | `evidence` | Ownership updates: actual total, listwise, binding and weighted binding loss; preparation/fit/update time, group/row/text counts; fitted ownership/head/scale summaries; scene-basis time, image count, rank and retained energy; pretrained constants and artifact sizes/SHAs |
+| `seed-S/coarse` | `coarse` | Identity loss and body/head contrastive terms; all existing milestone VAL overall/case metrics and ID-filtered Full-mAP; CandidateRecall@K and K for selection, with Full-mAP diagnostic only |
+| `seed-S/evidence` | `evidence` | scene-basis time, image count, rank and retained energy; pretrained constants and artifact sizes/SHAs |
 | `seed-S/rerank[/ABLATION]` | `rerank` | Listwise/total loss; APSI crop and scene shares, kappa/text scale; TRAIN normalization time, counts, moment summaries and SHA; all milestone VAL metrics; unrounded mean of Full/Macro Full-mAP selection value |
-| `evaluation/val`, `evaluation/test` | `evaluation` | Saved aggregator rows: per-seed metrics, Mean and sample Std (`ddof=1`, n=3), base references and ablation rows; summary SHA, manifest hashes and selection records |
+| `evaluation/val`, `evaluation/test` | `evaluation` | Saved aggregator rows: per-seed metrics, Mean and sample Std (`ddof=1`, n=3), S_init references and ablation rows; summary SHA, manifest hashes and selection records |
 
-The evidence run combines ownership optimization and the associated closed-form
-fits so that sizes, timings and hashes have one useful seed-level home. Normalization belongs to rerank. BHC calibration has been removed. There are no extra
+The evidence run reports fit times, sizes and hashes per seed. Normalization belongs to rerank. BHC calibration has been removed. There are no extra
 runs for each statistic or grounding fold. Fold namespaces keep OOF learning
 curves distinct while retaining the full-TRAIN selection decision in one run.
 
 Neural phases also record LR for **every** optimizer group, gradient norm,
 training/validation seconds, CUDA allocated/reserved/peak bytes and utilization
 when Torch/NVML supports it. CPU or missing telemetry providers simply omit GPU
-values. Ownership has an `update` axis because its existing budget is in updates;
-no artificial epochs or changed budget are introduced. Other fitting curves use
+values. Neural fitting curves use
 `epoch` (grounding has `full/epoch` and `fold-K/epoch`); diagnostics use independent
 `step/update` or `step/fold-K/update` axes and `wandb.log_every_steps`.
 
@@ -64,12 +62,11 @@ truth. Evaluation tracking reads `summary.json` after aggregation; it does not
 calculate metrics or seed statistics again.
 
 The journal persists the run ID, delivered-event cursor and per-namespace epoch/
-step cursors. Neural checkpoints/coarse progress and ownership update checkpoints
+step cursors. Neural checkpoints and coarse progress
 retain the same registration. Restarts pass the original ID and `resume="must"`;
 changing the project/identity or losing the original journal is refused. Grounding
 and reranker still replay a partial epoch from its saved optimizer boundary;
-journal event keys skip already-recorded steps/epochs during that replay. Ownership
-now retains its optimizer, sampler and all RNG states at update boundaries.
+journal event keys skip already-recorded steps/epochs during that replay.
 
 W&B offline mode ignores native resume. The adapter therefore writes a distinct
 SDK segment under `tracking/segments/N/`, retaining the **same ID** and monotonically
@@ -103,8 +100,7 @@ the logger.
 Tests use only temporary directories and a stub that intentionally draws from
 Python/NumPy/Torch RNGs in every SDK operation. They compare tiny-model weights,
 optimizer state, losses, metrics and final RNGs bit-exactly with tracking disabled,
-and exercise actual grounding/reranker fits, coarse batch resume and ownership
-update resume. Native GPU telemetry and cloud delivery need the separately approved
+and exercise actual grounding/reranker fits, coarse batch resume and fitted evidence events. Native GPU telemetry and cloud delivery need the separately approved
 host execution; no official feature build or training was started here.
 
 ## Implementation inventory
@@ -122,7 +118,7 @@ src/rcr/whoweave/coarse/identity.py
 src/rcr/whoweave/coarse/selection.py
 src/rcr/whoweave/coarse/train.py
 src/rcr/whoweave/coarse/training_run.py
-src/rcr/whoweave/evidence/ownership.py
+src/rcr/whoweave/evidence/condition_sentences.py
 src/rcr/whoweave/evidence/scene_tokens.py
 src/rcr/whoweave/fitted.py
 src/rcr/whoweave/grounding/model.py
@@ -145,7 +141,7 @@ edited by this task. The test fixture change in `test_whoweave.py` only redirect
 its runtime output root to temporary storage. A suite-wide guard refuses tracking
 writes outside each test's temporary directory, and the SDK is stubbed by default.
 
-## Verification (2026-12-12)
+## Historical verification (2026-12-12, prior architecture)
 
 - Requested Mac torch **2.5.1** interpreter, TMPDIR/PYTHONPATH and pytest flags:
   **254 passed, 3 skipped in 138.44 s**. An explicit `--basetemp` under the supplied

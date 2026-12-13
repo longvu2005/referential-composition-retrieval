@@ -8,18 +8,38 @@ from rcr.common.io import sha256_file, write_json
 from rcr.common.protocol import pipeline_seed
 from rcr.common.provenance import config_digest, source_digest
 from rcr.common.torch_io import save_torch, tensor_digest
+from rcr.whoweave import IMAGE_FEATURE_NAMES, scorer_schema
 
 FORMAT = "whoweave-fitted-phase-2"
+PHASES = frozenset(
+    {"grounding", "identity", "pretrained", "scene-basis", "normalization"}
+)
+
+
+def validate_image_moments(moments):
+    pair = moments.get("image_features")
+    if (
+        not isinstance(pair, (tuple, list))
+        or len(pair) != 2
+        or any(
+            not isinstance(t, torch.Tensor)
+            or t.shape != (len(IMAGE_FEATURE_NAMES),)
+            or not torch.isfinite(t).all()
+            for t in pair
+        )
+        or (pair[1] <= 0).any()
+    ):
+        raise ValueError(
+            "expected two finite TRAIN image means and positive standard "
+            "deviations for [z_caption, log1p(n)]"
+        )
 
 
 def phase_path(cfg, phase):
     root = Path(cfg["grounding"]["predictions_path"]).parent.parent
-    if cfg["ablation"] == "frozen-init-ownership-end-to-end" and phase in (
-        "ownership",
-        "scene-basis",
-    ):
-        return root / "fitted" / cfg["ablation"] / f"{phase}.pt"
-    if phase.startswith("normalization"):
+    if phase not in PHASES:
+        raise ValueError(f"unknown fitted phase {phase}")
+    if phase == "normalization":
         return Path(cfg["rerank"]["output_dir"]) / "normalization.pt"
     return root / "fitted" / f"{phase}.pt"
 
@@ -29,12 +49,7 @@ def phase_config_digest(cfg, phase):
 
     science = scientific_config(cfg)
     # Ablations share frozen upstream; normalization binds its variant.
-    science["ablation"] = (
-        cfg["ablation"]
-        if cfg["ablation"] == "frozen-init-ownership-end-to-end"
-        and phase in ("ownership", "scene-basis")
-        else None
-    )
+    science["ablation"] = cfg["ablation"] if phase == "normalization" else None
     if phase != "normalization":
         science.pop("rerank")
     return config_digest(science)
@@ -63,6 +78,8 @@ def publish_phase(
         "details": details or {},
     }
     if phase == "normalization":
+        validate_image_moments(values["moments"])
+        provenance["scorer_schema"] = scorer_schema(cfg)
         provenance["ablation"] = cfg["ablation"]
     record = {**provenance, "values": values}
     if path.exists():
@@ -92,9 +109,6 @@ def _track_phase(cfg, phase, path, record, tracker, metrics):
         folder = (
             Path(cfg["rerank"]["output_dir"])
             if stage == "rerank"
-            else Path(cfg["evidence"]["condition_views_path"]).parent
-            if stage == "evidence"
-            and cfg["ablation"] == "frozen-init-ownership-end-to-end"
             else phase_path(cfg, phase).parent.parent / stage
         )
         with Tracker(cfg, folder, stage) as owned:
@@ -142,6 +156,12 @@ def load_phase(cfg, phase, *, _seen=None):
     if manifest.get("sha256") != sha256_file(path):
         raise ValueError(f"{phase}: fitted artifact SHA differs")
     record = torch.load(path, map_location="cpu", weights_only=True)
+    if phase == "normalization":
+        if record.get("scorer_schema") != scorer_schema(cfg):
+            raise ValueError(
+                "incompatible two-column normalization schema; refit on TRAIN"
+            )
+        validate_image_moments(record["values"]["moments"])
     if any(
         record.get(k) != v
         for k, v in {
@@ -171,7 +191,8 @@ def load_phase(cfg, phase, *, _seen=None):
                 f"{phase}: upstream artifact missing or SHA changed: {name}"
             )
         if (
-            upstream == phase_path(cfg, upstream.stem)
+            upstream.stem in PHASES
+            and upstream == phase_path(cfg, upstream.stem)
             and upstream.suffix == ".pt"
             and upstream.with_suffix(".json").is_file()
         ):
@@ -221,5 +242,16 @@ def export_coarse_phases(cfg):
 
 
 def verify_evidence_phases(cfg):
-    for phase in ("identity", "ownership", "scene-basis", "pretrained"):
-        load_phase(cfg, phase)
+    """Check consumed rows after materialization, including independent replays."""
+    cfg = getattr(cfg, "locked_config", cfg)
+    phases = {
+        phase: load_phase(cfg, phase)
+        for phase in ("identity", "scene-basis", "pretrained")
+    }
+    expected = phases["scene-basis"]["details"].get("train_sentence_digest")
+    if expected is not None:
+        from rcr.whoweave.evidence.condition_sentences import training_sentence_digest
+
+        if training_sentence_digest(cfg) != expected:
+            raise ValueError("scene-basis: consumed TRAIN sentences changed")
+    return phases

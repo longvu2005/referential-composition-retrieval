@@ -8,8 +8,8 @@ TEST annotation export or TEST split file. Canonical cache splits remain
 | Stage | Fit input | Completed budget | VAL selection |
 | --- | --- | --- | --- |
 | Grounding | TRAIN, five album/family-disjoint OOF fits plus full TRAIN | 15 epochs for full and every fold | Full-model aligned-subject membership F1 at 5/10/15; earliest unrounded tie; every fold predicts at the same selected epoch |
-| Identity | TRAIN body/head objective | 10 sampling epochs; actual updates recorded | CandidateRecall@500, then base Full-mAP at 3/7/10; earliest unrounded tie |
-| Ownership and basis | TRAIN, same upstream seed | 150 ownership updates; frozen TRAIN basis | No split-specific refitting |
+| Identity | TRAIN body/head objective | 10 sampling epochs; actual updates recorded | CandidateRecall@K at 3/7/10, earliest epoch on an unrounded tie |
+| Joint basis | TRAIN, same upstream seed | Frozen TRAIN basis with shared sentences | No split-specific refitting |
 | Reranker | TRAIN lists containing positive and negative candidates | 20 epochs | Mean of Full-mAP and Macro Full-mAP at 5/10/15/20; earliest unrounded tie |
 
 Seeds 0, 7 and 21 are separate complete pipelines, with no ensemble. Existing
@@ -40,18 +40,18 @@ The only TEST sequence is:
 verify the complete official manifest
   → extend public frozen TEST features if absent
   → predict TEST membership with the locked full grounder
-  → build label-free TEST bank, condition views and scene projections
+  → build label-free TEST bank, condition sentences and scene projections
   → score with locked same-seed/variant models and TRAIN normalization
   → verify the complete manifest again, join evaluator labels, compute metrics
 ```
 
 TEST public features use frozen pretrained towers and detector, with no learned
-parameter, basis, ownership, normalization or checkpoint selection update. A
+parameter, basis, normalization or checkpoint selection update. A
 complete compatible public cache can be reused; otherwise the extension lives
 under `pipeline.output_root/public-test-features/`, with a parent-manifest SHA and
 checksums for index and shard files. TEST evidence always has separate paths:
-`candidate-banks/test/`, and `*-test.pt` / `*-test.json` view and scene files.
-TRAIN/VAL cache indices, banks, views and projections remain immutable. No TEST
+`candidate-banks/test/`, and `*-test.pt` / `*-test.json` sentence and scene files.
+TRAIN/VAL cache indices, banks, sentences and projections remain immutable. No TEST
 labels are written to a candidate bank. The evaluator joins by sample ID and
 canonical gallery image ID, validating the complete head and tail.
 
@@ -69,7 +69,7 @@ file provenance for the pure scoring comparison; a separate test confirms that
 edited source annotation bytes are rejected by official provenance.
 
 Output namespaces have distinct roots. The defaults are
-`runs/official/whoweave-v2` and `results/official/whoweave-v2`. Custom reproduction,
+`runs/official/whoweave-sentence-v1` and `results/official/whoweave-sentence-v1`. Custom reproduction,
 exploratory, oracle and historical work must use corresponding separate root
 components. The official lock rejects a different namespace or nested run/result
 roots. Historical `results/experiments` and `runs/proposed` remain historical;

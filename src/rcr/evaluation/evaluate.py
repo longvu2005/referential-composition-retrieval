@@ -68,14 +68,11 @@ def evaluate_retrieval_output(
         return decoded
 
     rankings = decode(output["rankings"], "rankings")
-    # CandidateRecall@K uses the complete coarse order, independently of the
-    # fine shortlist size. Shortlist-only callers retain their existing input.
-    coarse_field = (
-        "initial_rankings" if "initial_rankings" in output else "shortlist_indices"
-    )
-    coarse = (
-        decode(output[coarse_field], coarse_field) if coarse_field in output else None
-    )
+    if "shortlist_indices" in output:
+        top = output["shortlist_indices"]
+        decode(top, "shortlist_indices")
+        if not torch.equal(top, output["rankings"][:, : top.shape[1]]):
+            raise ValueError("shortlist must be the S_init prefix")
     identities_by_image = {
         image_id: {
             box["identity_id"] for box in data.gt_head_boxes_by_image.get(image_id, [])
@@ -87,40 +84,9 @@ def evaluate_retrieval_output(
         gallery_ids,
         identities_by_image,
         rankings,
-        initial_rankings=coarse,
+        initial_rankings=rankings,
         candidate_ks=tuple(candidate_ks),
     )
-    # WhoWeave outputs retain a full coarse order as well as the shortlist.
-    # Reuse the exact same protocol so coarse/fine mAP have the same denominator.
-    if "initial_rankings" in output:
-        branch = evaluate_rankings(
-            samples, gallery_ids, identities_by_image, coarse, candidate_ks=()
-        )
-        result["overall"].update(
-            {
-                f"initial_{key}": value
-                for key, value in branch["overall"].items()
-                if key != "num_queries"
-            }
-        )
-        for case, metrics in branch["by_case"].items():
-            result["by_case"][case].update(
-                {
-                    f"initial_{key}": value
-                    for key, value in metrics.items()
-                    if key != "num_queries"
-                }
-            )
-        for row, coarse_row in zip(
-            result["per_query"], branch["per_query"], strict=True
-        ):
-            row.update(
-                {
-                    f"initial_{key}": value
-                    for key, value in coarse_row.items()
-                    if key.startswith(("id_", "full_"))
-                }
-            )
     return result
 
 

@@ -90,7 +90,6 @@ def retrieval_metadata(
     return {
         "method": "whoweave",
         "config": cfg,
-        "retrieval": cfg.get("coarse", {}).get("retrieve", {}),
         "score_schema_version": output["score_schema_version"],
         "score_config": output["score_config"],
         "scoring": checkpoint["scoring"],

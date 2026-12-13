@@ -1,6 +1,4 @@
-"""Architecture, checkpoint and score contracts of the SigLIP 2 identity correspondence
-coarse.scoring.
-"""
+"""Checkpoint and initial ranking contracts for projected identity and caption."""
 
 from __future__ import annotations
 
@@ -9,14 +7,14 @@ import math
 import torch
 
 from rcr.common.torch_io import tensor_digest
+from rcr.whoweave.coarse.schema import SCORE_SCHEMA_VERSION as SCORE_SCHEMA_VERSION
 from rcr.whoweave.coarse.schema import SCORING_KEYS as SCORING_KEYS
 from rcr.whoweave.features import NATIVE_DIM
 from rcr.whoweave.features.crops import CROP_POLICY
 from rcr.whoweave.features.encoders import NATIVE_TEXT_POLICY
 
 COARSE_ARCHITECTURE_ID = "whoweave-reference-grounded-coarse"
-COARSE_CHECKPOINT_FORMAT = 5
-SCORE_SCHEMA_VERSION = 12
+COARSE_CHECKPOINT_FORMAT = 6
 
 IDENTITY_DIM = 256
 
@@ -26,28 +24,23 @@ def _finite(value):
 
 
 def scoring_values(scoring: dict) -> dict:
-    """Validate the identity correspondence scoring settings."""
+    """Validate the initial ranking settings."""
     if not isinstance(scoring, dict) or set(scoring) != set(SCORING_KEYS):
         raise ValueError(f"scoring must contain exactly {', '.join(SCORING_KEYS)}")
     if type(scoring["shortlist_size"]) is not int or scoring["shortlist_size"] < 1:
         raise ValueError("coarse.scoring.shortlist_size must be a positive integer")
-    for key, size in (("initial_weights", 2), ("correspondence_weights", 4)):
-        values = scoring[key]
-        if (
-            not isinstance(values, list | tuple)
-            or len(values) != size
-            or not all(_finite(value) for value in values)
-        ):
-            raise ValueError(f"coarse.scoring.{key} must contain {size} finite numbers")
-    if not _finite(scoring["assignment_threshold"]) or not (
-        -1 <= scoring["assignment_threshold"] <= 1
+    values = scoring["initial_weights"]
+    if (
+        not isinstance(values, (list, tuple))
+        or len(values) != 2
+        or not all(_finite(v) for v in values)
     ):
-        raise ValueError("coarse.scoring.assignment_threshold must be in [-1, 1]")
+        raise ValueError(
+            "coarse.scoring.initial_weights must contain two finite numbers"
+        )
     return {
         "shortlist_size": scoring["shortlist_size"],
         "initial_weights": [float(v) for v in scoring["initial_weights"]],
-        "correspondence_weights": [float(v) for v in scoring["correspondence_weights"]],
-        "assignment_threshold": float(scoring["assignment_threshold"]),
     }
 
 

@@ -19,15 +19,9 @@ from rcr.whoweave.ablation import (
     normalization_probe,
 )
 from rcr.whoweave.coarse.conditions import caption_prompt
-from rcr.whoweave.coarse.ranking import rerank_shortlist
-from rcr.whoweave.evidence.condition_views import (
-    condition_encoding_plan,
-    encode_condition_vectors,
-    ownership_visibility,
-    tokenize,
-)
-from rcr.whoweave.evidence.ownership import fit_ownership_tensors
+from rcr.whoweave.evidence.condition_sentences import tokenize
 from rcr.whoweave.grounding.train import _report, alignment_supervision
+from rcr.whoweave.public_text import condition_plan
 from rcr.whoweave.rerank.evaluate import score_shortlist
 from rcr.whoweave.rerank.train import (
     StreamingMoments,
@@ -73,10 +67,10 @@ def test_group_public_meaning_does_not_read_predicted_count(members):
     q = query(
         "Then retrieve target images where the members of Subject 1 are sitting", (1,)
     )
-    plan = condition_encoding_plan(q, [members])
+    plan = condition_plan({**q, "members": members})
     assert "a group of people are sitting" in plan["text"]
     assert "a group of people are sitting" in caption_prompt(q["final_change"])
-    assert plan == condition_encoding_plan(q, [[99]])
+    assert plan == condition_plan(q)
 
 
 @pytest.mark.parametrize(
@@ -87,28 +81,12 @@ def test_group_public_meaning_does_not_read_predicted_count(members):
         "Subject 1 is red; Subject 1 is tall and Subject 2 is blue",
     ],
 )
-def test_complete_mentions_shared_fit_and_view_encoder(text):
-    item = condition_encoding_plan(query(text))
-    ids, mention, content, diagnostics = tokenize(
-        [item], Words(), 32, 1, return_diagnostics=True
-    )
-    assert diagnostics[0]["paired_eligible"]
-    seed_everything(5)
-    tower = FrozenTower().eval()
-    weights = torch.arange(9).float().div(10).requires_grad_()
-    actual = encode_condition_vectors(tower, ids, mention, content, weights)
-    vis = ownership_visibility(mention, content, weights)
-    direct = tower(ids.repeat_interleave(2, 0), vis.flatten(0, 1)).reshape(1, 2, -1)
-    assert torch.equal(actual[:, :2], direct)
-    assert not torch.equal(actual[:, 0], actual[:, 1])
-    actual[0, 0, 0].backward()
-    assert weights.grad is not None and torch.isfinite(weights.grad).all()
-    assert weights.grad.abs().sum() > 0
-    assert tower.embedding.weight.grad is None
-    assert torch.equal(
-        actual.detach(),
-        encode_condition_vectors(tower, ids, mention, content, weights.detach()),
-    )
+def test_sentence_uses_only_public_text(text):
+    item = condition_plan(query(text))
+    ids, valid = tokenize([item["text"]], Words(), 32, 1)
+    expected = Words()([item["text"]])["input_ids"][0]
+    assert valid == [True] and ids[0, : len(expected) + 1].tolist() == expected + [1]
+    assert FrozenTower().eval()(ids).shape == (1, 8)
 
 
 @pytest.mark.parametrize(
@@ -123,74 +101,41 @@ def test_complete_mentions_shared_fit_and_view_encoder(text):
 def test_after_tokenization_incomplete_role_falls_back_to_sentence(
     text, length, partial
 ):
-    item = condition_encoding_plan(query(text))
-    ids, mention, content, d = tokenize(
-        [item], Words(), length, 1, return_diagnostics=True
-    )
-    assert not d[0]["paired_eligible"]
+    item = condition_plan(query(text))
+    ids, valid = tokenize([item["text"]], Words(), length, 1)
+    tokens = Words()([item["text"]])["input_ids"][0][: length - 1]
+    assert valid == [True]
+    assert ids[0].tolist() == tokens + [1] + [0] * (length - len(tokens) - 1)
     if partial:
-        assert d[0]["partial_mentions"] == 1
-    out = encode_condition_vectors(FrozenTower(), ids, mention, content, torch.zeros(9))
-    assert torch.equal(out[:, 0], out[:, 2]) and torch.equal(out[:, 1], out[:, 2])
-    assert ids[0, int(content.sum())] == 1
+        assert len(tokens) == length - 1
 
 
 def test_missing_mapping_empty_text_and_single_subject():
     with pytest.raises(ValueError, match="unknown Subject"):
-        condition_encoding_plan(query("Subject 3 is here"))
+        condition_plan(query("Subject 3 is here"))
     with pytest.raises(ValueError, match="distinct"):
-        condition_encoding_plan(query("Subject 1 is here", (1, 1)))
-    assert condition_encoding_plan(query("  ", (1,))) is None
-    item = condition_encoding_plan(query("Subject 1 is here", (1,)))
-    ids, mention, content = tokenize([item], Words(), 32, 1)
-    vectors = encode_condition_vectors(
-        FrozenTower(), ids, mention, content, torch.zeros(9)
-    )
-    assert torch.equal(vectors[:, 0], vectors[:, 2])
+        condition_plan(query("Subject 1 is here", (1, 1)))
+    assert condition_plan(query("  ", (1,))) is None
+    item = condition_plan(query("Subject 1 is here", (1,)))
+    ids, valid = tokenize([item["text"]], Words(), 32, 1)
+    assert valid == [True] and ids.shape == (1, 32)
 
 
-def test_ownership_auxiliary_runs_150_updates_with_frozen_tower(tmp_path):
+def test_direct_sentence_export_without_fit(monkeypatch):
+    from rcr.whoweave.evidence import condition_sentences as stage
+
     cfg = load_config("configs/whoweave.yaml")
-    cfg["pipeline"]["seed"] = 0
-    cfg["evidence"]["ownership_fit"]["groups_per_step"] = 2
-    items = [
-        condition_encoding_plan(query(t))
-        for t in (
-            "Subject 1 is red and Subject 2 is blue",
-            "Subject 2 is tall; Subject 1 is seated",
-        )
-    ]
-    ids, mention, content = tokenize(items, Words(), 32, 1)
-    seed_everything(19)
-    rows = {
-        "group": torch.tensor([0, 0, 1, 1]),
-        "text": torch.tensor([0, 0, 1, 1]),
-        "label": torch.tensor([1.0, 0.0, 1.0, 0.0]),
-        "people": F.normalize(torch.randn(4, 2, 3, 8), dim=-1),
-        "scene": F.normalize(torch.randn(4, 8), dim=-1),
-        "pairs": F.normalize(torch.randn(4, 3, 8), dim=-1),
-        "offset": torch.zeros(4),
-    }
-    tower = FrozenTower()
-    fitted = fit_ownership_tensors(
-        cfg,
-        tower,
-        ids,
-        mention,
-        content,
-        rows,
-        device="cpu",
-        output=tmp_path / "fit.pt",
+    tower = FrozenTower().eval()
+    monkeypatch.setattr(
+        stage, "load_condition_text_encoder", lambda *_: (Words(), tower)
     )
-    assert len(fitted["loss"]) == 150
-    assert torch.isfinite(torch.tensor(fitted["loss"])).all()
-    assert fitted["diagnostics"]["groups"] == 2 and fitted["diagnostics"]["rows"] == 4
-    assert fitted["diagnostics"]["ownership_gradient_norm"] > 0
-    assert torch.count_nonzero(fitted["weights"][:8]) > 0
-    assert tower.embedding.weight.grad is None
-    broken = {**rows, "label": torch.ones(4)}
-    with pytest.raises(ValueError, match="positive and negative"):
-        fit_ownership_tensors(cfg, tower, ids, mention, content, broken, device="cpu")
+    texts = ["a group of people", "a person"]
+    actual, valid = stage.encode_sentences(cfg, texts, 1, "cpu")
+    ids, _ = tokenize(texts, Words(), cfg["architecture"]["token_length"], 1)
+    assert valid == [True, True] and torch.equal(actual, tower(ids).half())
+    assert not actual.requires_grad and tower.embedding.weight.grad is None
+    with pytest.raises(ValueError, match="EOS"):
+        stage.encode_sentences(cfg, texts, 2, "cpu")
 
 
 @pytest.mark.parametrize(
@@ -320,10 +265,10 @@ def test_production_repeat_determinism_and_stable_rankings(production, arm):
     assert torch.equal(scores, score_shortlist(ev, a, stats, run, 3))
 
 
-def test_coarse_selection_uses_unrounded_base_and_earliest():
+def test_coarse_selection_uses_unrounded_recall_and_earliest():
     rows = [
-        {"epoch": 3, "candidate_recall_500": 0.8, "full_map": 0.70000001},
-        {"epoch": 7, "candidate_recall_500": 0.8, "full_map": 0.70000002},
+        {"epoch": 3, "candidate_recall": 0.8, "full_map": 0.70000001},
+        {"epoch": 7, "candidate_recall": 0.8, "full_map": 0.70000002},
     ]
 
     def choose(values):
@@ -331,30 +276,10 @@ def test_coarse_selection_uses_unrounded_base_and_earliest():
             "epoch"
         ]
 
-    assert choose(rows) == 7
-    rows[1]["full_map"] = rows[0]["full_map"]
+    assert choose(rows) == 3
     assert choose(rows[::-1]) == 3
-    rows[0]["candidate_recall_500"] -= 1e-12
+    rows[0]["candidate_recall"] -= 1e-12
     assert choose(rows) == 7
-
-
-def test_old_bhc_can_select_a_different_epoch_and_tail_is_preserved():
-    order = torch.tensor([[2, 0, 1, 3]])
-    top = order[:, :2]
-    base = [torch.tensor([[0.2, 0.1]]), torch.tensor([[0.1, 0.2]])]
-    # Historical terms exist only in this counterexample, no production module.
-    old = [base[0] + torch.tensor([[0.0, 1.0]]), base[1] + torch.tensor([[1.0, 0.0]])]
-    base_ranks = [rerank_shortlist(order, top, s) for s in base]
-    old_ranks = [rerank_shortlist(order, top, s) for s in old]
-
-    def ap(ranking):
-        return 1.0 / (ranking[0].tolist().index(2) + 1)
-
-    assert max(range(2), key=lambda i: ap(base_ranks[i])) == 0
-    assert max(range(2), key=lambda i: ap(old_ranks[i])) == 1
-    for ranking in base_ranks + old_ranks:
-        assert torch.equal(ranking[:, 2:], order[:, 2:])
-    assert torch.equal(rerank_shortlist(order, top, torch.zeros(1, 2)), order)
 
 
 @pytest.mark.parametrize(
@@ -572,7 +497,7 @@ def test_joint_basis_really_uses_patch_crop_and_text(production):
             modified[:, :, 0] += 5
         else:
             path = cfg["evidence"][
-                "crop_vectors_path" if source == "crop" else "condition_views_path"
+                "crop_vectors_path" if source == "crop" else "condition_sentences_path"
             ]
             saved = load_evidence_artifact(path)
             changed = copy.deepcopy(saved)

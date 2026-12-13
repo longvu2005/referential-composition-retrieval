@@ -1,7 +1,7 @@
-# WhoWeave: reference set grounding, coarse retrieval, and residual reranking
+# WhoWeave: reference set grounding, coarse retrieval, and direct reranking
 
 The coarse stage (stage 1) produces the full-gallery ranking and Top-K bank.
-The residual reranker uses Adaptive Person-Scene Interaction (APSI).
+The direct reranker uses Adaptive Person-Scene Interaction (APSI).
 
 Referential Composition Retrieval (RCR) takes a reference photo, one description per Subject and a requested
 change. Each detection belongs to one Subject or to background, and a Subject
@@ -11,8 +11,8 @@ case labels, head annotations, positives and reviewed text pairs are TRAIN
 supervision or evaluation metadata.
 
 ```text
-BPJDet-S / SigLIP 2 → reference set grounding → M → S_init shortlist → S_base full-gallery ranking
-→ frozen Top-K banks / condition views / scene tokens → APSI residual on Top-K
+BPJDet-S / SigLIP 2 → reference set grounding → M → S_init full-gallery order
+→ frozen Top-K banks / shared sentences / scene tokens → direct APSI scoring on Top-K
 → complete-gallery evaluation (coarse tail retained)
 ```
 
@@ -32,19 +32,18 @@ one component; the driver only sequences stages.
 | Membership objective and exact maximum a posteriori (MAP) member sets M | [grounding/model.py](../src/rcr/whoweave/grounding/model.py):`membership_loss`, `decode_member_sets` |
 | Album out-of-fold (OOF) TRAIN / full-TRAIN public VAL/TEST predictions | [grounding/train.py](../src/rcr/whoweave/grounding/train.py):`train_grounding` |
 | Single M reader, validation, immutable SHA and binary M [S,Jref] | [coarse/membership.py](../src/rcr/whoweave/coarse/membership.py):`ReferenceMembershipPredictions`, `load_reference_membership` |
-| Subject weights, raw identity, population z-scores, S_base | [coarse/scores.py](../src/rcr/whoweave/coarse/scores.py):`subject_weights`, `gallery_identity_score`, `gallery_population_zscore`, `correspondence_base_scores` |
-| Shared partial Hungarian assignment and coverage | [coarse/matching.py](../src/rcr/whoweave/coarse/matching.py):`partial_identity_matching` |
+| Subject weights, raw identity, population z-scores | [coarse/scores.py](../src/rcr/whoweave/coarse/scores.py):`subject_weights`, `gallery_identity_score`, `gallery_population_zscore` |
 | Full-gallery ranking, stable Top-K and retained tail | [coarse/ranking.py](../src/rcr/whoweave/coarse/ranking.py):`retrieve_rankings` |
 | VAL checkpoint selection and TEST binding | [coarse/selection.py](../src/rcr/whoweave/coarse/selection.py):`validate_candidate`, `ensure_selection`; [coarse/retrieve.py](../src/rcr/whoweave/coarse/retrieve.py):`check_validation_selection` |
-| Frozen banks: S_base, four correspondence components, all members and labels | [evidence/candidate_bank.py](../src/rcr/whoweave/evidence/candidate_bank.py):`build_candidate_banks`, `pack_candidate_bank`, `candidate_labels` |
-| Subject condition views and token ownership | [evidence/condition_views.py](../src/rcr/whoweave/evidence/condition_views.py):`token_ownership_features`, `TokenOwnershipTextEncoder.forward`, `build_condition_views` |
+| Frozen banks: caption, log count, all members and labels | [evidence/candidate_bank.py](../src/rcr/whoweave/evidence/candidate_bank.py):`build_candidate_banks`, `pack_candidate_bank`, `candidate_labels` |
+| Shared sentence | [evidence/condition_sentences.py](../src/rcr/whoweave/evidence/condition_sentences.py) `SentenceEncoder`, `build_condition_sentences` |
 | Vision pooling-head scene tokens, TRAIN basis, z_t and geometry | [evidence/scene_tokens.py](../src/rcr/whoweave/evidence/scene_tokens.py):`scene_token_vectors`, `fit_scene_basis`, `detection_patch_boxes`, `build_scene_token_cache` |
 | Packed person tables and 33 relative-position buckets | [rerank/evidence.py](../src/rcr/whoweave/rerank/evidence.py):`RerankerEvidence`, `SceneTokenCache` |
 | Bound identity/body/head condition evidence | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`IdentityBoundPairReader.identity`, `.conditions`, `IdentityBoundReranker.features` |
 | APSI token logits, scene attention and crop/scene share | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`AdaptivePersonSceneInteraction.selection`, `.context`, `.mix` |
-| phi, person pooling z, rho and residual S_base + rho([z;d]) | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`IdentityBoundReranker.make_person_encoder`, `PersonEvidencePooling.forward`, `ResidualFusion.forward`, `IdentityBoundReranker.forward` |
+| phi, person pooling z, direct rho over person and image evidence | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`IdentityBoundReranker.make_person_encoder`, `PersonEvidencePooling.forward`, `ResidualFusion.forward`, `IdentityBoundReranker.forward` |
 | TRAIN normalization moments and listwise objective | [rerank/train.py](../src/rcr/whoweave/rerank/train.py):`fit_normalization_moments`, `fit_reranker`; [rerank/metrics.py](../src/rcr/whoweave/rerank/metrics.py):`listwise_loss` |
-| Complete-gallery metrics, reassigned and view-swap probes | [rerank/evaluate.py](../src/rcr/whoweave/rerank/evaluate.py):`score_shortlist`, `evaluate_reranker`; [rerank/metrics.py](../src/rcr/whoweave/rerank/metrics.py):`per_query_gallery_metrics` |
+| Complete-gallery metrics, reassigned and membership-swap probes | [rerank/evaluate.py](../src/rcr/whoweave/rerank/evaluate.py):`score_shortlist`, `evaluate_reranker`; [rerank/metrics.py](../src/rcr/whoweave/rerank/metrics.py):`per_query_gallery_metrics` |
 | Fit-seed Mean ± sample Std and paired album-bootstrap confidence interval (CI) | [rerank/results.py](../src/rcr/whoweave/rerank/results.py):`seed_statistics`, `paired_delta`, `aggregate_results` |
 | Consumed-value provenance and manifest | [rerank/provenance.py](../src/rcr/whoweave/rerank/provenance.py):`evidence_fingerprint`; [rerank/results.py](../src/rcr/whoweave/rerank/results.py):`evaluation_manifest` |
 | One module replacement per ablation | [ablation/__init__.py](../src/rcr/whoweave/ablation/__init__.py):`ABLATION_REGISTRY`, `build_reranker`, `load_reranker_evidence` |
@@ -69,7 +68,7 @@ The image global vector is the pooled output of the letterboxed full image.
 Pooled text vectors split the pinned tokenizer output into blocks of 63
 content tokens plus an end-of-sequence (EOS) token, right-pad to 64, pool every block, sum the pooled
 vectors weighted by block length including EOS, and L2-normalize. Caption
-uses the public caption only. Subject views use the shared public normalization with a different prefix.
+uses the public caption only. The shared sentence uses the shared public normalization with a different prefix.
 
 ## Frozen reference membership
 
@@ -101,40 +100,19 @@ Identity and caption cosine are population z-scored over the query's eligible
 gallery (floor 1e-6). The initial retrieval score is `0.25·z_identity + 0.75·z_caption`;
 the reference image is excluded and gallery order resolves ties.
 
-## Identity assignment and correspondence base score
+## Initial retrieval and shortlist
 
-Inside the Top-500, one partial Hungarian assignment per candidate matches the
-owned reference detections to target detections with private NULLs, a strict
-`> threshold` acceptance, membership-weighted utility and each
-target used at most once. The same assignment and cosine table give:
+The stable prefix of `S_init` gives the candidate IDs and bank order. K comes
+from `coarse.scoring.shortlist_size` (default 500). The bank preserves each
+caption z-score from the full non-self gallery, with the same FP16 storage
+round-trip as the fixed-upstream experiment. The second column is FP32
+`log1p(n)`, where n counts valid person detections from gallery offsets.
+An empty image contributes zero to this column regardless of batch padding.
 
-- coverage: the matched membership fraction per Subject, averaged over Subjects;
-- matched identity: `Σ_i w[i]·C[i, a(i)]` with NULL contributing 0, z-scored
-  over the Top-500 (floor 1e-6);
-- the correspondence base score `S_base = [z_identity, z_caption, coverage, z_matched] · correspondence_weights`.
-
-## Scoring and ordering
-
-The single configuration source is `coarse.scoring`:
-
-```text
-M = Grounder(I_ref, T_sel)
-S_init = 0.25 z_id + 0.75 z_caption
-candidates = Top-500(S_init)
-S_base = 0.5 z_id + z_caption + coverage + 0.5 z_matched
-d = Std_train([z_id, z_caption, coverage, z_matched, log(1+n)])
-S_final = S_base + rho([z, d])
-```
-
-`z_id` and `z_caption` use the valid gallery excluding the reference; `z_matched`
-uses the original shortlist. Coarse evaluation stably sorts the shortlist by
-`S_base`; bank tensors retain the original `S_init` candidate ID order. The
-reranker directly sorts `S_base + residual`, so its ties retain original shortlist
-order. Both append the untouched `S_init` tail and evaluate the full gallery.
-Matching uses strict `> 0.30` with private NULLs; the threshold is an inherited
-hyperparameter, not a learned seed statistic. The four base components remain.
-BHC, its rule parser, auxiliary prompts, confidence/context terms and calibration
-fits/artifacts have been removed. A historical diagnostic cannot enter main.
+Reference–candidate Hungarian assignment has been removed. Detection-to-GT
+supervision and grounder decoding retain their assignment solvers.
+Pairwise identity similarity still contributes to person evidence. Sorting
+the direct scores preserves initial ties and appends the original tail.
 
 ## Coarse retrieval training
 
@@ -149,13 +127,11 @@ fits/artifacts have been removed. A historical diagnostic cannot enter main.
   (2.22% fewer than 450). The dataset/cache SHA bindings refuse changed fitting inputs; observed pool counts are fitting reports, not YAML statistics.
 - **Membership**: seed s's OOF TRAIN membership only; its SHA binds the checkpoint.
 - **Selection**: evaluate epochs **3, 7, 10** on VAL after the identity update.
-  Maximize the unrounded tuple `(CandidateRecall@500, Full-mAP(S_base), -epoch)`.
-  Recall counts Full positives in the original S_init shortlist; base AP includes
-  the retained tail. All sampling epochs complete. No coarse calibration is fit.
-
-The threshold, initial and correspondence weights come from the shared
-`coarse.scoring` in the config. Coarse settings live under `coarse` in
-`configs/whoweave.yaml`.
+  Maximize unrounded CandidateRecall@K (fraction of Full positives in the
+  initial shortlist), breaking ties by earliest epoch. Full and Macro mAP of
+  the initial order are diagnostics only. All sampling epochs complete.
+  Earlier selections used a different tie-break. They require fresh VAL
+  selection records before reuse under the new contract.
 
 ## Learned reference set grounding
 
@@ -219,17 +195,29 @@ The immutable TRAIN/VAL membership file is never extended in place. A separate
 TEST membership file records its parent SHA, selected grounder SHA, and seed.
 Coarse and reranker continue to bind the original membership SHA.
 
-## Residual reranking with APSI
+## Direct reranking with APSI
 
 `src/rcr/whoweave/rerank/` reads frozen coarse Top-K lists, identity
-projections, learned reference members, Subject condition views, crop vectors
+projections, learned reference members, shared sentences, crop vectors
 and a rank-R scene-token cache. Every candidate person is retained. For each
 reference member and candidate person, `phi` reads standardized identity
 similarity and body/head condition evidence from that same person. Condition
 evidence adds a rank-r bilinear reader to the frozen cosine.
 
-Subject condition views load the nine TRAIN-fitted token ownership weights
-from the matching seed's `fitted/ownership.pt`; the YAML contains no learned weights. See the [evidence guide](../src/rcr/whoweave/evidence/README.md).
+For every member use the same `v = E_cond(T_cond)`. The public condition
+uses the “a photo where” prefix and anonymizes mentions while retaining explicit
+plurality. Truncate to 63 tokens, append the pinned EOS, and right-pad with zeros
+to 64. Run unmasked frozen text attention, final layer normalization and the
+head at the last padded position. L2-normalize before storing one FP16 row of
+width 768. The caption prompt and pooled retrieval cache are independent.
+For each body or head crop u at detection j the reader computes
+
+```text
+c_j^u = dot(v, f_j^u) + dot(A^T v, B_u^T f_j^u)
+```
+
+The body projection also corrects scene values. Missing head crops use the
+body crop. Missing scene coordinates use crop evidence alone.
 
 The APSI scene-token cache reproduces the locked model's JPEG-95 letterboxed
 transport: images are letterboxed to 256 pixels and round-tripped through
@@ -245,22 +233,24 @@ share = sigmoid(b0 + w0 · v - kappa (logsumexp_t - log P))
 body = share * crop_body + (1 - share) * context
 ```
 
-Here `v` is the Subject condition view, `u_t` a scene token and `z_t = P^T u_t`
+Here `v` is the shared condition sentence, `u_t` a scene token and `z_t = P^T u_t`
 its cached projection. The position logits anchor token selection to the
 candidate person's box. `log P` in the gate denotes the log token count.
 Head evidence remains a crop read. For each reference member, person pooling
 is `[sum_j e_j / (n + 1); max_j e_j]`, with both channels zero for an empty
-candidate. It then averages over valid reference members to form `z`. Residual fusion
-combines this summary with standardized image features `d`: the four correspondence
-components `[z_identity, z_caption, coverage, z_matched]` and
-`log(1 + people)`:
+candidate. Averaging over valid reference members yields `z_person`. The
+main scorer directly combines its 16 channels with two normalized image inputs.
 
 ```text
-S_final = S_base + rho([z; d])
+d = [z_caption, log1p(n)]
+S_final = rho([z_person; normalize_TRAIN(d)])
 ```
 
-`S_base` is the stored correspondence base score. The residual output starts at zero, so a
-fresh model exactly reproduces that score. Training uses TRAIN lists and a
+The pair encoder is a shared 3 → 16 → 8 GELU MLP on TRAIN-standardized
+`[a_ij, mixed_body_j, head_j]`. The direct scorer is 18 → 32 → 32 → 1.
+There is no additive retrieval term. The first linear layer receives 18 inputs. Its initialization preserves the
+random draws of the two-input arm and subsequent reader. A fresh zero output
+leaves the stable initial ordering intact. Training uses TRAIN lists and a
 Full Positive listwise loss. Pair normalization moments use frozen crop cosines, excluding
 the APSI mixture, over every valid pair in the full TRAIN bank. Centered streaming
 moments accumulate in FP64; pair std is population std, image std is sample std.
@@ -273,7 +263,7 @@ including partial final batches: 51 updates/epoch for 4,893 TRAIN queries.
 Select the unrounded `(Full-mAP + Macro Full-mAP)/2`, ties choosing the earliest
 checkpoint. Validation loads frozen TRAIN/VAL evidence once, never runs binding
 diagnostics, and restores every training RNG and module mode. No early stopping.
-Only the selected checkpoint receives condition reassignment and Subject-view
+Only the selected checkpoint receives condition reassignment and singleton membership
 swap diagnostics. Complete-gallery AP retains the coarse tail; K=500 limits
 reranking only. TRAIN bank galleries are partitioned, so official TRAIN
 complete-gallery evaluation refuses.
@@ -294,7 +284,7 @@ One top-level `ablation` selects a module replacement under
 
 ## Fitted phase boundary and provenance (config audit, 2026-12-12)
 
-The scientific YAML is schema `whoweave-config-4`. Its complete leaf inventory,
+The scientific YAML is schema `whoweave-config-5`. Its complete leaf inventory,
 including removed fields and unresolved provenance, is in
 [whoweave_config_inventory.md](whoweave_config_inventory.md). Seeds, shared text
 length, scene basis rank and shortlist width have one declaration. Internal
@@ -303,7 +293,7 @@ No learned weights, basis, moments or pretrained temperature
 are configuration inputs.
 
 After the existing full grounding and selected coarse fits, `fit-evidence`
-publishes `fitted/{grounding,identity,pretrained,ownership,scene-basis}.pt`
+publishes `fitted/{grounding,identity,pretrained,scene-basis}.pt`
 under this seed's root. Grounding's own model checkpoint and immutable OOF/VAL
 membership remain the authoritative grounding outputs. Identity exports contain the selected coarse snapshot's body/head projections only.
 These exports do not refit or change the existing coarse snapshot-selection
@@ -313,11 +303,11 @@ reranker settings for upstream artifacts; the full scientific digest is still
 recorded. Normalization additionally binds its ablation and consumed TRAIN
 fingerprint. Artifact readers recursively check upstream SHAs and provenance.
 
-`fit-evidence` constructs a TRAIN bank, fits ownership, constructs TRAIN views,
+`fit-evidence` constructs a TRAIN bank, encodes TRAIN sentences,
 and fits the TRAIN scene basis. `build-evidence` only encodes/projects requested
 splits through fitted artifacts. It refuses an empty or incompatible fitted
 chain; a VAL-only build no longer silently constructs TRAIN fitted data.
-Scene fitting samples exactly the existing FP16 native patch/crop/view inputs,
+Scene fitting samples exactly the existing FP16 native patch/crop/sentence inputs,
 with the existing seeded sampling and FP64 Gram/eigensolver operations. Native
 TRAIN patches are extracted for fitting and again during inference cache
 construction; temporary memmaps are serial, not concurrent.
@@ -325,95 +315,34 @@ construction; temporary memmaps are serial, not concurrent.
 `train-reranker` fits `rerank/<variant>/normalization.pt` on TRAIN before its
 neural optimization. Its moments and post-probe RNG state are frozen and reused
 on resume. Inference reads that artifact and verifies the checkpoint's recorded
-normalization SHA. VAL/TEST have no path to fit ownership, basis or
+normalization SHA. VAL/TEST have no path to fit basis or
 moments. Trained ablations retain their existing TRAIN neural fit and, where
 needed by the replacement, TRAIN normalization; all upstream phases stay frozen.
 This interpretation preserves the requested trained-ablation smoke/protocol.
 
-### Recovered SGTS objective and explicit deviations
+### Joint basis and initialization
 
-Read-only history at `ca89b63:scripts/experiments/context_general/remote/sgts.py`
-recovers the nine position features and the exact visibility operator. Features
-are own/other nearest preceding and following mention, absent preceding/following
-mention, two `2.718 ** (-distance/8)` decays, and bias. Mentions are inclusive;
-own mention visibility is 1, other mention visibility 0, EOS/padding visibility 1.
-The frozen text tower receives log-visibility on attention keys at every layer.
-Its output remains normalized in the native joint space. Sentence anonymization
-and the one-Subject/full-sentence inference behavior are unchanged.
+Use a separate rank-128 U per seed. Sum three uncentered Grams, each divided
+by its trace, in patch, sentence, body order. For bitwise replay the text Gram
+uses three consecutive logical contributions per available TRAIN query, in
+the original bank order. These are ephemeral rows of the same sentence.
+The evidence thread count fixes CPU reduction order. Bind the consumed
+TRAIN mapping and vector contents by digest so extending VAL leaves U valid.
 
-The recovered fit scores eight channels: three sums of bound Subject/person-view
-cosines, sum of Subject/whole-image cosines, full-sentence/body-person cosine sum,
-and three full-sentence/pair-view cosines. Eight nuisance coefficients and a
-scalar scale are optimized alongside the nine ownership weights. Loss is the
-mean negative log probability of Full positives within each query group, averaged
-across groups with positives, on `z_image_cosine + H`. Optional binding loss is
-`binding_weight * mean_positive softplus(-(H_bound - H_swapped))`. Adam has separate
-ownership/head rates, recovered defaults 0.05/0.005. Each update samples up to 16
-TRAIN query groups with a CPU generator seeded by pipeline seed s. The ownership
-vector starts at zero except its bias 3.0. All fitted coefficients, nuisance head,
-optimizer state, sampler state and loss history go in the ownership artifact.
-Frozen visual rows stay on CPU and only selected groups move to the GPU.
+Training is staged. The order of construction is phi, APSI, rho, reader.
+`appearance_rank` sets the width of a reserved random draw before rho. Main
+has no appearance affinity. The first layer samples initial weights with the
+screening draw stride and scale, retaining caption and count positions. Only
+18 input weights per hidden unit are learned. Both training and inference use
+the reference strided two-slot attention calculation on identical sentences.
 
-The original script used `plan/trainlarge.pt`, derived from reviewed TRAIN
-candidates, annotated Subject identities, a 768-pixel region plan and three
-person/pair views. It optionally held out every fifth sorted TRAIN album for
-its diagnostics; `fit=all` used all TRAIN groups. The committed report
-`ca89b63:docs/context_general_report.vi.md` explicitly says ownership was fitted
-once at seed 0. E038/E041c/E044–E045 reused those weights and did not establish a
-per-seed fitting recipe. The script also initialized its eight-channel head from
-an earlier fitted rule-view head (`INIT`) and scale 11.4. Neither the exact run
-configuration/budget nor a complete reproducible rule-head initializer is in the
-read sources. No evidence was found of VAL/TEST entering the SGTS gradient;
-held-out cohort evaluation did influence historical method selection.
+### Limits of the representation
 
-As required by owner specification #2, the implemented TRAIN-only reconstruction
-keeps the recovered features, eight scoring channels and loss. It rebuilds
-alignable two-Subject singleton-identity groups from this seed's TRAIN coarse
-candidate bank, with annotated TRAIN identity alignment and Full positives.
-It encodes original-image native crops, including the recovered tight/wide/upper
-person boxes and the corresponding three union-box views, rather than reading
-the historical resized region plan. It fits all eligible TRAIN groups separately
-for each seed. The nuisance head starts at ones and scale 1; the explicit
-provisional budget is 150 updates with binding disabled. These are deviations,
-not claims to reproduce the old nine numbers. Owner decisions are required
-before experimental lock: approve this reconstruction/budget, or supply the
-original TRAIN plan generation, fit config and rule-head fitting recipe so the
-historical procedure can be recovered more closely. No historical fitted value
-is used as an initialization in production.
-
-The scene temperature is read as FP32 `exp(logit_scale)` from the pinned SigLIP
-safetensors; the trained `logit_bias`, EOS and model geometry are also recorded,
-with SHA bindings to `config.json` and `model.safetensors`. The cosine-based APSI
-formula does not add SigLIP's sigmoid-classifier bias. The former 112.9 literal
-was a rounded pretrained constant (E058-I), not a tunable score coefficient.
-Golden inference fixtures explicitly inject 112.9 and the historical ownership
-vector only in tests of unchanged computations; fixture bytes/tolerances remain
-unchanged.
-
-## Public condition text, ownership and supervision contracts (protocol v2)
-
-`public_text.py` is the shared source for case/whitespace/apostrophe/prefix
-normalization, Subject-ID-to-slot mapping, plural mentions and mention spans.
-`the members of Subject 1` remains plural even if predicted membership is empty
-or singleton; no target, case type, GT identity or GT count repairs inference text.
-One Subject always receives the sentence. With two Subjects, only complete
-mentions after tokenization establish roles; partial/dropped mentions and lost
-content tokens are recorded. Missing roles share the sentence and are excluded
-from ownership fitting. Missing content has no view and uses the empty-person
-fallback. Unknown or duplicate IDs are invalid public mappings and raise.
-`encode_condition_vectors` and `ownership_visibility` are shared by fit and build:
-identical frozen eval tower, nine weights, mention/special masks, EOS and dtype.
-Gradients pass through frozen attention to visibility/ownership only.
-
-Ownership uses singleton GT identities on TRAIN, one distinct aligned detection
-per role, and both Full-positive and negative rows per group. Its auxiliary head
-reads tight/wide/upper crops for each person, three union crops and a scene vector.
-It fits nine position weights for 150 updates separately per seed, with audited
-`binding_weight=0.0`. Head weights/scale never enter final scoring. This is
-auxiliary supervision, not end-to-end learning or an explicit binding loss; it
-reconstructs a TRAIN procedure, not the exact historical SGTS fit. Usable group,
-row, token coverage, loss, logit range and finite gradient diagnostics are recorded.
-Inference uses predicted membership and the frozen fitted ownership vector.
+Identity and condition must be read on the same detection before soft pooling.
+No target assignment or hard conjunction enforces distinct people. Swapping
+two singleton memberships with the identity set and condition fixed cannot
+express a different directed role in this model. The evaluator and task labels
+are unchanged. Reassignment sensitivity alone cannot verify role correctness.
 
 Grounder count targets count aligned detections in bins 1..5,6+, not all GT IDs.
 GROUP with three IDs and one aligned detection has target 1, selection eligibility
@@ -427,7 +356,7 @@ TRAIN still uses three linked album partitions. Each Full positive must remain
 inside its query partition (builder assertion). Banks record partition query/image
 counts, positive density and skipped lists; VAL/TEST use complete split galleries.
 Joint basis uses TRAIN candidate patches, crop rows, and all available TRAIN text
-views; exact query IDs, image IDs, source counts and Gram traces are saved. The
+sentences; exact query IDs, image IDs, source counts and Gram traces are saved. The
 `max_crop_images` prefix and other basis sampling caps remain inherited policies
 and flagged risks; this pass does not silently change them. See the
 [migration/provenance table](whoweave_protocol_v2.md) and
@@ -436,13 +365,9 @@ and flagged risks; this pass does not silently change them. See the
 
 ## Paired mechanism controls
 
-The post-A main remains member-average pooling with learned ownership and an
-adaptive body-only APSI gate. [B/C controls](whoweave_bc_controls.md) map the
-Subject-balanced and Cartesian unbound formulas to registry code, isolate gate
-and ownership learning, define fixed-checkpoint diagnostics and list G1–G5.
-No VAL evidence has yet authorized changing this reference. The corresponding
-[pre-registration](whoweave_preregistration.yaml) leaves equivalence margins to
-the owner before any real data is measured.
+See [controls](whoweave_bc_controls.md) for the current registry, instrumentation
+and the historical scope of the original plan. Historical fixed-upstream VAL
+results do not measure a newly selected coarse pipeline.
 
 ## Statistical reporting and conditional component probes
 
@@ -450,11 +375,9 @@ The [benchmark protocol](benchmark_protocol.md) defines full-gallery metrics,
 paired three-seed album bootstrap and invalid Macro draws. It uses one shared
 `evaluation/statistics.py:album_bootstrap`; it does not average CI endpoints.
 `tools/probes.py --kind main-components` additionally measures fixed-checkpoint
-body/head identity-channel, base-channel, projected-scene and normalization
-sensitivity. No weights/statistics are refit. Base-channel knockouts retain
-residual inputs and candidates; scene zeroing does not isolate each joint-basis
-source, and reader identity zeroing does not isolate coarse projection training.
+body/head identity-channel, projected-scene and normalization sensitivity.
+These probes hold candidates and fitted parameters fixed.
 These diagnostics cannot justify component removal without matched VAL ablations.
 The [inventory](whoweave_component_inventory.md) records these limits and owner flags.
-Cost, missing head/scene/view coverage and contrary results must accompany quality
+Cost, missing head/scene/sentence coverage and contrary results must accompany quality
 claims. CPU tests establish implementation contracts, not effectiveness on RCR.

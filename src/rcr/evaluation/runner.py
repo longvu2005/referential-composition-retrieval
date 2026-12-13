@@ -61,6 +61,10 @@ def evaluate_run(cfg):
     if output.get("score_schema_version") != SCORE_SCHEMA_VERSION:
         raise ValueError("unsupported score schema; rebuild with the current code")
     result = evaluate_retrieval_output(
-        data, samples, output, (500,), split=cfg["split"]
+        data,
+        samples,
+        output,
+        (cfg["coarse"]["scoring"]["shortlist_size"],),
+        split=cfg["split"],
     )
     return save_evaluation(cfg, result, metadata=metadata)

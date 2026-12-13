@@ -20,6 +20,7 @@ from rcr.common.protocol import (
     seed_config,
     test_access_scope,
 )
+from rcr.whoweave import scorer_schema
 from rcr.whoweave.ablation import build_reranker, load_reranker_evidence
 from rcr.whoweave.rerank.metrics import (
     paired_album_bootstrap,
@@ -52,23 +53,27 @@ def score_shortlist(
     diagnostic: str | None = None,
     reassignment_seed: int | None = None,
 ) -> Tensor:
-    """coarse plus learned scores for every query and Top-K candidate."""
+    """Direct rho scores for every query and Top-K candidate."""
     from rcr.whoweave.rerank.evidence import public_evidence, scoring_run
 
     run = scoring_run(run)
     ev = public_evidence(ev)
-    previous = model.diagnostic
-    model.diagnostic = diagnostic
-    out = torch.zeros_like(run["correspondence_base_scores"])
-    try:
-        for start in range(0, len(out), batch_size):
-            pick = torch.arange(
-                start, min(start + batch_size, len(out)), device=out.device
-            )
-            out[pick] = model(ev, run, pick, stats, reassignment_seed)
-    finally:
-        model.diagnostic = previous
-    return run["correspondence_base_scores"] + out
+    if diagnostic == "membership-swap":
+        from rcr.whoweave.rerank.probes import pooling_population
+
+        eligible = pooling_population(run)["swap_eligible"]
+        slots = run["reference_subject_indices"]
+        run["reference_subject_indices"] = torch.where(
+            eligible[:, None] & (run["reference_detection_rows"] >= 0), 1 - slots, slots
+        )
+    elif diagnostic is not None:
+        raise ValueError(f"unknown diagnostic {diagnostic}")
+    ids = run["candidate_image_indices"]
+    out = torch.empty(ids.shape, dtype=torch.float32, device=ids.device)
+    for start in range(0, len(out), batch_size):
+        pick = torch.arange(start, min(start + batch_size, len(out)), device=out.device)
+        out[pick] = model(ev, run, pick, stats, reassignment_seed)
+    return out
 
 
 def _checkpoints(cfg):
@@ -80,12 +85,27 @@ def _checkpoints(cfg):
 
 
 def _load_model(path, cfg, ev):
-    from rcr.whoweave.fitted import load_phase, phase_path
+    from rcr.whoweave.fitted import load_phase, phase_path, validate_image_moments
 
     saved = torch.load(str(path), map_location="cpu", weights_only=False)
     if saved.get("format") != CHECKPOINT_FORMAT:
         raise ValueError(
-            f"{path}: unsupported reranker format; rebuild with the current code"
+            f"{path}: unsupported reranker format (expected direct rho "
+            "with two image inputs); rebuild with the current code"
+        )
+    schema = scorer_schema(cfg)
+    weight = saved.get("model_state_dict", {}).get(
+        "residual_fusion.hidden_layers.0.weight"
+    )
+    if (
+        saved.get("scorer_schema") != schema
+        or not isinstance(weight, Tensor)
+        or weight.ndim != 2
+        or weight.shape[1] != schema["rho_input_dim"]
+    ):
+        raise ValueError(
+            f"{path}: expected direct rho with two image inputs and a shared sentence "
+            "[z_caption, log1p(n)]; retrain reranker"
         )
     if saved.get("seed") != pipeline_seed(cfg):
         raise ValueError("reranker checkpoint uses a different pipeline seed")
@@ -109,6 +129,17 @@ def _load_model(path, cfg, ev):
         phase_path(cfg, "normalization")
     ):
         raise ValueError("reranker normalization artifact SHA differs")
+    stored = saved.get("normalization_moments", {})
+    validate_image_moments(stored)
+    if any(
+        not torch.equal(a, b)
+        for a, b in zip(
+            stored["image_features"],
+            normalization["moments"]["image_features"],
+            strict=True,
+        )
+    ):
+        raise ValueError("checkpoint image moments differ from the fitted TRAIN phase")
     current = evidence_fingerprint(cfg, saved["evidence_fingerprint"]["splits"])
     changed = [
         k
@@ -192,16 +223,17 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
     sample_ids = np.array(runs[0]["sample_ids"])
     batch = cfg["rerank"]["evaluate"]["batch_size"]
     diagnostics = cfg["rerank"]["evaluate"]["diagnostics"]
-    per_fit = {"main": [], "reassigned": [], "view-swap": []}
+    per_fit: dict[str, list[dict]] = {
+        "main": [],
+        "reassigned": [],
+        "membership-swap": [],
+    }
     report = {
         "split": split,
         "ablation": cfg["ablation"],
         "checkpoints": [],
         "by_checkpoint": [],
     }
-    coarse = per_query_gallery_metrics(
-        runs[0], runs[0]["correspondence_base_scores"], diagnostics=True
-    )
     manifest = evaluation_manifest(
         cfg, split, torch.device(device), evidence_fingerprint(cfg, (split,))
     )
@@ -232,12 +264,12 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
                     ),
                 )
             )
-        if "view-swap" in diagnostics:
-            per_fit["view-swap"].append(
+        if "membership-swap" in diagnostics:
+            per_fit["membership-swap"].append(
                 per_query_gallery_metrics(
                     runs[0],
                     score_shortlist(
-                        ev, model, stats, runs[0], batch, diagnostic="view-swap"
+                        ev, model, stats, runs[0], batch, diagnostic="membership-swap"
                     ),
                 )
             )
@@ -251,21 +283,19 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
             "fit_seed": seed,
             "ablation": cfg["ablation"],
             "metrics": summarize(bound, cases),
-            "base_reference": summarize(coarse, cases),
         }
         seed_query = {
             **bound,
             **identity,
-            **{f"base_{k}": v for k, v in coarse.items()},
         }
-        for name in ("reassigned", "view-swap"):
+        for name in ("reassigned", "membership-swap"):
             if name in diagnostics:
                 other = per_fit[name][-1]
-                prefix = "view_swap" if name == "view-swap" else name
+                prefix = "membership_swap" if name == "membership-swap" else name
                 seed_query.update({f"{prefix}_{k}": v for k, v in other.items()})
                 seed_metrics[
-                    "main_minus_view_swap_ci"
-                    if name == "view-swap"
+                    "main_minus_membership_swap_ci"
+                    if name == "membership-swap"
                     else "main_minus_reassigned_ci"
                 ] = paired_album_bootstrap(bound["full_ap"] - other["full_ap"], albums)
         write_bundle(
@@ -281,18 +311,14 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
             },
         )
     result = per_fit["main"][0]
-    report["base_reference"] = summarize(coarse, cases)
     report["metrics"] = summarize(result, cases)
-    report["delta_vs_base_ci"] = paired_album_bootstrap(
-        result["full_ap"] - coarse["full_ap"], albums
-    )
-    for name in ("reassigned", "view-swap"):
+    for name in ("reassigned", "membership-swap"):
         if per_fit[name]:
             other = per_fit[name][0]
             report[name] = summarize(other, cases)
             report[
-                "main_minus_view_swap_ci"
-                if name == "view-swap"
+                "main_minus_membership_swap_ci"
+                if name == "membership-swap"
                 else "main_minus_reassigned_ci"
             ] = paired_album_bootstrap(result["full_ap"] - other["full_ap"], albums)
     reference = cfg["rerank"]["evaluate"]["reference_npz"]

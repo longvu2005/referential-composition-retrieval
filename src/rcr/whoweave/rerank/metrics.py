@@ -153,15 +153,11 @@ def per_query_gallery_metrics(
     # Diagnostics use this same ranking; no additional model/evaluation pass.
     complete_full = torch.cat((full, tail_full_positive_mask), 1)
     complete_id = torch.cat((same, tail_id_positive_mask), 1)
-    initial_full = torch.cat(
-        (labels["full_positive_mask"].cpu(), tail_full_positive_mask), 1
-    )
-    result["candidate_recall_500"] = (
-        initial_full[:, :500].sum(1).double() / total.double()
-    ).numpy()
-    result["candidate_success_at_500"] = initial_full[:, :500].any(1).double().numpy()
+    initial_full = labels["full_positive_mask"].cpu()
+    result["candidate_recall"] = (initial_full.sum(1).double() / total.double()).numpy()
+    result["candidate_success_at_k"] = initial_full.any(1).double().numpy()
     result["has_id_negative"] = (complete_id & ~complete_full).any(1).numpy()
-    # Candidate rows retain S_init order. Zero equal scores preserve that order.
+    # Compute initial metrics directly in the stored S_init order.
     result["initial_full_ap"] = masked_average_precision(
         ones,
         labels["full_positive_mask"].cpu(),

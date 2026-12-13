@@ -114,7 +114,7 @@ class RerankingTest(unittest.TestCase):
                 body=unit_vectors(10, 768),
                 head=unit_vectors(10, 768),
                 head_valid=torch.ones(10, dtype=torch.bool),
-                condition_views=unit_vectors(2, 3, 768),
+                condition_sentences=unit_vectors(2, 768),
                 scene_logit_scale=20.0,
                 scene_tokens=SimpleNamespace(
                     token_count=patches,
@@ -125,20 +125,19 @@ class RerankingTest(unittest.TestCase):
                 ),
             )
             self.stats = {
-                "image_features": (torch.zeros(5), torch.ones(5)),
+                "image_features": (torch.zeros(2), torch.ones(2)),
                 "pair_features": (torch.zeros(3), torch.ones(3)),
             }
             self.run_data = dict(
-                correspondence_base_scores=torch.zeros(2, 2),
                 query_detection_offsets=torch.tensor([0, 4, 8]),
                 candidate_detection_rows=torch.tensor([2, 3, 4, 5] * 2),
                 candidate_segments=torch.arange(4).repeat_interleave(2),
                 reference_detection_rows=torch.tensor([[0, 1], [0, 1]]),
                 reference_subject_indices=torch.tensor([[0, 1], [0, 1]]),
-                condition_view_rows=torch.tensor([0, 1]),
+                condition_sentence_rows=torch.tensor([0, 1]),
                 identity_vectors=(unit_vectors(10, 256), unit_vectors(10, 256)),
                 candidate_image_indices=torch.tensor([[0, 1], [0, 1]]),
-                image_features=torch.randn(2, 2, 5),
+                image_features=torch.randn(2, 2, 2),
                 has_two_subjects=torch.tensor([True, True]),
             )
 
@@ -176,9 +175,9 @@ class RerankingTest(unittest.TestCase):
         self.assertTrue(torch.isfinite(grad).all().item())
         self.assertGreater(grad.abs().sum().item(), 0.0)
 
-    def test_no_condition_view(self):
+    def test_no_condition_sentence(self):
         # The reviewed evidence loader represents a missing lookup by -1.
-        self.run_data["condition_view_rows"][0] = -1
+        self.run_data["condition_sentence_rows"][0] = -1
         self.compare_batches()
 
     def test_no_candidate_detections(self):
@@ -192,11 +191,10 @@ class RerankingTest(unittest.TestCase):
         self.ev.scene_tokens.coordinates = torch.cat((coords, torch.zeros_like(coords)))
         self.compare_batches()
 
-    def test_relabeling_subjects_and_views_together_preserves_score(self):
+    def test_relabeling_subjects_preserves_shared_sentence_score(self):
         before = self.residual([0, 1])
         slots = self.run_data["reference_subject_indices"]
         self.run_data["reference_subject_indices"] = 1 - slots
-        self.ev.condition_views = self.ev.condition_views[:, [1, 0, 2]]
         after = self.residual([0, 1])
         torch.testing.assert_close(before, after, rtol=1e-5, atol=1e-6)
 
@@ -239,7 +237,7 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
     if empty == "members":
         run["reference_detection_rows"][0].fill_(-1)
     elif empty == "views":
-        run["condition_view_rows"][0] = -1
+        run["condition_sentence_rows"][0] = -1
     elif empty == "detections":
         run["query_detection_offsets"] = torch.tensor([0, 0, 4])
         run["candidate_detection_rows"] = torch.tensor([2, 3, 4, 5])
@@ -247,8 +245,8 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
         run["within_candidate_position"] = torch.tensor([0, 1, 0, 1])
         run["flat_detection_counts"] = torch.tensor([0, 0, 2, 2])
     elif empty == "view-table":
-        ev.condition_views = torch.empty(0, 3, 768)
-        run["condition_view_rows"].fill_(-1)
+        ev.condition_sentences = torch.empty(0, 768)
+        run["condition_sentence_rows"].fill_(-1)
     elif empty == "reference-width":
         run["reference_detection_rows"] = torch.empty(2, 0, dtype=torch.long)
         run["reference_subject_indices"] = torch.empty(2, 0, dtype=torch.long)
@@ -274,15 +272,14 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
     assert grads and all(torch.isfinite(g).all() for g in grads)
     assert model.residual_fusion.output_layer.weight.grad.abs().sum() > 0
     # Base remains query-local even when person evidence is absent.
-    base = run["correspondence_base_scores"]
-    torch.testing.assert_close(base + result.detach(), base + case.residual([0, 1]))
+    torch.testing.assert_close(result.detach(), case.residual([0, 1]))
 
 
 def test_missing_view_never_reads_another_query(reranker_case):
     case = reranker_case
-    case.run_data["condition_view_rows"][0] = -1
+    case.run_data["condition_sentence_rows"][0] = -1
     before = case.residual([0, 1])
-    case.ev.condition_views[0].fill_(float("nan"))
+    case.ev.condition_sentences[0].fill_(float("nan"))
     after = case.residual([0, 1])
     torch.testing.assert_close(before, after)
 
@@ -290,8 +287,8 @@ def test_missing_view_never_reads_another_query(reranker_case):
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("condition_view_rows", -2),
-        ("condition_view_rows", 2),
+        ("condition_sentence_rows", -2),
+        ("condition_sentence_rows", 2),
         ("reference_detection_rows", -2),
         ("reference_detection_rows", 10),
         ("reference_subject_indices", -1),
@@ -337,16 +334,32 @@ def test_empty_query_batch(reranker_case):
 
 @pytest.mark.parametrize("bad", ["missing", "shape", "non-finite"])
 def test_corrupt_view_cache_is_not_missing_signal(tmp_path, bad):
-    from rcr.whoweave.rerank.evidence import RerankerEvidence
 
-    path = tmp_path / "views.pt"
+    from rcr.common.config import load_config
+    from rcr.whoweave import sentence_schema
+    from rcr.whoweave.evidence.condition_sentences import load_sentences
+
+    cfg = load_config("configs/whoweave.yaml")
+    path = tmp_path / "sentences.pt"
+    cfg["evidence"]["condition_sentences_path"] = str(path)
     if bad != "missing":
-        vectors = torch.zeros(1, 3, 768) if bad == "non-finite" else torch.zeros(1, 768)
-        vectors.flatten()[0] = float("nan")
-        torch.save({"format": "whoweave-frozen-evidence-4", "vectors": vectors}, path)
-    evidence = RerankerEvidence.__new__(RerankerEvidence)
-    with pytest.raises((FileNotFoundError, ValueError), match="views.pt|corrupt"):
-        evidence.load_views({"condition_views_path": str(path)})
+        v = torch.zeros(
+            (1, 3, 768) if bad == "shape" else (1, 768), dtype=torch.float16
+        )
+        if bad == "non-finite":
+            v[0, 0] = float("nan")
+        torch.save(
+            dict(
+                format="whoweave-frozen-evidence-4",
+                vectors=v,
+                sentence_schema=sentence_schema(cfg),
+            ),
+            path,
+        )
+    with pytest.raises(
+        (FileNotFoundError, ValueError), match="sentences.pt|shared sentence"
+    ):
+        load_sentences(cfg)
 
 
 @pytest.mark.parametrize("ablation", [None, "separate-scene-channel"])
@@ -371,7 +384,6 @@ def test_image_sentence_single_candidate_is_finite(reranker_case):
         case.model.residual_fusion.output_layer.weight.fill_(0.1)
     run = case.run_data
     for key in (
-        "correspondence_base_scores",
         "candidate_image_indices",
         "image_features",
     ):
@@ -395,6 +407,80 @@ def test_image_sentence_single_candidate_is_finite(reranker_case):
 
 def test_corrupt_fractional_view_index_raises(reranker_case):
     case = reranker_case
-    case.run_data["condition_view_rows"] = torch.tensor([0.5, 1.0])
-    with pytest.raises(ValueError, match="corrupt condition view index"):
+    case.run_data["condition_sentence_rows"] = torch.tensor([0.5, 1.0])
+    with pytest.raises(ValueError, match="corrupt condition sentence index"):
         case.residual([0])
+
+
+@torch.no_grad()
+def test_shared_sentence_detection_rows_and_corrected_scene_values(reranker_case):
+    """Independently compute the packed pair tensor with a nontrivial reader/gate."""
+    case = reranker_case
+    ev, run, model = case.ev, case.run_data, case.model
+    pair, gate, scene = model.pair_reader, model.scene_interaction, ev.scene_tokens
+    pair.crop_projections.normal_(0, 0.02)
+    gate.position_bucket_factors.normal_(0, 0.1)
+    gate.crop_gate_weight.normal_(0, 0.1)
+    gate.partition_gate_weight.fill_(-0.4)
+    ev.head_valid[3] = False
+    ev.head[3] = ev.body[3]
+    scene.image_to_row[1] = -1
+    run["candidate_detection_rows"][:4] = torch.tensor([3, 2, 5, 4])
+    x, local, member, _ = model.features(ev, run, torch.tensor([0]))
+    assert member.all() and local.tolist() == [0, 0, 1, 1]
+    v = ev.condition_sentences[0]
+    vt = v @ scene.basis
+    beta = (
+        gate.position_bias
+        + (v @ gate.position_text_projection) @ gate.position_bucket_factors.T
+    )
+    gamma = F.softplus(v @ gate.text_scale_weight + gate.text_scale_bias)
+    body, head = [
+        v + projection @ (pair.text_projection.T @ v)
+        for projection in pair.crop_projections
+    ]
+    ib, ih = run["identity_vectors"]
+    for i, row in enumerate([3, 2, 5, 4]):
+        identity = ib[:2] @ ib[row]
+        if row != 3:
+            identity = (identity + ih[:2] @ ih[row]) / 2
+        mixed = ev.body[row] @ body
+        if i < 2:
+            patches = scene.coordinates[0]
+            logits = (
+                ev.scene_logit_scale * gamma * (patches @ vt)
+                + beta[scene.position_buckets[row].long()]
+            )
+            context = logits.softmax(0) @ (patches @ (scene.basis.T @ body))
+            evidence = logits.logsumexp(0) - torch.tensor(float(len(logits))).log()
+            share = torch.sigmoid(
+                gate.crop_gate_bias
+                + gate.crop_gate_weight @ v
+                - gate.partition_gate_weight * evidence
+            )
+            mixed = share * mixed + (1 - share) * context
+        expected = torch.stack(
+            (identity, mixed.expand(2), (ev.head[row] @ head).expand(2)), -1
+        )
+        torch.testing.assert_close(x[i], expected, rtol=1e-5, atol=1e-6)
+
+
+def test_sentence_slot_layout_and_initialization_draws():
+    from rcr.whoweave.rerank.model import AdaptivePersonSceneInteraction, sentence_slots
+
+    table = torch.randn(3, 768)
+    rows = torch.tensor([2, 0])
+    packed = sentence_slots(table, rows)
+    reference = table[rows, None].repeat(1, 3, 1)[:, :2]
+    torch.testing.assert_close(packed, reference, check_stride=True, rtol=0, atol=0)
+    cfg = settings()["rerank"]["model"]["apsi"]
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(7)
+        state = torch.get_rng_state()
+        module = AdaptivePersonSceneInteraction(cfg)
+        after = torch.get_rng_state()
+        torch.set_rng_state(state)
+        torch.randn(cfg["basis_rank"], cfg["appearance_rank"])
+        expected = torch.randn(768, 8) / 8**0.5
+        assert torch.equal(module.position_text_projection, expected)
+        assert torch.equal(torch.get_rng_state(), after)

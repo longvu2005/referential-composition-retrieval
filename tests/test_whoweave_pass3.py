@@ -280,8 +280,6 @@ def test_direct_training_cli_refuses_test_before_runtime(
         ("coarse.identity", "train_identity_projections"),
         ("coarse.supervision", "prepare_train_supervision"),
         ("evidence", "fit_evidence"),
-        ("evidence.ownership", "fit_token_ownership"),
-        ("evidence.ownership", "fit_ownership_tensors"),
         ("evidence.scene_tokens", "fit_scene_basis"),
         ("evidence.scene_tokens", "fit_scene_projection"),
         ("rerank.train", "fit_normalization_phase"),
@@ -311,9 +309,7 @@ def test_test_forbids_direct_fit_and_selection_functions(monkeypatch, module, na
     with pytest.raises(PermissionError, match="fitting is forbidden"):
         fn(**args)
     with pytest.raises(PermissionError):
-        protocol.selection_key(
-            "coarse", {"candidate_recall_500": 1.0, "full_map": 1.0}, 3
-        )
+        protocol.selection_key("coarse", {"candidate_recall": 1.0, "full_map": 1.0}, 3)
 
 
 @pytest.mark.parametrize(
@@ -441,15 +437,13 @@ def test_fixed_grounder_and_coarse_ignore_all_annotation_perturbations(saved_pip
             gallery_ids=[
                 i for i in d.gallery_ids if d.images_by_id[i]["path"].startswith("val/")
             ],
-            settings=cfg["coarse"]["retrieve"],
         )
         for d in (data, changed)
     ]
     for key in (
         "reference_membership",
         "shortlist_indices",
-        "correspondence_components",
-        "correspondence_base_scores",
+        "z_caption",
         "rankings",
     ):
         assert tensor_digest(outputs[0][key]) == tensor_digest(outputs[1][key])
@@ -467,32 +461,6 @@ def test_fixed_reranker_scoring_interface_and_ranking_ignore_labels(tmp_path, va
 
     cfg = synthetic_config.__wrapped__(tmp_path)
     cfg["ablation"] = variant
-    if variant in ("fixed-token-ownership", "frozen-init-ownership"):
-        # This older fixture stores random public vectors only. Construct actual
-        # no-learning views from synthetic public tokens before testing leakage.
-        from test_whoweave_pass4 import Tower, token_fixture
-
-        from rcr.whoweave.evidence import load_evidence_artifact, save_evidence_artifact
-        from rcr.whoweave.evidence.condition_views import (
-            encode_condition_vectors,
-            initial_ownership_weights,
-        )
-
-        original = load_evidence_artifact(cfg["evidence"]["condition_views_path"])
-        mode = "fixed" if variant == "fixed-token-ownership" else "frozen-init"
-        ids, mention, content = token_fixture()
-        vectors = encode_condition_vectors(
-            Tower(), ids, mention, content, initial_ownership_weights(cfg), mode=mode
-        )
-        path = tmp_path / variant / "condition-views.pt"
-        save_evidence_artifact(
-            {
-                "vectors": vectors.repeat(len(original["vectors"]), 1, 96),
-                "ownership_mode": mode,
-            },
-            path,
-        )
-        cfg["evidence"]["condition_views_path"] = str(path)
     ev = load_reranker_evidence(cfg, ("train", "val"), "cpu")
     train, run = ev.banks["train"][0], ev.banks["val"][0]
     stats = fit_normalization_moments(
@@ -653,7 +621,7 @@ def test_separate_public_test_extension_verifies_parent_and_content(
         "selected-epoch",
         "variant",
         "val-schedule",
-        "ownership-budget",
+        "missing-last",
     ],
 )
 def test_lock_rejects_incomplete_or_mismatched_training_records(
@@ -674,19 +642,8 @@ def test_lock_rejects_incomplete_or_mismatched_training_records(
     torch.save({"seed": 0, "epoch": cfg["rerank"]["train"]["epochs"]}, last)
     write_json(output / "selection.json", {"table": rows})
     official.verify_training_completion(cfg)
-    if defect == "ownership-budget":
-        from rcr.whoweave import fitted
-
-        original = fitted.load_phase
-
-        def incomplete(cfg, phase, **kwargs):
-            record = original(cfg, phase, **kwargs)
-            if phase == "ownership":
-                record["values"]["diagnostics"]["updates"] -= 1
-                record["values"]["loss"].pop()
-            return record
-
-        monkeypatch.setattr(fitted, "load_phase", incomplete)
+    if defect == "missing-last":
+        last.unlink()
     elif defect == "budget":
         torch.save({"seed": 0, "epoch": 0}, last)
     elif defect == "fold-seed":
@@ -755,7 +712,7 @@ def test_normalization_refuses_nontrain_tensors_even_without_test_environment(sp
         ("grounding.epochs", 2),
         ("coarse.train.identity.epochs", 3),
         ("rerank.train.epochs", 2),
-        ("evidence.ownership_fit.steps", 3),
+        ("rerank.train.epochs", 19),
         ("rerank.train.validation_epochs", [20]),
     ],
 )

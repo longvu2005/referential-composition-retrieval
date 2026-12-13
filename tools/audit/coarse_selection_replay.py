@@ -11,13 +11,16 @@ from pathlib import Path
 import torch
 
 from rcr.common.io import sha256_file, write_json
-from rcr.common.protocol import selection_key
 from rcr.evaluation.metrics import masked_average_precision
-from rcr.whoweave.coarse.ranking import rerank_shortlist
-from rcr.whoweave.coarse.scores import correspondence_base_scores
 
 FORMAT = "whoweave-coarse-val-replay-1"
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def rerank_shortlist(initial, top, scores):
+    """Reconstruct the two archived policies for this offline audit only."""
+    head = top.gather(1, scores.argsort(dim=1, descending=True, stable=True))
+    return torch.cat((head, initial[:, top.shape[1] :]), 1)
 
 
 def replay(archive, manifest):
@@ -34,9 +37,8 @@ def replay(archive, manifest):
         full = saved["full_gallery_positive_mask"].bool()
         if not torch.equal(top, initial[:, : top.shape[1]]):
             raise ValueError("archive shortlist is not in original S_init order")
-        base = correspondence_base_scores(
-            saved["correspondence_components"], archive["correspondence_weights"]
-        )
+        components = saved["correspondence_components"]
+        base = components @ components.new_tensor(archive["correspondence_weights"])
         old = saved["historical_coarse_scores"]
         if old.shape != base.shape or not torch.isfinite(old).all():
             raise ValueError("historical score shape/values differ")
@@ -71,11 +73,15 @@ def replay(archive, manifest):
                 else None,
             }
         )
-    new = max(rows, key=lambda r: selection_key("coarse", r, r["epoch"]))
+    new = max(
+        rows, key=lambda r: (r["candidate_recall_500"], r["full_map"], -r["epoch"])
+    )
     old = max(
         rows,
-        key=lambda r: selection_key(
-            "coarse", {**r, "full_map": r["historical_full_map"]}, r["epoch"]
+        key=lambda r: (
+            r["candidate_recall_500"],
+            r["historical_full_map"],
+            -r["epoch"],
         ),
     )
     return {

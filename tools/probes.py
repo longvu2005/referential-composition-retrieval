@@ -12,7 +12,6 @@ from rcr.common.protocol import pipeline_seeds, seed_config
 from rcr.common.provenance import source_digest
 from rcr.common.runtime import resolve_device
 from rcr.whoweave.ablation import load_reranker_evidence
-from rcr.whoweave.evidence import load_condition_index
 from rcr.whoweave.fitted import phase_path
 from rcr.whoweave.grounding.oracle import oracle_membership_probe
 from rcr.whoweave.rerank.evaluate import _load_model
@@ -21,9 +20,9 @@ from rcr.whoweave.rerank.probes import (
     collision_proxy,
     gate_probe,
     main_component_probes,
+    membership_swap_probe,
     paired_probe_summary,
     reassignment_probe,
-    view_swap_probe,
 )
 
 
@@ -35,7 +34,7 @@ def main(argv=None):
     parser.add_argument(
         "--kind",
         choices=(
-            "view-swap",
+            "membership-swap",
             "reassign-condition-rows",
             "gate",
             "collision",
@@ -93,20 +92,17 @@ def main(argv=None):
                     stats,
                     run,
                     bound["rerank"]["evaluate"]["batch_size"],
-                    bound["coarse"]["scoring"]["correspondence_weights"],
                 )
             )
-        if args.kind in ("view-swap", "all"):
-            diagnostics = load_condition_index(
-                bound["evidence"]["condition_view_index_path"]
-            ).get("query_diagnostics", {})
-            report["view-swap"], arrays["view-swap"] = view_swap_probe(
-                ev,
-                model,
-                stats,
-                run,
-                bound["rerank"]["evaluate"]["batch_size"],
-                diagnostics,
+        if args.kind in ("membership-swap", "all"):
+            report["membership-swap"], arrays["membership-swap"] = (
+                membership_swap_probe(
+                    ev,
+                    model,
+                    stats,
+                    run,
+                    bound["rerank"]["evaluate"]["batch_size"],
+                )
             )
         if args.kind in ("gate", "all"):
             report["gate"] = gate_probe(
@@ -148,10 +144,12 @@ def main(argv=None):
             )
             for kind in COMPONENT_PROBES
         }
-    if args.kind in ("view-swap", "all"):
-        delta = np.mean([v["view-swap"]["delta_ap"] for v in cohorts.values()], axis=0)
+    if args.kind in ("membership-swap", "all"):
+        delta = np.mean(
+            [v["membership-swap"]["delta_ap"] for v in cohorts.values()], axis=0
+        )
         eligible = np.logical_and.reduce(
-            [v["view-swap"]["swap_eligible"] for v in cohorts.values()]
+            [v["membership-swap"]["swap_eligible"] for v in cohorts.values()]
         )
         masks = {"all": np.ones(len(delta), bool), "eligible-all-seeds": eligible}
         for case in np.unique(identities["case_types"]):
@@ -159,7 +157,7 @@ def main(argv=None):
             masks[f"{case}/eligible-all-seeds"] = (
                 identities["case_types"] == case
             ) & eligible
-        summary["paired_view_swap"] = {
+        summary["paired_membership_swap"] = {
             name: paired_probe_summary(
                 delta, identities["case_types"], identities["album_components"], use
             )

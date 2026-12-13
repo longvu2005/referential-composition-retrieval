@@ -49,8 +49,8 @@ def seed_config(cfg: dict, seed: int) -> dict:
         Path(cfg["data"]["crop_cache"]) / "index.pt"
     )
     for key, name in (
-        ("condition_views_path", "condition-views.pt"),
-        ("condition_view_index_path", "condition-view-index.json"),
+        ("condition_sentences_path", "condition-sentences.pt"),
+        ("condition_sentence_index_path", "condition-sentence-index.json"),
         ("scene_tokens_path", "scene-tokens.pt"),
         ("detection_patch_boxes_path", "detection-patch-boxes.pt"),
     ):
@@ -59,20 +59,6 @@ def seed_config(cfg: dict, seed: int) -> dict:
     cfg["evidence"]["image_vectors_path"] = str(
         Path(cfg["data"]["image_feature_cache"]) / "index.pt"
     )
-    from rcr.whoweave.ablation import ABLATION_REGISTRY
-
-    arm = ABLATION_REGISTRY.get(cfg["ablation"])
-    if getattr(arm, "ownership_mode", None):
-        variant = root / "evidence" / cfg["ablation"]
-        cfg["evidence"]["condition_views_path"] = str(variant / "condition-views.pt")
-        cfg["evidence"]["condition_view_index_path"] = str(
-            variant / "condition-view-index.json"
-        )
-        if getattr(arm, "refit_joint_basis", False):
-            cfg["evidence"]["scene_tokens_path"] = str(variant / "scene-tokens.pt")
-            cfg["evidence"]["detection_patch_boxes_path"] = str(
-                variant / "detection-patch-boxes.pt"
-            )
     name = cfg["ablation"] or "main"
     cfg["rerank"]["output_dir"] = str(root / "rerank" / name)
     return cfg
@@ -105,7 +91,7 @@ def _selection_key(stage, metrics, epoch):
     if stage == "grounding":
         values = (metrics["aligned_subject_mean_f1"],)
     elif stage == "coarse":
-        values = (metrics["candidate_recall_500"], metrics["full_map"])
+        values = (metrics["candidate_recall"],)
     elif stage == "rerank":
         values = ((metrics["full_map"] + metrics["macro_full_map"]) / 2,)
     else:
@@ -150,7 +136,6 @@ def pipeline_lock(cfg, *, write=False):
         "grounding",
         "identity",
         "pretrained",
-        "ownership",
         "scene-basis",
         "normalization",
     ):
@@ -158,7 +143,8 @@ def pipeline_lock(cfg, *, write=False):
         sidecar = fitted.with_suffix(".json")
         paths.extend((fitted, sidecar))
         # Phase records were recursively verified above. Freeze their consumed
-        # files too, including the immutable TRAIN text snapshot, so the opaque
+        # files too, including the TRAIN bank. The signed digest of TRAIN
+        # sentences allows appends while binding all fitted rows. The opaque
         # TEST verifier catches edits before opening any public/label input.
         paths.extend(Path(name) for name in json.loads(sidecar.read_text())["inputs"])
     from rcr.common.official import verify_training_completion
@@ -178,8 +164,8 @@ def pipeline_lock(cfg, *, write=False):
         Path(cfg["evidence"][key])
         for key in (
             "crop_vectors_path",
-            "condition_views_path",
-            "condition_view_index_path",
+            "condition_sentences_path",
+            "condition_sentence_index_path",
         )
     )
     paths.extend(
@@ -236,6 +222,8 @@ def require_locked_upstream(cfg):
     if not path.exists():
         raise ValueError("ablation requires the completed locked main pipeline")
     record = json.loads(path.read_text())
+    if not record.get("completion"):
+        raise ValueError("ablation requires a complete main reference lock")
     selected = [
         Path(p)
         for p in record["artifacts"]
@@ -246,75 +234,7 @@ def require_locked_upstream(cfg):
     main = deepcopy(cfg)
     main["ablation"] = None
     main["rerank"]["output_dir"] = str(selected[0].parent)
-    from rcr.whoweave.ablation import ABLATION_REGISTRY
-
-    arm = ABLATION_REGISTRY.get(cfg["ablation"])
-    if getattr(arm, "ownership_mode", None):
-        for key, name in (
-            ("condition_views_path", "condition-views.pt"),
-            ("condition_view_index_path", "condition-view-index.json"),
-            ("scene_tokens_path", "scene-tokens.pt"),
-            ("detection_patch_boxes_path", "detection-patch-boxes.pt"),
-        ):
-            main["evidence"][key] = str(root / "evidence" / name)
-    if getattr(arm, "ownership_mode", None):
-        # Validate the already completed main reference using its full opaque SHA
-        # closure. No learned ownership tensors enter a no-learning arm.
-        from rcr.common.official import verify_locked_pipeline
-        from rcr.whoweave.fitted import phase_path
-
-        completion = record.get("completion", {})
-        for stage, settings in (
-            ("grounding", main["grounding"]),
-            ("coarse", main["coarse"]["train"]["identity"]),
-            ("rerank", main["rerank"]["train"]),
-        ):
-            entry = completion.get(stage, {})
-            table = entry.get("table", [])
-            if (
-                entry.get("budget") != settings["epochs"]
-                or [r.get("epoch") for r in table] != settings["validation_epochs"]
-                or entry.get("selected_epoch")
-                != max(table, key=lambda r: _selection_key(stage, r, r["epoch"]))[
-                    "epoch"
-                ]
-            ):
-                raise ValueError(
-                    "ownership control requires a complete main reference lock"
-                )
-        required = {
-            str(phase_path(main, phase))
-            for phase in (
-                "grounding",
-                "identity",
-                "pretrained",
-                "ownership",
-                "scene-basis",
-                "normalization",
-            )
-        }
-        ground = Path(main["grounding"]["predictions_path"]).parent
-        epoch = completion["grounding"]["selected_epoch"]
-        for folder in (
-            ground / "full",
-            *[ground / f"fold-{k}" for k in range(main["grounding"]["num_folds"])],
-        ):
-            required.update(
-                (str(folder / "last.pt"), str(folder / f"epoch-{epoch}.pt"))
-            )
-        required.update(
-            (
-                str(Path(main["coarse"]["checkpoint"]).parent / "last.pt"),
-                str(selected[0].parent / "last.pt"),
-            )
-        )
-        if not required <= record["artifacts"].keys():
-            raise ValueError(
-                "ownership control requires a complete main reference lock"
-            )
-        verify_locked_pipeline(main, record, {})
-    else:
-        pipeline_lock(main)
+    pipeline_lock(main)
 
 
 def test_gate_record() -> dict:

@@ -1,8 +1,8 @@
 # Machine/runtime defaults; override with --runtime or RUNTIME_CONFIG, then --set/EXTRA.
 pipeline:
   seed: null
-  output_root: runs/official/whoweave-v2
-  results_root: results/official/whoweave-v2
+  output_root: runs/official/whoweave-sentence-v1
+  results_root: results/official/whoweave-sentence-v1
 split: val
 data:
   final_dir: dataset/data/final

@@ -1,4 +1,4 @@
-"""Train identity correspondence on frozen features and produce
+"""Train identity projections on frozen features and produce
 full-gallery coarse rankings.
 """
 

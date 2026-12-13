@@ -1,3 +1,8 @@
+> **Historical audit, superseded for execution.** This file preserves prior
+> dependency, timing and negative findings. For current stages, contracts
+> and commands see [method](whoweave_method.md), [migration](whoweave_protocol_v2.md)
+> and [run guide](whoweave_runs.md).
+
 > Historical audit snapshot (2026-12-12). Current scoring/fitted dependencies,
 > normalization, text eligibility, output roots and golden policy are superseded by
 > [protocol v2](whoweave_protocol_v2.md), [method](whoweave_method.md) and

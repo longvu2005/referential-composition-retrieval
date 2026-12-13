@@ -41,11 +41,7 @@
         "shortlist_size": "int",
         "initial_weights": [
           "number"
-        ],
-        "correspondence_weights": [
-          "number"
-        ],
-        "assignment_threshold": "number"
+        ]
       },
       "train": {
         "identity": {
@@ -59,9 +55,6 @@
           "max_identities_per_step": "int",
           "crops_per_identity": "int"
         }
-      },
-      "retrieve": {
-        "candidate_batch_size": "int"
       },
       "validation": {
         "enabled": "bool",
@@ -95,7 +88,7 @@
         "reference_capacity": "int",
         "text_batch_size": "int"
       },
-      "condition_views": {
+      "condition_sentences": {
         "batch_size": "int"
       },
       "scene_tokens": {
@@ -107,16 +100,6 @@
         "max_sampled_patches": "int",
         "max_crop_images": "int",
         "max_sampled_crops": "int"
-      },
-      "ownership_fit": {
-        "steps": "int",
-        "lr": "number",
-        "head_lr": "number",
-        "groups_per_step": "int",
-        "binding_weight": "number",
-        "initial_visibility_bias": "number",
-        "initial_head_weight": "number",
-        "initial_score_scale": "number"
       }
     },
     "rerank": {

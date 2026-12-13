@@ -1,4 +1,4 @@
-"""Frozen evidence: compare compare_candidate_banks, Subject-view and patch values by
+"""Frozen evidence: compare candidate banks, sentence and patch values by
 public identity.
 """
 
@@ -15,6 +15,7 @@ from rcr.whoweave.evidence import (
     load_condition_index,
     load_crop_vectors,
     load_evidence_artifact,
+    validate_bank_features,
 )
 
 
@@ -43,7 +44,7 @@ def gap(a: Tensor, b: Tensor) -> float | None:
 def compare_candidate_banks(
     cfg: dict, root: str | Path, splits: tuple[str, ...] | list[str]
 ) -> dict:
-    """Compare frozen identity correspondence banks by sample
+    """Compare frozen S_init banks by sample
     and gallery identity.
     """
     ev = cfg["evidence"]
@@ -80,6 +81,8 @@ def compare_candidate_banks(
         )
         for split in splits:
             a, b = new[split], old[split]
+            validate_bank_features(a)
+            validate_bank_features(b)
             index = {sid: i for i, sid in enumerate(b["sample_ids"])}
             missing = [s for s in a["sample_ids"] if s not in index]
             stats = {
@@ -93,11 +96,8 @@ def compare_candidate_banks(
             stats["top_k"] = agreement(
                 a["candidate_image_indices"], b["candidate_image_indices"][rows]
             )
-            stats["base_max_abs"] = gap(
-                a["correspondence_base_scores"], b["correspondence_base_scores"][rows]
-            )
-            stats["components_max_abs"] = gap(
-                a["correspondence_components"], b["correspondence_components"][rows]
+            stats["image_features_max_abs"] = gap(
+                a["image_features"], b["image_features"][rows]
             )
             stats["labels"] = {
                 k: agreement(a[k], b[k][rows])
@@ -129,19 +129,19 @@ def compare_candidate_banks(
     return out
 
 
-def compare_condition_views(
+def compare_condition_sentences(
     cfg: dict, root: str | Path, splits: tuple[str, ...] | list[str]
 ) -> dict:
-    """Compare frozen condition views by sample identity."""
+    """Compare frozen condition sentences by sample identity."""
     ev = cfg["evidence"]
     a, b = (
-        load_evidence_artifact(ev["condition_views_path"])["vectors"],
-        load_evidence_artifact(root / "condition-views.pt")["vectors"],
+        load_evidence_artifact(ev["condition_sentences_path"])["vectors"],
+        load_evidence_artifact(root / "condition-sentences.pt")["vectors"],
     )
-    index = load_condition_index(ev["condition_view_index_path"])[
+    index = load_condition_index(ev["condition_sentence_index_path"])[
         "sample_to_encoding_row"
     ]
-    old_path = root / "condition-view-index.json"
+    old_path = root / "condition-sentence-index.json"
     old = load_condition_index(old_path)["sample_to_encoding_row"]
     # Select by the canonical split files, never by sample-id spelling.
     wanted = []
@@ -221,7 +221,7 @@ def compare(
         "reference": str(root),
         **{
             "candidate-bank": compare_candidate_banks,
-            "condition-views": compare_condition_views,
+            "condition-sentences": compare_condition_sentences,
             "scene-tokens": compare_scene_tokens,
         }[part](cfg, root, splits),
     }

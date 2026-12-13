@@ -113,12 +113,6 @@ class Tracker:
         self.journal = self.output / "scalars.jsonl"
         root = Path(output)
         resume_files = [root / "last.pt", root / "full/last.pt"]
-        if phase == "evidence":
-            from rcr.whoweave.fitted import phase_path
-
-            resume_files.append(
-                phase_path(cfg, "ownership").with_name("ownership-progress.pt")
-            )
         if not self.path.exists():
             for checkpoint in resume_files:
                 if not checkpoint.is_file():
@@ -272,8 +266,6 @@ class Tracker:
                     self.run.define_metric(series, step_metric="epoch")
                 self.run.define_metric("step/update")
                 self.run.define_metric("step/*", step_metric="step/update")
-                self.run.define_metric("update")
-                self.run.define_metric("ownership/*", step_metric="update")
                 for namespace in ("full", *(f"fold-{k}" for k in range(5))):
                     self.run.define_metric(f"{namespace}/epoch")
                     self.run.define_metric(
@@ -384,9 +376,6 @@ class Tracker:
         if recorded:
             self.state["last_step"][namespace] = step
             self._persist()
-
-    def update(self, update, values):
-        self._record(f"ownership/{update}", {"update": update, **values})
 
     def event(self, key, values):
         self._record(f"event/{key}", values)

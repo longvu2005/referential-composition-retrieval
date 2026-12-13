@@ -56,7 +56,7 @@ def validate_candidate(
     epoch: int,
     restore: bool = False,
 ) -> dict:
-    """Evaluate one base checkpoint on VAL and persist its selection record."""
+    """Evaluate one S_init checkpoint on VAL and persist its selection record."""
     from rcr.common.protocol import require_training
 
     require_training(run.cfg)
@@ -70,22 +70,21 @@ def validate_candidate(
         prompts,
         device,
         gallery_ids=split_image_ids(data, "val"),
-        description="VAL",
-        settings=cfg["coarse"]["retrieve"],
     )
     elapsed = perf_counter() - started
     shortlist_size = checkpoint["scoring"]["shortlist_size"]
-    cutoffs = sorted({500, shortlist_size})
+    cutoffs = (shortlist_size,)
     metrics = evaluate_retrieval_output(data, samples, rankings, cutoffs, split="val")
     score = {
         "full_map": metrics["overall"]["full_map"],
         "macro_full_map": selection_metrics(metrics)["macro_full_map"],
-        "candidate_recall_500": metrics["overall"]["candidate_recall_500"],
+        "shortlist_size": shortlist_size,
+        "candidate_recall": metrics["overall"][f"candidate_recall_{shortlist_size}"],
     }
     print(
-        f"epoch {epoch}: base val Full-mAP={score['full_map']:.4f}, "
+        f"epoch {epoch}: S_init val Full-mAP={score['full_map']:.4f}, "
         f"macro={score['macro_full_map']:.4f}, "
-        f"CandidateRecall@500={score['candidate_recall_500']:.4f}",
+        f"CandidateRecall@{shortlist_size}={score['candidate_recall']:.4f}",
         flush=True,
     )
     epoch_dir = output / "evaluation" / f"epoch_{epoch:03d}"
@@ -164,7 +163,6 @@ def validate_candidate(
         "by_case": metrics["by_case"],
         "id_map": metrics["overall"]["id_map"],
         "full_r1": metrics["overall"]["full_r1"],
-        "candidate_recall": metrics["overall"][f"candidate_recall_{shortlist_size}"],
         **{
             f"full_map_{case.lower()}": values["full_map"]
             for case, values in metrics["by_case"].items()

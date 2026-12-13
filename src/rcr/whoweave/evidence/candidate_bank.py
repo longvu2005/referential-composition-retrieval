@@ -1,4 +1,4 @@
-"""Build frozen S_init-order banks, four base components and learned member sets."""
+"""Build frozen S_init-order banks, caption/count features and learned member sets."""
 
 from __future__ import annotations
 
@@ -22,13 +22,14 @@ from rcr.evaluation.evaluate import (
     validate_gallery,
     validate_ranking,
 )
+from rcr.whoweave import bank_schema
 from rcr.whoweave.coarse.conditions import query_prompts
 from rcr.whoweave.coarse.membership import (
     ReferenceMembershipPredictions,
     load_reference_membership,
 )
 from rcr.whoweave.coarse.model import CoarseRetrievalModel
-from rcr.whoweave.coarse.ranking import retrieval_settings, retrieve_rankings
+from rcr.whoweave.coarse.ranking import retrieve_rankings
 from rcr.whoweave.coarse.retrieve import (
     check_checkpoint_inputs,
     check_validation_selection,
@@ -37,6 +38,7 @@ from rcr.whoweave.coarse.retrieve import (
 from rcr.whoweave.evidence import (
     load_evidence_artifact,
     save_evidence_artifact,
+    validate_bank_features,
     validate_splits,
 )
 from rcr.whoweave.features.encoders import (
@@ -142,14 +144,18 @@ def pack_candidate_bank(
     index = torch.tensor([cache.by_id[g] for g in out["gallery_ids"]])
     top = out["shortlist_indices"].long().cpu()
     cand = index[top]
+    counts = cache.counts[cand]
     row = {
         "public_subject_counts": torch.tensor(
             [len(s["subjects"]) for s in samples], dtype=torch.int8
         ),
         "candidate_image_indices": cand.int(),
-        "candidate_detection_counts": cache.counts[cand].short(),
-        "correspondence_components": out["correspondence_components"].cpu().half(),
-        "correspondence_base_scores": out["correspondence_base_scores"].cpu().float(),
+        "candidate_detection_counts": counts.short(),
+        # Preserve the bank's FP16 caption round-trip and FP32 count transform.
+        "image_features": torch.stack(
+            (out["z_caption"].cpu().half().float(), counts.float().log1p()),
+            -1,
+        ),
         "reference_detection_rows": torch.full(
             (len(samples), width), -1, dtype=torch.int32
         ),
@@ -207,7 +213,7 @@ def build_candidate_banks(
 ) -> None:
     """Build frozen evidence for the requested public query splits."""
     splits = validate_splits(cfg, splits)
-    ev, settings = cfg["evidence"], retrieval_settings(cfg["coarse"]["retrieve"])
+    ev = cfg["evidence"]
     params = ev["candidate_bank"]
     memberships = ReferenceMembershipPredictions.from_config(cfg)
     checkpoints = load_coarse_checkpoints(cfg, data, splits, memberships=memberships)
@@ -244,9 +250,13 @@ def build_candidate_banks(
     for seed, (checkpoint, digest) in checkpoints.items():
         check_checkpoint_inputs(checkpoint, cfg, cache, prompts)
         model = CoarseRetrievalModel.from_checkpoint(checkpoint, memberships)
-        model.scoring = {**model.scoring, "shortlist_size": params["top_k"]}
+        if model.scoring["shortlist_size"] != params["top_k"]:
+            raise ValueError("bank Top-K differs from VAL selection")
         path = folder / f"candidate-bank-seed-{seed}.pt"
         stored = load_evidence_artifact(path) if path.exists() else {}
+        for retained in ("train", "val"):
+            if retained in stored:
+                validate_bank_features(stored[retained])
         if stored and stored["coarse_checkpoint_sha256"] != digest:
             raise ValueError("existing bank uses a different coarse checkpoint")
         for split in splits:
@@ -301,12 +311,10 @@ def build_candidate_banks(
                         prompts,
                         device,
                         gallery_ids=sub,
-                        settings=settings,
-                        description=f"evidence {split} {seed} {group}",
                     )
                     top, ranking = (
                         out["shortlist_indices"].cpu().long(),
-                        out["initial_rankings"].cpu().long(),
+                        out["rankings"].cpu().long(),
                     )
                     if not torch.equal(top, ranking[:, : top.shape[1]]):
                         raise ValueError("Top-K is not the head of the coarse ranking")
@@ -345,6 +353,8 @@ def build_candidate_banks(
                     "lower evidence.candidate_bank.top_k"
                 )
             stored[split] = {k: torch.cat([p[k] for p in parts]) for k in parts[0]}
+            stored[split]["bank_schema"] = bank_schema()
+            validate_bank_features(stored[split])
             stored[split]["sample_ids"] = order
             stored[split]["partition_statistics"] = []
             for report in partition_report if labels is not None else []:

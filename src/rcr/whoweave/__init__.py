@@ -1,1 +1,45 @@
-"""WhoWeave: reference grounding, correspondence base and APSI residual retrieval."""
+"""WhoWeave retrieval with reference grounding and direct APSI reranking."""
+
+SCORER_ARCHITECTURE = "whoweave-shared-sentence-direct-1"
+IMAGE_FEATURE_NAMES = ("z_caption", "log1p(n)")
+
+
+def bank_schema():
+    """Only candidate banks carry this version. Geometry and patch caches are shared."""
+    return {
+        "format": "whoweave-candidate-bank-2",
+        "image_feature_names": list(IMAGE_FEATURE_NAMES),
+        "image_feature_dim": len(IMAGE_FEATURE_NAMES),
+    }
+
+
+def scorer_schema(cfg):
+    """The image statistics are sample moments across all TRAIN shortlist rows."""
+    person = 2 * cfg["rerank"]["model"]["person_evidence_dim"]
+    extra = int(cfg["ablation"] == "image-sentence-context")
+    return {
+        "architecture": SCORER_ARCHITECTURE,
+        "condition": sentence_schema(cfg),
+        "initialization": "paired-phi-apsi-rho18-reader-v1",
+        "bank": bank_schema(),
+        "normalization": {
+            "split": "train",
+            "width": len(IMAGE_FEATURE_NAMES),
+            "correction": 1,
+        },
+        "z_person_dim": person,
+        "rho_input_dim": person + len(IMAGE_FEATURE_NAMES) + extra,
+        "score": "rho([z_person; normalize_TRAIN(d)])"
+        if cfg["ablation"] is None
+        else "rho(ablation_inputs)",
+    }
+
+
+def sentence_schema(cfg):
+    return {
+        "format": "whoweave-shared-sentence-1",
+        "encoder": cfg["text_encoder"],
+        "length": cfg["evidence"]["condition_sentences"]["token_length"],
+        "preprocessing": "public-change-anonymized-photo-where-eos-zero-pad-v1",
+        "readout": "unmasked-last-position-head-l2-fp16",
+    }

@@ -5,19 +5,22 @@ identified in a reference image while satisfying a requested change. A query can
 refer to an individual, a group, two Subjects, or a directed relation. The
 [dataset guide](dataset/README.md) describes the public query and benchmark.
 
-WhoWeave grounds reference Subjects with reference set grounding **M**, retrieves a full
-gallery using identity correspondence, caption, coverage and matched identity, then
-fits a residual reranker with **Adaptive Person-Scene Interaction (APSI)** on frozen Top-K evidence. Identity and condition
-are read from the same candidate person. The [method guide](docs/whoweave_method.md)
+WhoWeave grounds reference Subjects, ranks the gallery by identity and caption,
+and uses **Adaptive Person-Scene Interaction (APSI)** to score the Top-K.
+Identity and condition evidence come from the same candidate person. Retrieval
+uses no reference–candidate Hungarian assignment. Grounder decoding and
+detection-to-GT alignment for supervision retain their solvers.
+The [method guide](docs/whoweave_method.md)
 maps the equations to their implementation; [ablations](src/rcr/whoweave/ablation/README.md)
 replace one component through the `ablation` key.
 
 ```text
 images + public text → BPJDet / frozen SigLIP 2 → crops, image globals, text
 TRAIN labels + reference features → ReferenceSetGrounder M → immutable member sets
-M + features → S_init shortlist + S_base → full-gallery ranking, Top-K lists
-Top-K + M + crops + condition views + TRAIN-fit scene basis → frozen evidence
-TRAIN evidence → APSI fits → S_base + rho([person evidence; image scores])
+M + features → S_init = 0.25 z_id + 0.75 z_caption → stable Top-K and tail
+Top-K + M + crops + one shared condition sentence + TRAIN-fit scene basis → z_person
+d = [z_caption, log1p(valid detection count)]
+S_final = rho([z_person; normalize_TRAIN(d)]) → stable Top-K sort + S_init tail
 VAL / locked TEST evidence + fitted models → metrics per fit seed → Mean ± Std
 ```
 
@@ -49,12 +52,14 @@ ALLOW_TEST=1 bash scripts/whoweave.bash test
 
 `train` prepares shared frozen features, then runs each complete independent
 pipeline for seeds **[0,7,21]**, with all learned outputs in
-`runs/official/whoweave-v2/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
+`runs/official/whoweave-sentence-v1/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
 selects at 3/7/10 of 10 sampling epochs (440 updates); reranking selects at
 5/10/15/20 of 20 epochs. Budgets always complete. TEST verifies locked models and
 config before predicting public TEST membership and extending evidence without
-refitting. The 19 registered reranker arms retain the 11 historical keys;
-ownership controls declare their separate evidence dependencies.
+refitting. The 15 registered controls reuse the same seed-local frozen evidence.
+Training is staged. Same-detection evidence is softly pooled, with no target
+one-to-one assignment or hard conjunction. The shared sentence cannot bind
+different directed roles to two Subject labels.
 See [the run guide](docs/whoweave_runs.md) and
 [static audit](docs/whoweave_pipeline_audit.md). Python guards and the all-method
 manifest are described in the [TEST boundary](docs/whoweave_test_boundary.md).
@@ -68,7 +73,7 @@ paths. CPU smoke tests use synthetic frozen vectors and never download models.
 ## Results and reproducibility
 
 Final unified-run measurements are pending. Evaluations automatically publish
-`results/official/whoweave-v2/<split>/seed-<s>/{metrics.json,per-query.npz,manifest.json}`;
+`results/official/whoweave-sentence-v1/<split>/seed-<s>/{metrics.json,per-query.npz,manifest.json}`;
 ablations use `ablations/<name>/<split>/seed-<s>/` in that tree. Every seed evaluates its own selected upstream models. Report **Mean ± sample
 Std**, **n=3**, **ddof=1**, over independent pipeline seeds **[0,7,21]**.
 `summary.md`, `.csv` and

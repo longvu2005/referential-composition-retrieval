@@ -6,16 +6,10 @@ import torch
 from torch.nn import Module
 
 from rcr.whoweave.ablation.fixed_crop_share import FixedCropShare
-from rcr.whoweave.ablation.fixed_token_ownership import FixedTokenOwnership
-from rcr.whoweave.ablation.frozen_init_ownership import FrozenInitOwnership
-from rcr.whoweave.ablation.frozen_init_ownership_end_to_end import (
-    FrozenInitOwnershipEndToEnd,
-)
 from rcr.whoweave.ablation.global_crop_share import GlobalCropShare
 from rcr.whoweave.ablation.image_sentence_context import ImageSentenceContext
 from rcr.whoweave.ablation.next_candidate_scene import NextCandidateScene
 from rcr.whoweave.ablation.reassigned_conditions import ReassignedConditions
-from rcr.whoweave.ablation.sentence_condition import SentenceCondition
 from rcr.whoweave.ablation.separate_scene_channel import SeparateSceneChannel
 from rcr.whoweave.ablation.subject_balanced_pooling import SubjectBalancedPooling
 from rcr.whoweave.ablation.subject_nonempty_pooling import SubjectNonemptyPooling
@@ -32,7 +26,6 @@ from rcr.whoweave.rerank.model import IdentityBoundReranker
 ABLATION_REGISTRY = {
     "without-apsi": WithoutApsi,
     "image-sentence-context": ImageSentenceContext,
-    "sentence-condition": SentenceCondition,
     "without-bilinear-reader": WithoutBilinearReader,
     "without-max-pooling": WithoutMaxPooling,
     "without-image-features": WithoutImageFeatures,
@@ -48,9 +41,6 @@ ABLATION_REGISTRY.update(
     {
         "subject-balanced-pooling": SubjectBalancedPooling,
         "subject-nonempty-pooling": SubjectNonemptyPooling,
-        "fixed-token-ownership": FixedTokenOwnership,
-        "frozen-init-ownership": FrozenInitOwnership,
-        "frozen-init-ownership-end-to-end": FrozenInitOwnershipEndToEnd,
         "global-crop-share": GlobalCropShare,
         "fixed-crop-share": FixedCropShare,
         "unbound-pooling": UnboundPooling,
@@ -58,21 +48,17 @@ ABLATION_REGISTRY.update(
 )
 PRIORITY_ABLATIONS = (
     "unbound-pooling",
-    "sentence-condition",
     "without-apsi",
     "without-position-logits",
     "global-crop-share",
     "without-bilinear-reader",
     "subject-balanced-pooling",
-    "fixed-token-ownership",
-    "frozen-init-ownership",
 )
 
 
 ABLATION_LABELS = {
     "without-apsi": "w/o APSI",
     "image-sentence-context": "APSI → image–sentence score",
-    "sentence-condition": "Subject views → sentence view",
     "without-bilinear-reader": "w/o bilinear condition reader",
     "without-max-pooling": "w/o max pooling",
     "without-image-features": "w/o image features in fusion",

@@ -1,6 +1,6 @@
 # Saved results and table exports
 
-Current official results live under `results/official/whoweave-v2/`:
+New official evaluations publish under `results/official/whoweave-sentence-v1/`:
 `<split>/seed-<s>/` for main and `ablations/<key>/<split>/seed-<s>/` for each arm.
 Each immutable cohort contains `metrics.json`, `per-query.npz`, `manifest.json`.
 The manifest binds source/config/runtime, split/data/gallery, membership, evidence,
@@ -9,9 +9,8 @@ rejected. Historical results cannot be promoted by renaming or editing hashes.
 
 `rerank/evaluate.py:evaluate_reranker` writes unrounded per-query AP, ID-filtered
 AP, ID success, original shortlist recall/success and the ID-negative subset
-indicator. Base and initial rankings have separate references. Initial retrieval
-and base inherit fitted upstream models and therefore have three genuine seed
-rows; they are not deterministic baselines. The initial row reuses S_init order
+indicator. Initial retrieval inherits fitted upstream models and has one
+reference row per actual seed. It reuses the S_init order
 on head and tail. Its identity/recall metrics are never copied from final scores.
 
 `rerank/results.py:aggregate_results` exports main/variant seed rows, mean ± sample
@@ -26,7 +25,7 @@ Rebuild only from permitted saved VAL bundles, without inference or tracking:
 
 ```bash
 PYTHONPATH=src:. python tools/reproduce.py tables \
-  --root results/official/whoweave-v2 --output reproduction/val-tables-new
+  --root results/official/whoweave-sentence-v1 --output reproduction/val-tables-new
 ```
 
 The source cohorts are read-only; tables are written to a fresh reproduction

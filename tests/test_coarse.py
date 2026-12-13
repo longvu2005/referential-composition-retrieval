@@ -21,7 +21,7 @@ from rcr.common.io import load_jsonl, sha256_file
 from rcr.common.torch_io import tensor_digest
 from rcr.whoweave.coarse import train as training
 from rcr.whoweave.coarse.identity import crop_representation, identity_similarity
-from rcr.whoweave.coarse.ranking import IdentityTable, assign_targets
+from rcr.whoweave.coarse.ranking import IdentityTable
 from rcr.whoweave.coarse.retrieve import load_checkpoint
 from rcr.whoweave.coarse.training_run import FitLoop
 from tools.report import main as report
@@ -143,11 +143,11 @@ def test_cache_build_train_retrieve_evaluate(cached_workflow, tmp_path, monkeypa
             gallery.index(sample["query_image_id"])
         }
     width = output["shortlist_indices"].shape[1]
-    assert torch.equal(
-        output["rankings"][:, width:], output["initial_rankings"][:, width:]
-    )
+    assert torch.equal(output["rankings"][:, :width], output["shortlist_indices"])
     metrics = main(["evaluate-coarse", "--config", str(selected), "--split", "val"])
     assert 0 <= metrics["overall"]["full_map"] <= 1
+    assert "candidate_recall_5" in metrics["overall"]
+    assert "candidate_recall_500" not in metrics["overall"]
     tables = tmp_path / "tables"
     report(
         [
@@ -183,24 +183,21 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
     assert set(selected["selected_retrieval"]) == {
         "shortlist_size",
         "initial_weights",
-        "correspondence_weights",
-        "assignment_threshold",
     }
     assert (path.parent / "selected/val/metrics.json").is_file()
     history = load_jsonl(path.parent / "history.jsonl")
-    validation_rows = [row for row in history if "val_candidate_recall_500" in row]
+    validation_rows = [row for row in history if "val_candidate_recall" in row]
     assert [row["phase"] for row in validation_rows] == ["identity"] * 3
     best = max(
         validation_rows,
         key=lambda row: (
-            row["val_candidate_recall_500"],
-            row["val_full_map"],
+            row["val_candidate_recall"],
             -row["epoch"],
         ),
     )
     validation = json.loads((path.parent / "validation.json").read_text())
     assert validation["epoch"] == best["epoch"]
-    assert validation["candidate_recall_500"] == best["val_candidate_recall_500"]
+    assert validation["candidate_recall"] == best["val_candidate_recall"]
     stages = {
         name: sha256_file(path.parent / f"stages/{name}.pt") for name in ("identity",)
     }
@@ -309,7 +306,7 @@ def test_cli_resumes_mid_epoch_in_the_same_wandb_run(
     assert [row["step/update"] for row in trackers[0].logs] == [1]
     steps = [row["step/update"] for row in trackers[1].logs if "step/update" in row]
     assert steps == list(range(2, steps[-1] + 1))
-    assert any("val/candidate_recall_500" in row for row in trackers[1].logs)
+    assert any("val/candidate_recall" in row for row in trackers[1].logs)
 
 
 def test_retired_calibration_cli_rejected(tmp_path):
@@ -402,14 +399,10 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
         assert names == ["verify-official", "extend-test-features"] + [
             "predict-grounding",
             "build-evidence",
-        ] * 3 + ["evaluate-reranker"] + (
-            ["build-evidence"] * 3 + ["evaluate-reranker"]
-        ) * (len(official_methods()) - 1)
+        ] * 3 + ["evaluate-reranker"] * len(official_methods())
     else:
         chosen = list(ABLATION_REGISTRY) if arguments[1] == "all" else [arguments[1]]
-        expected = (
-            ["prepare-ablation", "train-reranker"] * 3 + ["evaluate-reranker"]
-        ) * len(chosen)
+        expected = (["train-reranker"] * 3 + ["evaluate-reranker"]) * len(chosen)
         assert names == expected
     for command in commands:
         if "--split" in command:
@@ -440,7 +433,7 @@ def test_whoweave_driver_test_gate_and_syntax(tmp_path):
     os.environ.get("RCR_TEST_CUDA") != "1" or not torch.cuda.is_available(),
     reason="opt-in CUDA check (RCR_TEST_CUDA=1)",
 )
-def test_cuda_identity_similarity_and_assignment_match_cpu():
+def test_cuda_identity_similarity_matches_cpu():
     generator = torch.Generator().manual_seed(3)
     body = torch.randn(9, 768, generator=generator)
     head = torch.randn(9, 768, generator=generator)
@@ -460,15 +453,11 @@ def test_cuda_identity_similarity_and_assignment_match_cpu():
             torch.tensor([0, 2, 5, 7]),
             torch.tensor([2, 3, 2, 2]),
         )
-    membership = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
-    results = {}
-    for device, table in tables.items():
-        sim, mask = table.similarity(table.values[:2], torch.tensor([1, 2, 3]))
-        results[device] = (sim.cpu(), assign_targets(sim, mask, membership, -1.0))
-    torch.testing.assert_close(
-        results["cpu"][0], results["cuda"][0], atol=1e-5, rtol=1e-5
-    )
-    assert torch.equal(results["cpu"][1][0], results["cuda"][1][0])
+    results = {
+        d: identity_similarity("qd,td->qt", t.values[:2], t.values[2:]).cpu()
+        for d, t in tables.items()
+    }
+    torch.testing.assert_close(results["cpu"], results["cuda"], atol=1e-5, rtol=1e-5)
     reference = tables["cuda"].values[:2]
     assert identity_similarity("qd,td->qt", reference, reference).is_cuda
 

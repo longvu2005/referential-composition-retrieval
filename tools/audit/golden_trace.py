@@ -223,7 +223,7 @@ def _dump_historical(output, arms, threads, fixture):
                 "body",
                 "head",
                 "head_valid",
-                "condition_views",
+                "condition_sentences",
                 "banks",
                 "scene_logit_scale",
             )
@@ -248,7 +248,7 @@ def _dump_historical(output, arms, threads, fixture):
             "initial_scores": "fresh",
             "trained_scores": "trained",
             "reassigned_scores": "moved",
-            "view_swap_scores": "role",
+            "membership_swap_scores": "role",
             "pair_feature_mean": "pair_mean",
             "pair_feature_std": "pair_std",
         }

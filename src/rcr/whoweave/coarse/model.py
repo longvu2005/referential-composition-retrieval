@@ -1,7 +1,4 @@
-"""Restore frozen identity correspondence inference components
-and construct validated coarse
-checkpoints.
-"""
+"""Build validated coarse checkpoints and restore frozen identity projections."""
 
 from __future__ import annotations
 
@@ -33,7 +30,7 @@ class CoarseRetrievalModel:
         checkpoint: dict,
         memberships: ReferenceMembershipPredictions,
     ) -> CoarseRetrievalModel:
-        """Restore validated identity correspondence parameters
+        """Restore validated identity projections
         bound to the membership SHA.
         """
         validate_checkpoint_contract(checkpoint)
@@ -60,9 +57,7 @@ def build_checkpoint(
     training: dict,
     provenance: dict,
 ) -> dict:
-    """Assemble and fingerprint a identity correspondence
-    checkpoint.
-    """
+    """Assemble and fingerprint a coarse checkpoint."""
     checkpoint = {
         "architecture_version": COARSE_ARCHITECTURE_ID,
         "checkpoint_format": COARSE_CHECKPOINT_FORMAT,

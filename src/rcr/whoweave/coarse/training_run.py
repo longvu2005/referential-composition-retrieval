@@ -403,7 +403,7 @@ class FitLoop:
                     **{
                         f"selection/{k}": v
                         for k, v in (validation or {}).items()
-                        if k in ("candidate_recall_500", "full_map")
+                        if k in ("candidate_recall", "shortlist_size")
                     },
                 },
             )

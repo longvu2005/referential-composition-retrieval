@@ -70,8 +70,8 @@ def test_hand_computed_membership_f1_and_selection_ties():
     items = [{"gold": torch.tensor([[1, 1, 0], [0, 0, 1]], dtype=torch.bool)}]
     pred = [{"member_detection_indices": [[0], [1, 2]]}]
     assert aligned_subject_mean_f1(pred, items) == pytest.approx(2 / 3)
-    a = {"candidate_recall_500": 0.9, "full_map": 0.3}
-    b = {"candidate_recall_500": 0.8, "full_map": 0.99}
+    a = {"candidate_recall": 0.9, "full_map": 0.3}
+    b = {"candidate_recall": 0.8, "full_map": 0.99}
     assert selection_key("coarse", a, 10) > selection_key("coarse", b, 3)
     assert selection_key("coarse", a, 3) > selection_key("coarse", a, 10)
     assert selection_key(
@@ -238,7 +238,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     from rcr.common.io import sha256_file
     from rcr.common.protocol import pipeline_lock
     from rcr.whoweave.evidence import (
-        condition_views,
+        condition_sentences,
         scene_tokens,
     )
     from rcr.whoweave.grounding import train as grounding
@@ -252,8 +252,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         results_root=str(tmp_path / "official/published"),
     )
     cfg["architecture"].update(token_length=32, scene_basis_rank=4)
-    cfg["evidence"]["condition_views"]["token_length"] = 32
-    cfg["evidence"]["ownership_fit"]["steps"] = 3
+    cfg["evidence"]["condition_sentences"]["token_length"] = 32
     cfg["grounding"].update(
         epochs=2,
         validation_epochs=[1, 2],
@@ -305,11 +304,10 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
 
     monkeypatch.setattr(grounding, "predict_member_sets", public_decoder)
 
-    # Frozen stubs; real ownership optimizer and split builders.
+    # Frozen stubs; real sentence and split builders.
     import re
     from contextlib import contextmanager
 
-    from rcr.whoweave.evidence import ownership
     from rcr.whoweave.features import pretrained
 
     def tokenizer(texts, **kwargs):
@@ -330,51 +328,15 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
             )
 
     monkeypatch.setattr(
-        condition_views,
+        condition_sentences,
         "load_condition_text_encoder",
         lambda *a: (tokenizer, TextTower()),
-    )
-    monkeypatch.setattr(
-        ownership, "load_condition_text_encoder", lambda *a: (tokenizer, TextTower())
     )
     monkeypatch.setattr(
         pretrained,
         "read_pretrained_constants",
         lambda cfg: ({"scene_logit_scale": 112.9, "eos_token_id": 1}, []),
     )
-
-    def fit_inputs(config, data, device):
-        from rcr.whoweave.evidence.condition_views import tokenize
-
-        samples = [
-            row for row in data.samples if row["sample_id"] in data.splits["train"]
-        ]
-        items = [
-            condition_views.condition_encoding_plan(row, [[0], [1]]) for row in samples
-        ]
-        ids, mention, content = tokenize(
-            items, tokenizer, config["architecture"]["token_length"], 1
-        )
-        n = len(items)
-        g = torch.Generator().manual_seed(123)
-
-        def vectors(*shape):
-            return torch.nn.functional.normalize(
-                torch.randn(*shape, 768, generator=g), dim=-1
-            )
-
-        rows = {
-            "group": torch.arange(n).repeat_interleave(2),
-            "text": torch.arange(n).repeat_interleave(2),
-            "label": torch.tensor([1.0, 0.0] * n),
-            "offset": torch.tensor([0.2, -0.2] * n),
-            "people": vectors(n * 2, 2, 3),
-            "scene": vectors(n * 2),
-            "pairs": vectors(n * 2, 3),
-        }
-        return TextTower(), ids, mention, content, rows
-
-    monkeypatch.setattr(ownership, "prepare_ownership_train", fit_inputs)
 
     @contextmanager
     def units(config, data, common, images, device):
@@ -412,9 +374,12 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         bound = seed_config(cfg, seed)
         record = pipeline_lock(bound)
         assert record["seed"] == seed
-        assert any(
-            Path(name).name == "scene-basis-text-train.pt"
-            for name in record["artifacts"]
+        from rcr.whoweave.evidence.condition_sentences import training_sentence_digest
+        from rcr.whoweave.fitted import load_phase
+
+        phase = load_phase(bound, "scene-basis")
+        assert phase["details"]["train_sentence_digest"] == training_sentence_digest(
+            bound
         )
         hashes.append(sha256_file(bound["grounding"]["predictions_path"]))
         call("train-grounding", seed)  # compatible reuse
@@ -433,7 +398,6 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     call("evaluate-reranker", split="val")
     for name in ABLATION_REGISTRY:
         for seed in (0, 7, 21):
-            call("prepare-ablation", seed, sets=(f"ablation={name}",))
             call("train-reranker", seed, sets=(f"ablation={name}",))
         call("evaluate-reranker", split="val", sets=(f"ablation={name}",))
     # Fixed-checkpoint diagnostic CLI: source views and statistics stay frozen.
@@ -469,12 +433,9 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     )
     lock_official_manifest(cfg)
     control_states = {}
-    for arm in ("fixed-token-ownership", "frozen-init-ownership"):
-        for seed in (0, 7, 21):
-            control = seed_config({**cfg, "ablation": arm}, seed)
-            path = Path(control["evidence"]["condition_views_path"])
-            state = path.with_suffix(".state.json")
-            control_states[state] = state.read_bytes()
+    for seed in (0, 7, 21):
+        path = Path(seed_config(cfg, seed)["evidence"]["condition_sentences_path"])
+        control_states[path] = path.read_bytes()
 
     def never_fit(*args, **kwargs):
         raise AssertionError("VAL/TEST must never fit")
@@ -488,7 +449,6 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
             (grounding, ("train_grounding", "fit_grounder")),
             (coarse_train, ("train",)),
             (identity, ("train_identity_projections",)),
-            (ownership, ("fit_token_ownership", "fit_ownership_tensors")),
             (scene_tokens, ("fit_scene_basis", "fit_scene_projection")),
             (
                 rerank_train,
@@ -520,18 +480,6 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         from rcr.common.official import official_methods
 
         for name in official_methods()[1:]:
-            for seed in (0, 7, 21):
-                call(
-                    "build-evidence",
-                    seed,
-                    "test",
-                    (
-                        f"ablation={name}",
-                        "evidence.allow_test=true",
-                        "rerank.evaluate.allow_test=true",
-                    ),
-                    part="condition-views",
-                )
             call(
                 "evaluate-reranker",
                 split="test",
@@ -552,7 +500,6 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         "grounding",
         "identity",
         "pretrained",
-        "ownership",
         "scene-basis",
         "normalization",
     ):

@@ -1,5 +1,4 @@
-"""Stage 2 APSI: bound person evidence, scene selection and residual S_base +
-rho([z; d])."""
+"""Direct Top-K scoring from pooled person evidence and TRAIN-normalized d."""
 
 from __future__ import annotations
 
@@ -13,13 +12,15 @@ import torch.utils.checkpoint
 from torch import Tensor, nn
 from torch.nn import Module
 
+from rcr.whoweave import IMAGE_FEATURE_NAMES
 from rcr.whoweave.rerank.evidence import (
-    gather_condition_views,
-    validate_condition_view_rows,
+    gather_condition_sentences,
+    validate_condition_sentence_rows,
 )
 
 if TYPE_CHECKING:
-    from rcr.whoweave.rerank.evidence import RerankerEvidence
+    from rcr.whoweave import IMAGE_FEATURE_NAMES
+from rcr.whoweave.rerank.evidence import RerankerEvidence
 
 
 def reassign_condition_rows(
@@ -187,6 +188,21 @@ class CropConditionContext(nn.Module):
         return {}
 
 
+def sentence_slots(sentences, rows):
+    """Preserve the two-slot APSI training arithmetic without storing duplicate text."""
+    sentence = gather_condition_sentences(sentences, rows).float()
+    batch, width = sentence.shape
+    # The O-S attention projections used a strided [B,2,D] slice. Flattening
+    # contiguous slots dispatches a different GEMM and changes FP16 ranks.
+    slots = torch.empty_strided(
+        (batch, 2, width),
+        (3 * width, width, 1),
+        dtype=sentence.dtype,
+        device=sentence.device,
+    )
+    return slots.copy_(sentence[:, None, :])
+
+
 class AdaptivePersonSceneInteraction(CropConditionContext):
     """Text/relative-position APSI selection and convex crop/scene gate."""
 
@@ -210,7 +226,9 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
             self.position_bias[1:] = -float(cfg["initial_position_decay"]) * (ring + 1)
 
     def _init_selection(self, cfg):
-        # Preserve the validated main-model RNG stream, including this unused draw.
+        # Preserve the validated main-model RNG stream, including this draw.
+        # No appearance branch in main. Advancing the RNG here pairs rho and
+        # the reader with the published initialization used for screening.
         torch.randn(cfg["basis_rank"], cfg["appearance_rank"])
 
     def candidate_images(self, run: dict, pick: Tensor) -> Tensor:
@@ -250,8 +268,8 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
     ) -> tuple[Tensor, Tensor, Tensor]:
         """APSI scene values, log-partitions [N, 2] and coverage [N]."""
         cache, T = ev.scene_tokens, ev.scene_logit_scale
-        B, m = len(pick), run["correspondence_base_scores"].shape[1]
-        views = gather_condition_views(ev.condition_views, text)[:, :2].float()
+        B, m = len(pick), run["candidate_image_indices"].shape[1]
+        views = sentence_slots(ev.condition_sentences, text)
         vt = views @ cache.basis
         gamma = F.softplus(views @ self.text_scale_weight + self.text_scale_bias)
         value = pair.scene_value(vt, views, cache.basis)
@@ -303,7 +321,7 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
     ) -> list[Tensor]:
         """Mix crop/scene evidence for the same candidate person [N, R]."""
         k = sub.clamp(0, 1)
-        views2 = gather_condition_views(ev.condition_views, text)[:, :2].float()
+        views2 = sentence_slots(ev.condition_sentences, text)
         l_self = (views2 @ self.crop_gate_weight + self.crop_gate_bias)[owner]
         share = torch.sigmoid(
             l_self
@@ -373,8 +391,31 @@ class PersonEvidencePooling(nn.Module):
         return (pooled * weight).sum(2) / weight.sum(2).clamp_min(1)
 
 
+def rho_input_layer(person_dim: int, hidden: int, extra: int) -> nn.Linear:
+    """Initialize exactly the retained parameters and preserve the CPU RNG stream.
+
+    The fixed-upstream experiment drew three additional uniforms per hidden
+    unit. Preserve that draw order and scale, including the subsequent reader.
+    Only the actual input layer is constructed. No checkpoint is transformed.
+    """
+    width = person_dim + len(IMAGE_FEATURE_NAMES) + extra
+    with torch.random.fork_rng(devices=[]):
+        layer = nn.Linear(width, hidden)
+    stride = width + 3
+    bound = 1 / math.sqrt(stride)
+    with torch.no_grad():
+        draws = layer.weight.new_empty(hidden * stride).uniform_(-bound, bound)
+        row = torch.arange(hidden)[:, None] * stride
+        columns = torch.arange(width)
+        columns[person_dim] += 1  # caption
+        columns[person_dim + 1 :] += 3  # count, then optional ablation inputs
+        layer.weight.copy_(draws[row + columns])
+        layer.bias.uniform_(-bound, bound)
+    return layer
+
+
 class ResidualFusion(nn.Module):
-    """Zero-initialized residual rho over pooled evidence and coarse image scores."""
+    """Direct rho with a zero-initialized output. Parameter paths are stable."""
 
     extra_inputs = 0
 
@@ -382,7 +423,7 @@ class ResidualFusion(nn.Module):
         super().__init__()
         hidden = cfg["residual_hidden_dim"]
         self.hidden_layers = nn.Sequential(
-            nn.Linear(2 * cfg["person_evidence_dim"] + 5 + self.extra_inputs, hidden),
+            rho_input_layer(2 * cfg["person_evidence_dim"], hidden, self.extra_inputs),
             nn.GELU(),
             nn.Linear(hidden, hidden),
             nn.GELU(),
@@ -392,7 +433,7 @@ class ResidualFusion(nn.Module):
         nn.init.zeros_(self.output_layer.bias)
 
     def image_features(self, run: dict, pick: Tensor, stats: dict) -> Tensor:
-        """Standardized coarse image evidence [B, K, 5]."""
+        """TRAIN-standardized caption and log count [B, K, 2]."""
         return (run["image_features"][pick] - stats["image_features"][0]) / stats[
             "image_features"
         ][1]
@@ -423,7 +464,6 @@ class IdentityBoundReranker(nn.Module):
         self.residual_fusion = self.make_fusion(cfg)
         self.pair_reader = self.make_pair_reader(cfg)
         self.person_pooling = self.make_person_pooling(cfg)
-        self.diagnostic = None
 
     def make_person_encoder(self, cfg: dict) -> Module:
         """Construct the person evidence network phi."""
@@ -439,7 +479,7 @@ class IdentityBoundReranker(nn.Module):
         return AdaptivePersonSceneInteraction(cfg["apsi"])
 
     def make_fusion(self, cfg: dict) -> Module:
-        """Construct the residual fusion network rho."""
+        """Construct the direct fusion network rho."""
         return ResidualFusion(cfg)
 
     def make_pair_reader(self, cfg: dict) -> Module:
@@ -462,19 +502,21 @@ class IdentityBoundReranker(nn.Module):
     def normalization_probe(cls, cfg: dict) -> Module:
         """Frozen cosines; APSI mixture is excluded from standardization."""
 
-        class Probe(cls):
-            def make_pair_reader(self, cfg):
-                return self.make_normalization_pair_reader(cfg)
-
-            def make_scene_interaction(self, cfg):
-                return self.make_normalization_context(cfg)
-
-        return Probe(cfg)
+        # Select the frozen factories before construction to preserve RNG order.
+        probe = type(
+            "NormalizationProbe",
+            (cls,),
+            {
+                "make_pair_reader": cls.make_normalization_pair_reader,
+                "make_scene_interaction": cls.make_normalization_context,
+            },
+        )
+        return probe(cfg)
 
     def parameter_groups(
         self, lr: float, condition_reader_lr: float, weight_decay: float
     ) -> list[dict]:
-        """Adam groups for residual parameters and slower condition readers."""
+        """Adam groups for scorer parameters and slower condition readers."""
         slow_ids = {
             id(p)
             for p in (
@@ -482,7 +524,8 @@ class IdentityBoundReranker(nn.Module):
                 *self.scene_interaction.reader_parameters(),
             )
         }
-        slow, fast = [], []
+        slow: list[nn.Parameter] = []
+        fast: list[nn.Parameter] = []
         for p in self.parameters():
             if p.requires_grad:
                 (slow if id(p) in slow_ids else fast).append(p)
@@ -503,7 +546,7 @@ class IdentityBoundReranker(nn.Module):
         self.scene_interaction.mean_crop_share = None
         self.scene_interaction._gate_pairs = None
         self.scene_interaction.last_gate_contributions = None
-        B, m = len(pick), run["correspondence_base_scores"].shape[1]
+        B, m = len(pick), run["candidate_image_indices"].shape[1]
         lo, hi = (
             run["query_detection_offsets"][pick],
             run["query_detection_offsets"][pick + 1],
@@ -532,10 +575,10 @@ class IdentityBoundReranker(nn.Module):
         R = max(1, int((refs >= 0).sum(1).max())) if B else 1
         order = (refs < 0).float().argsort(dim=1, stable=True)[:, :R]
         refs, subject = refs.gather(1, order), subject.gather(1, order)
-        text = run["condition_view_rows"][pick]
-        validate_condition_view_rows(ev.condition_views, text)
+        text = run["condition_sentence_rows"][pick]
+        validate_condition_sentence_rows(ev.condition_sentences, text)
         member = (refs >= 0) & (text >= 0)[:, None]
-        # Queries without a valid view/member do not read another query's view,
+        # Queries without a sentence/member do not read another query's text,
         # contribute candidate rows to APSI, or enter its diagnostics.
         usable = member.any(1)[owner]
         if not usable.all():
@@ -545,7 +588,7 @@ class IdentityBoundReranker(nn.Module):
         flat_b, flat_r = torch.nonzero(member, as_tuple=True)
         if rows.numel() == 0 or flat_b.numel() == 0:
             # Match empty people in mixed batches. Retain the image features
-            # in residual fusion and the feature width of the active reader.
+            # in direct fusion and the feature width of the active reader.
             x = self.person_encoder[0].weight.new_zeros(
                 (rows.numel(), member.shape[1], self.person_encoder[0].in_features),
                 device=device,
@@ -555,13 +598,7 @@ class IdentityBoundReranker(nn.Module):
         column[flat_b, flat_r] = torch.arange(len(flat_b), device=device)
         ref_rows = refs[flat_b, flat_r].long()
         sub = subject[flat_b, flat_r]
-        if (
-            self.diagnostic == "view-swap"
-        ):  # diagnostic: each member reads the other Subject's view
-            sub = torch.where(
-                run["has_two_subjects"][pick][flat_b] & (sub <= 1), 1 - sub, sub
-            )
-        view = ev.condition_views[text[flat_b], sub]  # (T, 768)
+        view = ev.condition_sentences[text[flat_b]]
         sim = self.pair_reader.identity(ev, run, rows, ref_rows)
         cond_rows = self.pair_reader.condition_rows(rows, run, index, reassignment_seed)
         cos = self.pair_reader.conditions(ev, cond_rows, view)
@@ -602,8 +639,8 @@ class IdentityBoundReranker(nn.Module):
         stats: dict,
         reassignment_seed: int | None = None,
     ) -> Tensor:
-        """Learned residual for every Top-K candidate (B, K)."""
-        B, m = len(pick), run["correspondence_base_scores"].shape[1]
+        """Final score for every Top-K candidate (B, K)."""
+        B, m = len(pick), run["candidate_image_indices"].shape[1]
         x, local, member, owner = self.features(ev, run, pick, reassignment_seed)
         x = (x - stats["pair_features"][0]) / stats["pair_features"][1]
         z = self.pool_person_features(x, local, member, owner, B, m, run, pick)

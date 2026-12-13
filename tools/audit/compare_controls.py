@@ -40,7 +40,7 @@ def compare(main_results, variant_results, population_probes):
         ):
             raise ValueError("population probe uses another selected checkpoint")
         with np.load(
-            population_probes / f"view-swap-seed-{seed}.npz", allow_pickle=False
+            population_probes / f"membership-swap-seed-{seed}.npz", allow_pickle=False
         ) as stored:
             probe = dict(stored)
         probe["split"] = np.array("val")
@@ -51,7 +51,7 @@ def compare(main_results, variant_results, population_probes):
         masks.append(
             {
                 key: probe[key]
-                for key in ("unequal_members", "empty_subject", "missing_view")
+                for key in ("unequal_members", "empty_subject", "missing_sentence")
             }
         )
         aligned_main.append(main_query["full_ap"])
