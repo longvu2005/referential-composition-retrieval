@@ -7,12 +7,13 @@ flowchart TD
   G --> M
   I[Frozen images, crops, image globals] --> Z[Identity projections + caption cosine]
   M --> Z
-  C[Public condition text] --> Z
+  C[Shared anonymized condition text] --> Pooled[a photo of + native pooled caption]
+  Pooled --> Z
   Z --> S[S_init = 0.25 z_id + 0.75 z_caption]
   S --> K[Original Top-500 and retained tail]
   K --> D[Gallery caption z and log1p valid person count, TRAIN moments]
   K --> A
-  C --> V[One frozen anonymized condition sentence]
+  C --> V[a photo where + one shared frozen condition sentence]
   I --> E[Joint TRAIN basis, scene coordinates and geometry]
   V --> E
   M --> A[APSI body scene/crop mix + unchanged head condition]

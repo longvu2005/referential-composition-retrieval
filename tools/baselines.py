@@ -13,6 +13,7 @@ from rcr.common.data import load_rcr_data, split_image_ids, split_samples
 from rcr.common.io import sha256_file, write_json
 from rcr.common.provenance import source_digest
 from rcr.evaluation.evaluate import evaluate_rankings
+from rcr.whoweave.features.encoders import CAPTION_TEXT_POLICY
 
 
 def sentence_rankings(images, text, references):
@@ -62,8 +63,7 @@ def main(argv=None):
         metadata.get("split") != "val"
         or metadata.get("encoder") != cfg["image_encoder"]
         or metadata.get("features_sha256") != sha256_file(args.features)
-        or metadata.get("public_text_policy")
-        != "caption_prompt(final_change); native pooled SigLIP2"
+        or metadata.get("public_text_policy") != CAPTION_TEXT_POLICY
         or not isinstance(metadata.get("pretrained_weights_sha256"), str)
         or len(metadata["pretrained_weights_sha256"]) != 64
         or not metadata.get("source_assets_sha256")

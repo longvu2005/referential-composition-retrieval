@@ -34,7 +34,7 @@ timestamps, absolute paths or serialization bytes with nondeterministic headers.
 Rebuild VAL tables from saved immutable results, without inference or log sends:
 
 ```bash
-python tools/reproduce.py tables --root results/official/whoweave-sentence-v1 \
+python tools/reproduce.py tables --root results/official/whoweave-shared-anonymized-v1 \
   --output reproduction/val-tables-new
 ```
 

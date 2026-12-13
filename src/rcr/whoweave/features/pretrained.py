@@ -83,7 +83,7 @@ def read_pretrained_constants(cfg):
 
 
 def record_pretrained_constants(cfg):
-    from rcr.whoweave.fitted import load_phase, phase_path, publish_phase
+    from rcr.whoweave.evidence.fitted import load_phase, phase_path, publish_phase
 
     if phase_path(cfg, "pretrained").exists():
         return load_phase(cfg, "pretrained")

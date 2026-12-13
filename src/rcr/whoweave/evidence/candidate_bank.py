@@ -421,7 +421,6 @@ def load_coarse_checkpoints(
 ) -> dict:
     """Verify all TEST checkpoint bindings before a builder writes any outputs."""
     validate_splits(cfg, splits)
-    from rcr.whoweave.coarse.contracts import validate_checkpoint_contract
 
     memberships = memberships or ReferenceMembershipPredictions.from_config(cfg)
     selection_data = data
@@ -437,7 +436,6 @@ def load_coarse_checkpoints(
             str(cfg["evidence"]["coarse_checkpoint_template"]).format(seed=seed)
         )
         checkpoint, digest = load_checkpoint(path)
-        validate_checkpoint_contract(checkpoint)
         memberships.check_checkpoint(checkpoint)
         if splits:
             selected = path.parent / "selected.yaml"

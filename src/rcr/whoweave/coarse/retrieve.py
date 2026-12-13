@@ -29,7 +29,8 @@ from rcr.common.protocol import require_test_access, test_gate_record
 from rcr.common.provenance import artifact_provenance, record_artifact
 from rcr.common.runtime import configure_determinism, resolve_device
 from rcr.evaluation.provenance import retrieval_metadata
-from rcr.whoweave.coarse.contracts import SCORING_KEYS
+from rcr.whoweave import PUBLIC_TEXT_POLICY
+from rcr.whoweave.coarse.contracts import SCORING_KEYS, validate_checkpoint_contract
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.coarse.model import CoarseRetrievalModel
 from rcr.whoweave.coarse.ranking import retrieve_rankings
@@ -52,6 +53,7 @@ def load_checkpoint(path: str | Path) -> tuple[dict, str]:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
         handle.seek(0)
         checkpoint = torch.load(handle, map_location="cpu", weights_only=True)
+    validate_checkpoint_contract(checkpoint)
     return checkpoint, digest
 
 
@@ -90,6 +92,7 @@ def check_validation_selection(
     if (
         cfg.get("selected_checkpoint_sha256") != checkpoint_sha256
         or cfg.get("selected_validation_sha256") != split_fingerprint(data, "val")
+        or cfg.get("selected_text_policy") != PUBLIC_TEXT_POLICY
         or cfg.get("selected_retrieval") != {key: scoring[key] for key in SCORING_KEYS}
     ):
         raise ValueError(

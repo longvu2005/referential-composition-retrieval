@@ -8,7 +8,7 @@ supervision differences must be disclosed, not hidden in a shared label.
 
 | Method / source in checkout | Backbone / weights | Public inputs | Supervision / data | Gallery / shortlist | Tuning / checkpoint | Evaluator / command / artifact | Missing / status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| WhoWeave main; `src/rcr/whoweave` | Frozen SigLIP2 Base/16-256 pinned revision; BPJDet-S pinned revision/weight SHA; learned body/head, grounder, reranker per seed | Reference, public selection/change, detections, gallery | TRAIN only fitting; VAL selection | Full split, reference excluded; original S_init Top-500 and untouched tail | Grounding 5/10/15; coarse 3/7/10 CandidateRecall@K then earliest epoch; reranker 5/10/15/20 mean Full/Macro | `bash scripts/whoweave.bash train`, then `val`; `results/official/whoweave-sentence-v1/val/seed-S/` | Implemented/tested; new real artifacts/metrics pending |
+| WhoWeave main; `src/rcr/whoweave` | Frozen SigLIP2 Base/16-256 pinned revision; BPJDet-S pinned revision/weight SHA; learned body/head, grounder, reranker per seed | Reference, public selection/change, detections, gallery | TRAIN only fitting; VAL selection | Full split, reference excluded; original S_init Top-500 and untouched tail | Grounding 5/10/15; coarse 3/7/10 CandidateRecall@K then earliest epoch; reranker 5/10/15/20 mean Full/Macro | `bash scripts/whoweave.bash train`, then `val`; `results/official/whoweave-shared-anonymized-v1/val/seed-S/` | Implemented/tested; new real artifacts/metrics pending |
 | S_init; `coarse/ranking.py:initial_retrieval_order` | Same main upstream weights | Same public inputs | Inherits same-seed TRAIN-fitted grounder/identity | Complete initial gallery order; original Top-500 | Same selected coarse snapshot; no extra tuning | Initial reference rows in `summary.*` after `val` | Three actual upstream seeds; not a deterministic run |
 | Frozen sentence/image cosine; `tools/baselines.py:sentence_rankings` | Required public SigLIP2 image/sentence vectors; pinned weights must be recorded by exporter | Public requested change via caption prompt and image globals; no identity labels into ranking | No fitting; no RCR supervision; one actual deterministic run | Complete split gallery, self excluded, stable gallery ties | No tuning/checkpoint selection | Command below; reproduction `metrics.json`, `predictions.npz` | Adapter/test implemented; real signed feature NPZ/export provenance and run pending |
 | 15 reranker controls; ablation registry | Same backbone and supervision as main, dependency exceptions explicit | Same public inputs and shared sentences | TRAIN moments/reranker each seed | Same candidate/order/tail for reranker-only | Same budgets/VAL selection | `bash scripts/whoweave.bash ablation priority` or `all`; paired `summary.*` | Code ready; real VAL pending; these controls are not independent external baselines |
@@ -25,7 +25,9 @@ PYTHONPATH=src:. python tools/baselines.py --config configs/whoweave.yaml \
 
 The feature NPZ contains exactly `sample_ids`, `gallery_ids`, `image_vectors`,
 `sentence_vectors`. Its signed sidecar must record backbone/revision, public text
-policy, source assets and bytes; the adapter verifies it before loading vectors.
+policy, source assets and bytes. Set `public_text_policy` to the full
+`CAPTION_TEXT_POLICY` mapping in `whoweave/features/encoders.py`. The adapter
+verifies it before loading vectors.
 No download is performed. Missing assets are an error, never a historical fallback.
 The adapter evaluates once, with no fabricated three-seed SD. Raw image access,
 annotation access and pretrained rights must be obtained through their legitimate

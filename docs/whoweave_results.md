@@ -1,6 +1,6 @@
 # Saved results and table exports
 
-New official evaluations publish under `results/official/whoweave-sentence-v1/`:
+New official evaluations publish under `results/official/whoweave-shared-anonymized-v1/`:
 `<split>/seed-<s>/` for main and `ablations/<key>/<split>/seed-<s>/` for each arm.
 Each immutable cohort contains `metrics.json`, `per-query.npz`, `manifest.json`.
 The manifest binds source/config/runtime, split/data/gallery, membership, evidence,
@@ -25,7 +25,7 @@ Rebuild only from permitted saved VAL bundles, without inference or tracking:
 
 ```bash
 PYTHONPATH=src:. python tools/reproduce.py tables \
-  --root results/official/whoweave-sentence-v1 --output reproduction/val-tables-new
+  --root results/official/whoweave-shared-anonymized-v1 --output reproduction/val-tables-new
 ```
 
 The source cohorts are read-only; tables are written to a fresh reproduction

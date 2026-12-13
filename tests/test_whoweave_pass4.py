@@ -434,7 +434,7 @@ def test_grounding_and_sentence_artifact_scopes(tmp_path):
     cfg = load_config("configs/whoweave.yaml")
     cfg["pipeline"].update(output_root=str(tmp_path), seed=0)
     main = seed_config(cfg, 0)
-    from rcr.whoweave.fitted import phase_path
+    from rcr.whoweave.evidence.fitted import phase_path
 
     for arm in GROUNDING_ABLATIONS:
         bound = grounding_variant_config(main, arm)

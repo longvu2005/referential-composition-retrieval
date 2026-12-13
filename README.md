@@ -24,6 +24,12 @@ S_final = rho([z_person; normalize_TRAIN(d)]) → stable Top-K sort + S_init tai
 VAL / locked TEST evidence + fitted models → metrics per fit seed → Mean ± Std
 ```
 
+Both text paths anonymize Subject mentions as `a person`, `another person`
+or `a group of people`. The [canonical body](docs/whoweave_method.md#public-condition-text)
+follows `a photo of` for retrieval and `a photo where` for the one shared
+condition vector. Use the [new text cache and run roots](docs/whoweave_runs.md#text-policy-migration).
+Historical O-S measurements use earlier wording.
+
 ## Install
 
 Use Python 3.11 or 3.12 from the repository root:
@@ -52,7 +58,7 @@ ALLOW_TEST=1 bash scripts/whoweave.bash test
 
 `train` prepares shared frozen features, then runs each complete independent
 pipeline for seeds **[0,7,21]**, with all learned outputs in
-`runs/official/whoweave-sentence-v1/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
+`runs/official/whoweave-shared-anonymized-v1/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
 selects at 3/7/10 of 10 sampling epochs (440 updates); reranking selects at
 5/10/15/20 of 20 epochs. Budgets always complete. TEST verifies locked models and
 config before predicting public TEST membership and extending evidence without
@@ -73,7 +79,7 @@ paths. CPU smoke tests use synthetic frozen vectors and never download models.
 ## Results and reproducibility
 
 Final unified-run measurements are pending. Evaluations automatically publish
-`results/official/whoweave-sentence-v1/<split>/seed-<s>/{metrics.json,per-query.npz,manifest.json}`;
+`results/official/whoweave-shared-anonymized-v1/<split>/seed-<s>/{metrics.json,per-query.npz,manifest.json}`;
 ablations use `ablations/<name>/<split>/seed-<s>/` in that tree. Every seed evaluates its own selected upstream models. Report **Mean ± sample
 Std**, **n=3**, **ddof=1**, over independent pipeline seeds **[0,7,21]**.
 `summary.md`, `.csv` and

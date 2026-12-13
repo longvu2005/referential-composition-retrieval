@@ -120,7 +120,7 @@ src/rcr/whoweave/coarse/train.py
 src/rcr/whoweave/coarse/training_run.py
 src/rcr/whoweave/evidence/condition_sentences.py
 src/rcr/whoweave/evidence/scene_tokens.py
-src/rcr/whoweave/fitted.py
+src/rcr/whoweave/evidence/fitted.py
 src/rcr/whoweave/grounding/model.py
 src/rcr/whoweave/grounding/train.py
 src/rcr/whoweave/rerank/evaluate.py

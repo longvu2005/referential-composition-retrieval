@@ -44,7 +44,7 @@ from rcr.whoweave.ablation import (
     load_reranker_evidence,
     normalization_probe,
 )
-from rcr.whoweave.fitted import validate_image_moments
+from rcr.whoweave.evidence.fitted import validate_image_moments
 from rcr.whoweave.rerank.evidence import RerankerEvidence, public_evidence, scoring_run
 from rcr.whoweave.rerank.metrics import listwise_loss
 from rcr.whoweave.rerank.provenance import evidence_fingerprint
@@ -382,7 +382,7 @@ def fit_normalization_phase(cfg, ev):
 
     require_training(cfg)
     from rcr.common.runtime import rng_state
-    from rcr.whoweave.fitted import load_phase, phase_path, publish_phase
+    from rcr.whoweave.evidence.fitted import load_phase, phase_path, publish_phase
 
     if phase_path(cfg, "normalization").exists():
         return load_phase(cfg, "normalization")["values"]
@@ -442,7 +442,7 @@ def train_reranker(cfg: dict) -> None:
             "runtime": numerical_runtime(device),
         }
     )
-    from rcr.whoweave.fitted import phase_path
+    from rcr.whoweave.evidence.fitted import phase_path
 
     normalization = fit_normalization_phase(cfg, ev)
     metadata = {

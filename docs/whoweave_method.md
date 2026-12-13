@@ -67,8 +67,34 @@ The image global vector is the pooled output of the letterboxed full image.
 
 Pooled text vectors split the pinned tokenizer output into blocks of 63
 content tokens plus an end-of-sequence (EOS) token, right-pad to 64, pool every block, sum the pooled
-vectors weighted by block length including EOS, and L2-normalize. Caption
-uses the public caption only. The shared sentence uses the shared public normalization with a different prefix.
+vectors weighted by block length including EOS, and L2-normalize.
+
+## Public condition text
+
+Both exports call [canonical_condition](../src/rcr/whoweave/features/public_text.py)
+under `whoweave-shared-anonymized-v1`. It converts `’` to `'`, collapses whitespace,
+case-folds, removes a leading `then retrieve target images where` command and
+strips trailing spaces and `. ; ! ?`. A command inside the sentence stays in place.
+The public list supplies one or two distinct IDs for validation. Unknown mentions
+raise an error. Both branches replace `Subject 1` with `a person` and every other
+valid `Subject N` with `another person`, regardless of mention order. The phrase
+`the members of Subject N` takes precedence and becomes `a group of people`.
+Repeated mentions follow the same rule. Surrounding words and verbs stay unchanged.
+The code never infers cardinality from a case, labels, identities or detections.
+
+| Input or branch | Text |
+|---|---|
+| Public change | Then retrieve target images where Subject 2 is standing while Subject 1 is looking at Subject 2. |
+| Caption | a photo of another person is standing while a person is looking at another person |
+| Shared condition | a photo where another person is standing while a person is looking at another person |
+| Public group change | The members of Subject 1 are sitting together. |
+| Shared group body | a group of people are sitting together |
+
+A nonempty body with no mentions passes through unchanged after normalization.
+An empty body yields `a photo of` and no condition row. Caption and condition
+use separate readouts and caches. Every reference member still receives the
+same condition vector. The model has no explicit assignment of identities to
+clauses or directed roles.
 
 ## Frozen reference membership
 
@@ -93,9 +119,7 @@ With `p[k,i]` the membership normalized within Subject `k` (denominator
 `clamp_min(1e-6)`) and `w[i] = mean_k p[k,i]` over all active Subjects, the raw
 coarse identity of a gallery image is
 `Σ_i w[i]·max_j C[i,j] − (1 − Σ_i w[i])`, with `max_j C = −1` for an image
-without detections. The caption prompt lowercases `final_change`, removes the
-`then retrieve target images where` prefix, replaces Subject mentions with a
-person, another person or a group of people, and prepends `a photo of `.
+without detections. The caption uses the anonymized body above.
 Identity and caption cosine are population z-scored over the query's eligible
 gallery (floor 1e-6). The initial retrieval score is `0.25·z_identity + 0.75·z_caption`;
 the reference image is excluded and gallery order resolves ties.
@@ -204,9 +228,8 @@ reference member and candidate person, `phi` reads standardized identity
 similarity and body/head condition evidence from that same person. Condition
 evidence adds a rank-r bilinear reader to the frozen cosine.
 
-For every member use the same `v = E_cond(T_cond)`. The public condition
-uses the “a photo where” prefix and anonymizes mentions while retaining explicit
-plurality. Truncate to 63 tokens, append the pinned EOS, and right-pad with zeros
+For every member use the same `v = E_cond(T_cond)`. Prefix the canonical body
+with `a photo where`. Truncate to 63 tokens, append the pinned EOS, and right-pad with zeros
 to 64. Run unmasked frozen text attention, final layer normalization and the
 head at the last padded position. L2-normalize before storing one FP16 row of
 width 768. The caption prompt and pooled retrieval cache are independent.

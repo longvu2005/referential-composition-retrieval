@@ -8,7 +8,7 @@ from rcr.common.io import sha256_file, write_json
 from rcr.common.protocol import pipeline_seed
 from rcr.common.provenance import config_digest, source_digest
 from rcr.common.torch_io import save_torch, tensor_digest
-from rcr.whoweave import IMAGE_FEATURE_NAMES, scorer_schema
+from rcr.whoweave import IMAGE_FEATURE_NAMES, PUBLIC_TEXT_POLICY, scorer_schema
 
 FORMAT = "whoweave-fitted-phase-2"
 PHASES = frozenset(
@@ -77,6 +77,8 @@ def publish_phase(
         "inputs": {str(p): sha256_file(p) for p in inputs},
         "details": details or {},
     }
+    if phase == "scene-basis":
+        provenance["text_policy"] = PUBLIC_TEXT_POLICY
     if phase == "normalization":
         validate_image_moments(values["moments"])
         provenance["scorer_schema"] = scorer_schema(cfg)
@@ -156,6 +158,8 @@ def load_phase(cfg, phase, *, _seen=None):
     if manifest.get("sha256") != sha256_file(path):
         raise ValueError(f"{phase}: fitted artifact SHA differs")
     record = torch.load(path, map_location="cpu", weights_only=True)
+    if phase == "scene-basis" and record.get("text_policy") != PUBLIC_TEXT_POLICY:
+        raise ValueError("scene-basis: incompatible text policy; refit U on TRAIN")
     if phase == "normalization":
         if record.get("scorer_schema") != scorer_schema(cfg):
             raise ValueError(

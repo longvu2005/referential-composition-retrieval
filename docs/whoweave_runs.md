@@ -23,7 +23,7 @@ seed list. `pipeline.seed` is the execution selector, set through CLI `--seed s`
 The driver resolves all learned paths together under `pipeline.output_root`:
 
 ```text
-runs/official/whoweave-sentence-v1/seed-<s>/
+runs/official/whoweave-shared-anonymized-v1/seed-<s>/
   grounding/{full,fold-0,...,fold-4}/
   grounding/{reference-grounder.pt,reference-memberships.pt,selection.json,folds.json}
   coarse/{last.pt,best.pt,epoch-*.pt,selected.yaml,selection.json}
@@ -45,18 +45,62 @@ Reranker trains 20 epochs and selects on VAL at 5/10/15/20. See the
 [method](whoweave_method.md) for exact metrics, tie rules and conversion.
 No stage uses early stopping. No optimizer has a scheduler or warmup.
 
-For a single seed with compatible frozen features, grounding, and a newly
-VAL-selected coarse checkpoint in a fresh runtime root, run the stages below
-from the repository root. Set `RUNTIME_CONFIG` to your runtime YAML override with fresh output paths.
+## Text policy migration
+
+`whoweave-shared-anonymized-v1` applies the original retrieval anonymization to both
+branches. Earlier condition sentences used `a person` for both singletons.
+The method guide gives [exact prompts](whoweave_method.md#public-condition-text).
+Defaults use `cache/native-text-siglip2-whoweave-shared-anonymized-v1` for
+captions and new run/result roots. Check custom runtime overrides before
+launching. Keep prior files and their provenance intact. The historical O-S
+measurements predate this policy. No accuracy improvement has been established.
+
+| Input or stage | Required action per seed |
+|---|---|
+| Pinned image, detection, body, head and raw patch features | Reuse after checking encoder, preprocessing, content, coverage and row alignment. Encode missing patches for new candidate images. |
+| T_sel, full and OOF grounder, membership | Wording creates no new fit dependency. Retain independently verified, compatible same-seed artifacts. |
+| Caption vectors | Encode the anonymized body with the retrieval wrapper in a new text cache. |
+| Identity projections and coarse selection | Identity training does not consume the new wording. Re-evaluate compatible epoch projections on VAL with the new captions. Select by CandidateRecall@K, earliest tie, and publish a fresh bound checkpoint and selection. |
+| Top-K and tail | Recompute S_init order, caption z-scores and banks. |
+| Condition sentence | Export with the condition wrapper, separate index and readout. |
+| U and coordinates | Refit the rank-128 joint basis on TRAIN with the original sampling and multiplicity. Reproject patches with the new U. |
+| Normalization and scoring | Refit pair and image moments on TRAIN, train the reranker, select on VAL and regenerate reports and locks. |
+
+### Seed 0 commands
+
+Run in Bash with the pinned environment and configured data. The first command
+assumes compatible image and detection caches. For a cold start, run
+`run_stage prepare-assets` and `run_stage build-features` instead of the text-only
+command. Frozen feature extraction always uses seed 0.
 
 ```bash
+RUNTIME_CONFIG=${RUNTIME_CONFIG:-configs/runtime/local.yaml}
 run_stage() {
   PYTHONPATH=src:. .venv-whoweave/bin/python tools/run.py "$1" \
     --config configs/whoweave.yaml --runtime "$RUNTIME_CONFIG" --seed 0 "${@:2}"
 }
+run_stage build-features --part text
+```
+
+The CLI combines identity fitting and selection in `train-coarse`. It has no
+selection-only import of historical projections. Its resume signature includes
+the caption cache and source. An old checkpoint cannot resume across this policy
+change. The following cold-start commands are for a separately authorized new
+upstream fit only. Omit grounding when its compatible outputs are present.
+Omit both commands if valid new-policy selection artifacts already exist.
+
+```bash
+run_stage train-grounding --set 'grounding.predict_splits=[val]'
+run_stage train-coarse --resume
+```
+
+After verifying the new VAL selection, run the same-seed downstream stages.
+
+```bash
 run_stage fit-evidence
 run_stage build-evidence --part all --set 'evidence.splits=[train,val]'
 run_stage train-reranker --set ablation=null
+run_stage evaluate-reranker --split val --set ablation=null
 ```
 
 `fit-evidence` builds the TRAIN bank, encodes shared sentences and fits U.
@@ -74,16 +118,6 @@ replayed from its saved boundary. Coarse resumes at saved batch boundaries,
 including sampler state and planned batches. The driver resumes compatible
 completed or partial stages and refuses changed inputs. Do not overwrite output
 paths. Checkpoints from previous artifact formats require retraining.
-
-Individual stage examples:
-
-```bash
-$PY tools/run.py train-grounding --config "$CONFIG" --seed 0
-$PY tools/run.py train-coarse --config "$CONFIG" --seed 0 --resume
-$PY tools/run.py fit-evidence --config "$CONFIG" --seed 0
-$PY tools/run.py build-evidence --config "$CONFIG" --seed 0
-$PY tools/run.py train-reranker --config "$CONFIG" --seed 0
-```
 
 `val` evaluates each selected checkpoint with its own seed evidence and publishes
 immutable results. After all required ablations complete TRAIN/VAL, `lock` binds

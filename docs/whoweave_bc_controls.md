@@ -181,7 +181,7 @@ After official VAL bundles and the population probe exist, the paired full and
 affected-population report can be generated without fitting (CHƯA CHẠY):
 
 ```bash
-PYTHONPATH=src:. python tools/audit/compare_controls.py --main-results results/official/whoweave-sentence-v1/val --variant-results results/official/whoweave-sentence-v1/ablations/subject-balanced-pooling/val --population-probes /Volumes/T9/whoweave-sigir-work/val-diagnostics-main --output /Volumes/T9/whoweave-sigir-work/val-subject-balanced-comparison.json
+PYTHONPATH=src:. python tools/audit/compare_controls.py --main-results results/official/whoweave-shared-anonymized-v1/val --variant-results results/official/whoweave-shared-anonymized-v1/ablations/subject-balanced-pooling/val --population-probes /Volumes/T9/whoweave-sigir-work/val-diagnostics-main --output /Volumes/T9/whoweave-sigir-work/val-subject-balanced-comparison.json
 ```
 
 The comparison verifies immutable result hashes, same-seed upstream provenance,

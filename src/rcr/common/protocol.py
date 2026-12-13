@@ -128,7 +128,11 @@ def pipeline_lock(cfg, *, write=False):
         rerank / f"seed-{seed}.pt",
         rerank / "selection.json",
     ]
-    from rcr.whoweave.fitted import load_phase, phase_path, verify_evidence_phases
+    from rcr.whoweave.evidence.fitted import (
+        load_phase,
+        phase_path,
+        verify_evidence_phases,
+    )
 
     verify_evidence_phases(cfg)
     load_phase(cfg, "normalization")

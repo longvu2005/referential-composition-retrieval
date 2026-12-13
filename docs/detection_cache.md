@@ -15,10 +15,9 @@ and SigLIP 2 are frozen and used only during cache preparation.
 | `detections` | Finalized image list and original images | BPJDet-S packed body/head slots and image sizes |
 | `crops` | Original images and detection cache | Native SigLIP 2 body/head crop vectors (`data.crop_cache`) |
 | `image-features` | Original images and detection cache | Image globals for covered images; ROI/scene evidence for reference images (`data.image_feature_cache`) |
-| `text` | Public captions and conditions | Native pooled prompts (`data.pooled_text_cache`) |
+| `text` | Canonical retrieval captions | Native pooled prompts (`data.pooled_text_cache`) |
 
-`cache.splits` lists the split galleries to cover (default TRAIN, VAL and
-TEST). Retrieval checks that its split gallery has crops and globals and that
+`cache.splits` lists the split galleries to cover (default TRAIN and VAL). Retrieval checks that its split gallery has crops and globals and that
 its reference images have ROI evidence.
 
 Each configured path is a separate directory. Compatible caches are reused:
@@ -28,7 +27,8 @@ mask and slot order match), an existing image feature cache with the same encode
 detections, and text caches with the same policy (missing prompts are
 appended with the original numerical runtime). Image feature and text builds keep
 `.building` and existing shards to resume interrupted builds. After a change to
-public text, rerun `text`. After a detection change, rebuild crops and image features
+public text policy, use a fresh caption directory and rerun `text`.
+`fit-evidence` and `build-evidence` separately export the shared condition sentences. After a detection change, rebuild crops and image features
 for the new slot order.
 
 See [feature contracts](feature_contracts.md) for shape and provenance checks.

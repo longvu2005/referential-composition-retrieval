@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from rcr.common.data import inference_samples
+from rcr.whoweave import PUBLIC_TEXT_POLICY
 from rcr.whoweave.coarse.conditions import caption_prompt
 from rcr.whoweave.coarse.contracts import SCORE_SCHEMA_VERSION
 from rcr.whoweave.coarse.identity import crop_representation, identity_similarity
@@ -133,7 +134,7 @@ def retrieve_rankings(
         reference_sets = load_reference_membership(samples, cache, model.memberships)
     grounding_seconds = perf_counter() - started
     table = identity_table(cache, gallery, model.identity_weights, device)
-    captions = prompts.get([caption_prompt(row["final_change"]) for row in samples])
+    captions = prompts.get([caption_prompt(row) for row in samples])
     identity_z, caption_z, _ = initial_retrieval_components(
         samples,
         reference_sets,
@@ -171,7 +172,7 @@ def retrieve_rankings(
         "reference_membership": membership,
         "grounding_statuses": [owner.status for owner in reference_sets],
         "score_schema_version": SCORE_SCHEMA_VERSION,
-        "score_config": {"scoring": scoring},
+        "score_config": {"scoring": scoring, "text_policy": PUBLIC_TEXT_POLICY},
         "timings_seconds": {
             "grounding": grounding_seconds,
             "coarse": coarse_seconds,

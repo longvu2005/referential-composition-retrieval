@@ -85,7 +85,11 @@ def _checkpoints(cfg):
 
 
 def _load_model(path, cfg, ev):
-    from rcr.whoweave.fitted import load_phase, phase_path, validate_image_moments
+    from rcr.whoweave.evidence.fitted import (
+        load_phase,
+        phase_path,
+        validate_image_moments,
+    )
 
     saved = torch.load(str(path), map_location="cpu", weights_only=False)
     if saved.get("format") != CHECKPOINT_FORMAT:
@@ -105,7 +109,7 @@ def _load_model(path, cfg, ev):
     ):
         raise ValueError(
             f"{path}: expected direct rho with two image inputs and a shared sentence "
-            "[z_caption, log1p(n)]; retrain reranker"
+            "[z_caption, log1p(n)] under the current text policy; retrain reranker"
         )
     if saved.get("seed") != pipeline_seed(cfg):
         raise ValueError("reranker checkpoint uses a different pipeline seed")

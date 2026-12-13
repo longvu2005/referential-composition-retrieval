@@ -16,7 +16,7 @@ from rcr.common.config import load_config
 from rcr.common.torch_io import tensor_digest
 from rcr.whoweave.coarse.conditions import query_prompts
 from rcr.whoweave.features.crops import CROP_LAYOUT, CROP_POLICY
-from rcr.whoweave.features.encoders import NATIVE_TEXT_POLICY, image_encoder_record
+from rcr.whoweave.features.encoders import CAPTION_TEXT_POLICY, image_encoder_record
 from rcr.whoweave.features.image_features import (
     PATCH_HW,
     ROI_HW,
@@ -147,7 +147,7 @@ def write_native_text(root, samples, extra=()):
     root.mkdir(parents=True)
     torch.save(
         {
-            "policy": NATIVE_TEXT_POLICY,
+            "policy": CAPTION_TEXT_POLICY,
             "cache_id": "fixture-native",
             "runtime": {"device": "cpu"},
             "texts": texts,
@@ -429,7 +429,7 @@ def _cpu_host_lock_bypass(monkeypatch):
 
 def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
     """Explicit synthetic parameters for tests of unchanged inference mathematics."""
-    from rcr.whoweave.fitted import publish_phase
+    from rcr.whoweave.evidence.fitted import publish_phase
 
     upstream = list(inputs)
     values = {

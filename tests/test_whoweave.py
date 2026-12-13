@@ -21,7 +21,7 @@ from PIL import Image
 from rcr.common.albums import album_components
 from rcr.common.config import load_config, override_config, save_config
 from rcr.common.io import sha256_file
-from rcr.whoweave import bank_schema, scorer_schema
+from rcr.whoweave import PUBLIC_TEXT_POLICY, bank_schema, scorer_schema
 from rcr.whoweave.ablation import (
     ABLATION_REGISTRY,
     LEGACY_ABLATIONS,
@@ -236,6 +236,7 @@ def _bundle(root):
     torch.save(
         {
             "format": "whoweave-frozen-evidence-4",
+            "text_policy": PUBLIC_TEXT_POLICY,
             "coordinates": torch.randn(n_img, 256, R_BASIS, generator=g).half(),
             "image_to_row": torch.arange(n_img),
             "basis": basis,
@@ -674,7 +675,9 @@ def test_ownership_is_not_shipped_in_config():
     assert "scene_logit_scale" not in cfg["rerank"]["model"]["apsi"]
 
 
-@pytest.mark.parametrize("defect", ["views", "encoder", "width", "dtype", "nonfinite"])
+@pytest.mark.parametrize(
+    "defect", ["views", "encoder", "width", "dtype", "nonfinite", "text_policy"]
+)
 def test_sentence_schema_rejects_incompatible_inputs(config, defect):
     from rcr.whoweave.evidence.condition_sentences import load_sentences
 
@@ -683,6 +686,8 @@ def test_sentence_schema_rejects_incompatible_inputs(config, defect):
     x = record["vectors"]
     if defect == "views":
         record["vectors"] = x[:, None].expand(-1, 3, -1)
+    elif defect == "text_policy":
+        record["sentence_schema"]["text_policy"] = "obsolete"
     elif defect == "encoder":
         record["sentence_schema"]["encoder"]["revision"] = "stale"
     elif defect == "width":
@@ -768,6 +773,10 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     monkeypatch.setattr(candidate_bank, "retrieve_rankings", ranking)
 
     def tokenizer(texts, **kwargs):
+        assert texts == [
+            "a photo where a person is wearing a red hat "
+            "while another person is sitting"
+        ]
         spans = [[m.span() for m in re.finditer(r"\S+", text)] for text in texts]
         return {
             "input_ids": [[2 + i for i in range(len(s))] for s in spans],
@@ -875,7 +884,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="evidence cache provenance differs"):
         main(["build-evidence", "--config", str(stale), "--part", "candidate-bank"])
     from rcr.whoweave.evidence.condition_sentences import load_sentences
-    from rcr.whoweave.fitted import load_phase
+    from rcr.whoweave.evidence.fitted import load_phase
 
     vectors, _ = load_sentences(cfg)
     assert vectors.ndim == 2 and vectors.shape[1] == 768
@@ -1162,7 +1171,7 @@ def test_test_flags_cannot_bypass_driver_gate(config, monkeypatch):
         scene_inputs.candidate_inventory(config, ["test"])
 
 
-def test_views_record_shared_membership_sha_and_refuse_stale_retained_rows(
+def test_sentences_record_membership_sha_and_refuse_stale_retained_rows(
     cached_workflow, tmp_path, monkeypatch
 ):
     from rcr.common.data import load_rcr_data
@@ -1223,6 +1232,7 @@ def test_test_banks_require_coarse_val_selection(saved_pipeline, monkeypatch):
     for key in (
         "selected_checkpoint_sha256",
         "selected_validation_sha256",
+        "selected_text_policy",
         "selected_retrieval",
     ):
         altered = {**selected, key: None}
@@ -1579,6 +1589,7 @@ def test_test_patch_extension_never_refits_or_changes_retained_rows(
         scene_tokens.build_scene_token_cache(cfg, data, ["test"], "cpu")
     generator = torch.Generator().manual_seed(42)
     previous = {
+        "text_policy": PUBLIC_TEXT_POLICY,
         "coordinates": torch.randn(5, 256, 8, generator=generator).half(),
         "image_to_row": torch.tensor([0, 1, 2, 3, 4, -1, -1]),
         "basis": torch.eye(768)[:, :8],
@@ -2046,7 +2057,7 @@ def test_direct_score_from_gallery_to_loss_and_val(config, monkeypatch):
 
 def test_two_column_contract_rejects_stale_artifacts(config, tmp_path):
     from rcr.whoweave.evidence import load_candidate_bank_split, validate_bank_features
-    from rcr.whoweave.fitted import validate_image_moments
+    from rcr.whoweave.evidence.fitted import validate_image_moments
     from rcr.whoweave.rerank.evaluate import _load_model
     from rcr.whoweave.rerank.train import CHECKPOINT_FORMAT
 
@@ -2054,6 +2065,7 @@ def test_two_column_contract_rejects_stale_artifacts(config, tmp_path):
     assert raw["bank_schema"]["image_feature_names"] == ["z_caption", "log1p(n)"]
     for invalid in (
         {"bank_schema": {}},
+        {"bank_schema": {**bank_schema(), "text_policy": "obsolete"}},
         {"image_features": torch.ones(6, 4, 5)},
         {
             "bank_schema": {
@@ -2074,6 +2086,18 @@ def test_two_column_contract_rejects_stale_artifacts(config, tmp_path):
             "model_state_dict": {
                 "residual_fusion.hidden_layers.0.weight": torch.empty(32, 18)
             },
+        },
+        path,
+    )
+    with pytest.raises(ValueError, match="shared sentence"):
+        _load_model(path, config, None)
+    stale = scorer_schema(config)
+    stale["condition"]["text_policy"] = "obsolete"
+    torch.save(
+        {
+            "format": CHECKPOINT_FORMAT,
+            "scorer_schema": stale,
+            "model_state_dict": build_reranker(config).state_dict(),
         },
         path,
     )

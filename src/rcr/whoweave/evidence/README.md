@@ -30,8 +30,12 @@ never enters the combined TRAIN/VAL bank. Banks record `membership_sha256` and
 
 ## Shared condition sentences
 
-`condition-sentences` reads public changes, validates Subject IDs, preserves
-plurality, anonymizes mentions and runs the pinned unmasked frozen tower.
+`condition-sentences` uses the same canonical public body as retrieval.
+Both exports validate public IDs and replace Subject 1 with `a person`, other
+IDs with `another person` and `the members of Subject N` with `a group of people`.
+The frozen unmasked tower reads `a photo where` followed by this body.
+Retrieval uses `a photo of` and native pooling.
+Both caches require `whoweave-shared-anonymized-v1`.
 The last-position head is normalized and saved in `condition-sentences.pt`
 as FP16 [encoding rows,768]. The companion `condition-sentence-index.json`
 binds public sample IDs to rows and records the seed, membership SHA and
@@ -49,7 +53,7 @@ This builder loads `fitted/scene-basis.pt` and applies it frozen.
 Sampling, FP16 unit storage, FP64 uncentred Gram matrices, trace normalization,
 eigensolver ordering and FP16 projections follow the locked construction.
 
-`scene-tokens.pt` stores `coordinates`, `image_to_row`, `basis`, `basis_source` and
+`scene-tokens.pt` stores `coordinates`, `image_to_row`, `basis`, `basis_source`, `text_policy` and
 `retained_energy_fraction`. `detection-patch-boxes.pt` stores
 `detection_patch_boxes`, `image_coverage_mask` and `native_grid_size`.
 Full units use a temporary memory-mapped file beside the output, removed on

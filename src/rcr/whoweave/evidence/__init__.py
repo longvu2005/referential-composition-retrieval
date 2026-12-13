@@ -12,7 +12,12 @@ from rcr.common.data import load_rcr_data, load_rcr_inputs
 from rcr.common.protocol import active_seeds, test_access_scope, test_gate_record
 from rcr.common.provenance import artifact_provenance, record_artifact
 from rcr.common.runtime import configure_determinism, resolve_device
-from rcr.whoweave import IMAGE_FEATURE_NAMES, bank_schema
+from rcr.whoweave import (
+    IMAGE_FEATURE_NAMES,
+    PUBLIC_TEXT_POLICY,
+    bank_schema,
+    sentence_schema,
+)
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 
 EVIDENCE_FORMAT = "whoweave-frozen-evidence-4"
@@ -115,7 +120,7 @@ def validate_bank_features(record):
         or not torch.isfinite(x).all()
     ):
         raise ValueError(
-            "expected two-column image_features [Q,K,2] ordered "
+            "expected valid text policy and two-column image_features [Q,K,2] ordered "
             "[z_caption, log1p(n)]; rebuild candidate bank"
         )
     if (
@@ -234,7 +239,7 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
             raise ValueError(
                 "--compare-with must be separate from the evidence output paths"
             )
-    from rcr.whoweave.fitted import load_phase
+    from rcr.whoweave.evidence.fitted import load_phase
 
     load_phase(cfg, "identity")
     if part in ("condition-sentences", "all"):
@@ -272,6 +277,7 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
             {
                 "seed": active_seeds(cfg)[0],
                 "bank_schema": bank_schema(),
+                "sentence_schema": sentence_schema(cfg),
                 "source": source_digest(),
                 "config": {
                     k: v
@@ -356,10 +362,14 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
             ],
         }
         for path in outputs[name]:
+            metadata = {}
             if name == "candidate-bank" and path.name.startswith("candidate-bank-"):
-                record_artifact(path, {**provenance, "bank_schema": bank_schema()})
-            else:
-                record_artifact(path, provenance)
+                metadata["bank_schema"] = bank_schema()
+            elif name == "condition-sentences":
+                metadata["sentence_schema"] = sentence_schema(cfg)
+            elif path == Path(ev["scene_tokens_path"]):
+                metadata["text_policy"] = PUBLIC_TEXT_POLICY
+            record_artifact(path, {**provenance, **metadata})
             state["files"][str(path)] = sha256_file(path)
         state["completed"][name] = sorted(
             set(state["completed"].get(name, [])) | set(work_splits)
@@ -381,9 +391,9 @@ def fit_evidence(cfg):
     require_training(cfg)
     from rcr.common.protocol import pipeline_seed
     from rcr.common.runtime import seed_everything
+    from rcr.whoweave.evidence.fitted import export_coarse_phases
     from rcr.whoweave.evidence.scene_tokens import fit_scene_projection
     from rcr.whoweave.features.pretrained import record_pretrained_constants
-    from rcr.whoweave.fitted import export_coarse_phases
 
     if cfg["ablation"] is not None:
         raise ValueError("upstream fitting belongs only to the main TRAIN pipeline")

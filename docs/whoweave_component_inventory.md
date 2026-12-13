@@ -33,7 +33,7 @@ are in `docs/whoweave_method.md`; statistical definitions are in
 | Learned identity body/head cosine and fallback | `whoweave/coarse/identity.py:crop_representation,identity_similarity` | `coarse.train.identity.*`, fixed 256-D projection | `test_coarse.py::test_cache_build_train_retrieve_evaluate`; `test_whoweave_pass4.py::test_every_reranker_arm_initialization_rng_batches_gradients_and_repeat` | `identity-body-zero`, `identity-head-zero` in `main-components`: reader sensitivity only |
 | Gallery population z; S_init = .25 z_id + .75 z_caption; stable Top-500 | `whoweave/coarse/scores.py:gallery_population_zscore`; `whoweave/coarse/ranking.py:initial_retrieval_order` | `coarse.scoring.initial_weights`, `shortlist_size` | `test_whoweave_pass2.py::test_coarse_selection_uses_unrounded_recall_and_earliest`; coarse integration | S_init result reference and fixed shortlist |
 | d = [z_caption, log1p(n)], stable S_init tail | `whoweave/evidence/candidate_bank.py:pack_candidate_bank` | `whoweave/__init__.py:bank_schema` | `test_whoweave.py::test_direct_score_from_gallery_to_loss_and_val` | No reference–candidate assignment. GT and grounder solvers retained |
-| Public normalization, plural semantics, EOS, unmasked final position, FP16 sentence | `whoweave/public_text.py`, `whoweave/evidence/condition_sentences.py` | `architecture.token_length` | `test_whoweave_pass2.py::test_direct_sentence_export_without_fit` | Membership swap tests singleton invariance |
+| Shared Subject anonymization, EOS, unmasked final position, FP16 sentence | `whoweave/features/public_text.py`, `whoweave/evidence/condition_sentences.py` | `architecture.token_length` | `test_whoweave_pass2.py::test_direct_sentence_export_without_fit` | Membership swap tests singleton invariance |
 | Joint uncentred trace-normalized Gram; U = leading eigenvectors; projected scene coordinates | `whoweave/evidence/scene_tokens.py:fit_scene_basis,scene_token_vectors`; `whoweave/rerank/evidence.py:SceneTokenCache` | `evidence.scene_tokens.*`, `architecture.scene_basis_rank` | `test_whoweave_pass2.py::test_joint_basis_really_uses_patch_crop_and_text` | `scene-coordinates-zero` fixed-basis use probe; each-source superiority remains untested |
 | TRAIN Std of frozen pair channels and two image features | `whoweave/rerank/train.py:StreamingMoments,fit_normalization_moments` | `rerank.train.normalization_batch_size`; fixed population pair/sample image std, floor 1e-6 | `test_whoweave_pass2.py::test_full_train_probe_order_chunk_direct_and_no_rng_sampling` | `neutral-train-moments` fixed-checkpoint sensitivity, no refit or re-selection |
 | APSI position/text selection in projected coordinates | `whoweave/rerank/model.py:AdaptivePersonSceneInteraction.selection,context` | `rerank.model.apsi.*` | `test_whoweave_pass4.py::test_position_free_selection_and_crop_only_never_reads_patches` | `without-position-logits`, `with-appearance-affinity`, `next-candidate-scene`; paired reranker fits |
@@ -82,13 +82,13 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | --- | --- | --- | --- | --- |
 | module | src/rcr/common/__init__.py | main |  |  |
 | module | src/rcr/common/albums.py | main |  |  |
-| declaration | src/rcr/common/albums.py:6 `album` | main | tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/common/albums.py:10 `album_components` | main | tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/common/albums.py:22 `album_components.root` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_annotation_imports.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/common/albums.py:6 `album` | main | tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/albums.py:10 `album_components` | main | tests/test_whoweave_results.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/albums.py:22 `album_components.root` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_annotation_imports.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | module | src/rcr/common/bpjdet.py | main |  |  |
 | declaration | src/rcr/common/bpjdet.py:22 `validate_config` | main | tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/common/bpjdet.py:40 `prepare` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_annotation_imports.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/common/bpjdet.py:90 `load_model` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py |  |
+| declaration | src/rcr/common/bpjdet.py:40 `prepare` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_annotation_imports.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/bpjdet.py:90 `load_model` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/bpjdet.py:107 `_iou_one` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/bpjdet.py:121 `_contains` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/bpjdet.py:125 `_link_heads` | main | indirect integration; no direct symbol reference |  |
@@ -96,28 +96,28 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/common/bpjdet.py:194 `detect_persons` | main | tests/test_coarse.py |  |
 | artifact reference | src/rcr/common/bpjdet.py:17 `ch_head_s_1536_e150_best_mMR.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/common/config.py | main |  |  |
-| declaration | src/rcr/common/config.py:14 `_read` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/common/config.py:14 `_read` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/config.py:15 `_read.UniqueLoader` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/config.py:18 `_read.mapping` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/common/config.py:18 `_read.mapping` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/config.py:39 `_structure` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/config.py:69 `_merge` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/config.py:76 `_expand` | main | tests/test_evaluation_statistics.py |  |
 | declaration | src/rcr/common/config.py:106 `_reject_retired` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/config.py:122 `load_config` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/common/config.py:122 `load_config` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/config.py:154 `_merge_science_runtime` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/config.py:164 `_project` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/common/config.py:164 `_project` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/config.py:174 `scientific_config` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/config.py:179 `runtime_config` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/config.py:183 `_validate_resolved_keys` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/config.py:194 `_validate_resolved_keys.walk` | main | tests/test_dataset.py |  |
-| declaration | src/rcr/common/config.py:218 `save_config` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/common/config.py:224 `override_config` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_config.py, tests/test_tracking.py |  |
-| declaration | src/rcr/common/config.py:251 `parse_overrides` | main | tests/test_coarse.py |  |
-| declaration | src/rcr/common/config.py:263 `validate_config` | main | tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/common/config.py:357 `validate_config.numeric_limits` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/config.py:387 `supervision_settings` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/config.py:403 `training_operation_settings` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/config.py:425 `validate_training_schedule` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/common/config.py:195 `_validate_resolved_keys.walk` | main | tests/test_dataset.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/config.py:219 `save_config` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/config.py:225 `override_config` | main | tests/test_coarse.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/config.py:252 `parse_overrides` | main | tests/test_coarse.py |  |
+| declaration | src/rcr/common/config.py:264 `validate_config` | main | tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/config.py:358 `validate_config.numeric_limits` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/common/config.py:388 `supervision_settings` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/common/config.py:404 `training_operation_settings` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/common/config.py:426 `validate_training_schedule` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/common/config.py:11 `configs/runtime/local.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/config.py:95 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/config.py:10 `config_schema.json` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -130,10 +130,10 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/common/data.py:63 `inference_data` | main | tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/common/data.py:81 `load_rcr_inputs` | main | tests/test_dataset.py, tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/common/data.py:94 `_load_split_ids` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/data.py:110 `load_rcr_data` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/common/data.py:110 `load_rcr_data` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/data.py:123 `_load_data` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/data.py:202 `split_inputs` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/common/data.py:211 `split_samples` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/common/data.py:211 `split_samples` | main | tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/data.py:236 `sample_selection_texts` | main | tests/test_dataset.py |  |
 | declaration | src/rcr/common/data.py:243 `subject_identity_ids` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/data.py:249 `required_identity_ids` | main | tests/test_dataset.py |  |
@@ -147,15 +147,15 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | module | src/rcr/common/detection.py | main |  |  |
 | declaration | src/rcr/common/detection.py:22 `_validate_boxes` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/detection.py:34 `_cache_id` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/detection.py:54 `_source` | main | tests/test_whoweave.py, tests/test_whoweave_config.py |  |
+| declaration | src/rcr/common/detection.py:54 `_source` | main | tests/test_whoweave_config.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/detection.py:58 `_validate_heads` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/detection.py:72 `DetectionCache` | main | tests/test_coarse.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/common/detection.py:75 `DetectionCache.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/detection.py:75 `DetectionCache.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/detection.py:127 `DetectionCache.validate_gallery` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/detection.py:131 `DetectionCache.check_config` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/detection.py:137 `DetectionCache.load_geometry` | main | tests/test_coarse.py |  |
 | declaration | src/rcr/common/detection.py:147 `build_detection_cache` | main | tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/common/detection.py:170 `_build` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/common/detection.py:170 `_build` | main | tests/test_coarse.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
 | artifact reference | src/rcr/common/detection.py:180 `.build.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/detection.py:157 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/detection.py:203 `f'{i}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -175,7 +175,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/common/io.py:84 `coarse_output_directory` | main | tests/test_naming_contracts.py |  |
 | declaration | src/rcr/common/io.py:89 `write_json` | main | tests/test_dataset.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/common/io.py:93 `write_coarse_summary` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/io.py:104 `sha256_file` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_golden_trace.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/common/io.py:104 `sha256_file` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/io.py:112 `save_coarse_rankings` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/common/io.py:94 `summary.csv` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/io.py:123 `rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -195,7 +195,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/common/official.py:63 `locked_runtime_config` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/official.py:76 `locked_runtime` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/official.py:90 `validate_official_roots` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/official.py:112 `_record` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/common/official.py:112 `_record` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/official.py:142 `lock_official_manifest` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/common/official.py:158 `verify_official_manifest` | main | tests/test_whoweave.py |  |
 | declaration | src/rcr/common/official.py:205 `verify_locked_pipeline` | main | tests/test_whoweave_pass3.py |  |
@@ -213,25 +213,25 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/common/official.py:260 `f'seed-{seed}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/official.py:288 `last.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/official.py:260 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/common/official.py:307 `f'epoch-{best['epoch']}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/common/official.py:307 `f"epoch-{best['epoch']}.pt"` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/official.py:263 `selection.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/official.py:274 `validation.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/common/protocol.py | main |  |  |
 | declaration | src/rcr/common/protocol.py:10 `pipeline_seeds` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/protocol.py:21 `pipeline_seed` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/protocol.py:28 `active_seeds` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/protocol.py:33 `seed_config` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/common/protocol.py:67 `validation_epochs` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/common/protocol.py:81 `selection_key` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/common/protocol.py:33 `seed_config` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/protocol.py:67 `validation_epochs` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/protocol.py:81 `selection_key` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/protocol.py:87 `_selection_key` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/protocol.py:104 `pipeline_lock` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/common/protocol.py:216 `require_locked_upstream` | main | tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/common/protocol.py:240 `test_gate_record` | main | tests/test_whoweave_results.py |  |
-| declaration | src/rcr/common/protocol.py:252 `require_training` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/protocol.py:276 `require_test_access` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/protocol.py:305 `test_access_scope` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/protocol.py:313 `test_access_scope.scoped` | main | tests/test_dataset.py |  |
-| artifact reference | src/rcr/common/protocol.py:221 `pipeline-lock.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/common/protocol.py:104 `pipeline_lock` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/protocol.py:220 `require_locked_upstream` | main | tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/common/protocol.py:244 `test_gate_record` | main | tests/test_whoweave_results.py |  |
+| declaration | src/rcr/common/protocol.py:256 `require_training` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/common/protocol.py:280 `require_test_access` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/common/protocol.py:309 `test_access_scope` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/common/protocol.py:317 `test_access_scope.scoped` | main | tests/test_dataset.py |  |
+| artifact reference | src/rcr/common/protocol.py:225 `pipeline-lock.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/protocol.py:41 `grounding/reference-memberships.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/protocol.py:49 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/protocol.py:52 `condition-sentences.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -246,14 +246,14 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/common/protocol.py:125 `best.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/protocol.py:126 `selected.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/protocol.py:128 `f'seed-{seed}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/common/protocol.py:143 `.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/common/protocol.py:147 `.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/protocol.py:128 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/common/protocol.py:160 `f'candidate-bank-seed-{seed}-{split}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/common/protocol.py:230 `f'seed-{pipeline_seed(cfg)}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/common/protocol.py:162 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/common/protocol.py:186 `*.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/common/protocol.py:164 `f'candidate-bank-seed-{seed}-{split}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/common/protocol.py:234 `f'seed-{pipeline_seed(cfg)}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/common/protocol.py:166 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/common/protocol.py:190 `*.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/common/provenance.py | main |  |  |
-| declaration | src/rcr/common/provenance.py:14 `source_digest` | main | tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/common/provenance.py:14 `source_digest` | main | tests/test_whoweave_results.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/provenance.py:38 `config_digest` | main | tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_tracking.py |  |
 | declaration | src/rcr/common/provenance.py:49 `artifact_provenance` | main | tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/common/provenance.py:102 `pretrained_hashes` | main | indirect integration; no direct symbol reference |  |
@@ -270,8 +270,8 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | module | src/rcr/common/runtime.py | main |  |  |
 | declaration | src/rcr/common/runtime.py:15 `resolve_device` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/runtime.py:30 `configure_determinism` | main | tests/test_whoweave_protocol.py |  |
-| declaration | src/rcr/common/runtime.py:55 `seed_everything` | main | tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/common/runtime.py:63 `rng_state` | main | tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/common/runtime.py:55 `seed_everything` | main | tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass4.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/runtime.py:63 `rng_state` | main | tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/runtime.py:80 `restore_rng_state` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/runtime.py:95 `isolated_evaluation` | main | tests/test_whoweave_protocol.py |  |
 | declaration | src/rcr/common/runtime.py:110 `seed_worker` | main | indirect integration; no direct symbol reference |  |
@@ -284,7 +284,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/common/torch_io.py:31 `require_disk_space` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/torch_io.py:44 `save_torch` | main | tests/test_whoweave_protocol.py, tests/test_tracking.py |  |
 | declaration | src/rcr/common/torch_io.py:56 `remove_shards` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/torch_io.py:64 `tensor_digest` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/common/torch_io.py:64 `tensor_digest` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/torch_io.py:68 `tensor_digest.visit` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/torch_io.py:91 `epoch_checkpoint` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/torch_io.py:108 `resume_epoch` | main | indirect integration; no direct symbol reference |  |
@@ -295,23 +295,23 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/common/tracking.py:63 `optimizer_metrics` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/tracking.py:74 `gpu_metrics` | main | tests/test_tracking.py |  |
 | declaration | src/rcr/common/tracking.py:94 `Tracker` | main | tests/test_coarse.py, tests/test_tracking.py |  |
-| declaration | src/rcr/common/tracking.py:103 `Tracker.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/tracking.py:103 `Tracker.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/tracking.py:205 `Tracker._persist` | main | tests/test_dataset.py |  |
 | declaration | src/rcr/common/tracking.py:208 `Tracker._connect` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/tracking.py:288 `Tracker._flush` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/tracking.py:317 `Tracker._close_failed` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/tracking.py:325 `Tracker._record` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/common/tracking.py:325 `Tracker._record` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/tracking.py:348 `Tracker._csv_rows` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/common/tracking.py:358 `Tracker.epoch` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/common/tracking.py:368 `Tracker.step` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py |  |
+| declaration | src/rcr/common/tracking.py:358 `Tracker.epoch` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/tracking.py:368 `Tracker.step` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/common/tracking.py:380 `Tracker.event` | main | tests/test_tracking.py |  |
-| declaration | src/rcr/common/tracking.py:383 `Tracker.summary` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/common/tracking.py:386 `Tracker.table` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_annotation_imports.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/common/tracking.py:389 `Tracker.selection` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/common/tracking.py:420 `Tracker.state_dict` | main | tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/common/tracking.py:383 `Tracker.summary` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/tracking.py:386 `Tracker.table` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_annotation_imports.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/tracking.py:389 `Tracker.selection` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/common/tracking.py:420 `Tracker.state_dict` | main | tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/tracking.py:423 `Tracker.check_resume` | main | tests/test_tracking.py |  |
-| declaration | src/rcr/common/tracking.py:427 `Tracker.provenance` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/common/tracking.py:440 `Tracker.finish` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/common/tracking.py:427 `Tracker.provenance` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/common/tracking.py:440 `Tracker.finish` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_tracking.py, tests/test_review_bundle.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/common/tracking.py:453 `Tracker.__enter__` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/tracking.py:456 `Tracker.__exit__` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/common/tracking.py:460 `fitted_metrics` | main | indirect integration; no direct symbol reference |  |
@@ -323,26 +323,26 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/common/tracking.py:334 `scalars.csv` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/tracking.py:115 `last.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/tracking.py:115 `full/last.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/common/tracking.py:396 `f'epoch-{row['epoch']}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/common/tracking.py:396 `f"epoch-{row['epoch']}.pt"` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/common/tracking.py:396 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/evaluation/__init__.py | main |  |  |
 | module | src/rcr/evaluation/evaluate.py | main |  |  |
 | declaration | src/rcr/evaluation/evaluate.py:22 `selection_metrics` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/evaluate.py:33 `evaluate_retrieval_output` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/evaluation/evaluate.py:55 `evaluate_retrieval_output.decode` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/evaluation/evaluate.py:55 `evaluate_retrieval_output.decode` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/evaluation/evaluate.py:93 `_identity_image_index` | main | tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/evaluation/evaluate.py:102 `_identity_positive_set` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/evaluate.py:110 `validate_gallery` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/evaluate.py:118 `validate_ranking` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/evaluate.py:128 `positive_sets` | main | tests/test_dataset.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/evaluation/evaluate.py:141 `_mean` | main | tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/evaluation/evaluate.py:141 `_mean` | main | tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/evaluation/evaluate.py:145 `_aggregate_overall` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/evaluate.py:180 `_aggregate_cases` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/evaluate.py:197 `evaluate_rankings` | main | tests/test_evaluation_statistics.py |  |
 | module | src/rcr/evaluation/metrics.py | main |  |  |
 | declaration | src/rcr/evaluation/metrics.py:13 `masked_average_precision` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/metrics.py:25 `_positive_set` | main | tests/test_dataset.py |  |
-| declaration | src/rcr/evaluation/metrics.py:32 `average_precision` | main | tests/test_whoweave.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/evaluation/metrics.py:32 `average_precision` | main | tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/evaluation/metrics.py:48 `average_precision_at_ranks` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/metrics.py:58 `recall_at_k` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/metrics.py:72 `candidate_recall_at_k` | main | indirect integration; no direct symbol reference |  |
@@ -351,16 +351,16 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/evaluation/provenance.py:43 `benchmark_metadata` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/provenance.py:78 `retrieval_metadata` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/provenance.py:115 `git_snapshot` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/evaluation/provenance.py:119 `git_snapshot.git` | main | tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/evaluation/provenance.py:119 `git_snapshot.git` | main | tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/evaluation/provenance.py:137 `runtime_metadata` | main | indirect integration; no direct symbol reference |  |
 | module | src/rcr/evaluation/report.py | main |  |  |
 | declaration | src/rcr/evaluation/report.py:35 `ReportError` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/report.py:39 `default_runs` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/evaluation/report.py:44 `_read` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/evaluation/report.py:44 `_read` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/evaluation/report.py:54 `_integer` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/evaluation/report.py:60 `_metric` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_tracking.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/evaluation/report.py:60 `_metric` | main | tests/test_coarse.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/evaluation/report.py:71 `_hash` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/evaluation/report.py:77 `_close` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/evaluation/report.py:77 `_close` | main | tests/test_coarse.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/evaluation/report.py:85 `load_run` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/report.py:220 `table_rows` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/evaluation/report.py:249 `_latex_escape` | main | indirect integration; no direct symbol reference |  |
@@ -372,30 +372,30 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/evaluation/report.py:149 `: metrics.json belongs to a different run.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/evaluation/runner.py | main |  |  |
 | declaration | src/rcr/evaluation/runner.py:13 `save_evaluation` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/evaluation/runner.py:30 `evaluate_run` | main | tests/test_whoweave.py, tests/test_naming_contracts.py |  |
+| declaration | src/rcr/evaluation/runner.py:30 `evaluate_run` | main | tests/test_naming_contracts.py, tests/test_whoweave.py |  |
 | artifact reference | src/rcr/evaluation/runner.py:44 `run.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/evaluation/runner.py:22 `metrics.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/evaluation/runner.py:57 `rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/evaluation/statistics.py | main |  |  |
 | declaration | src/rcr/evaluation/statistics.py:8 `album_bootstrap` | main | tests/test_evaluation_statistics.py |  |
 | declaration | src/rcr/evaluation/statistics.py:37 `album_bootstrap.means` | main | tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/evaluation/statistics.py:46 `album_bootstrap.entry` | main | tests/test_whoweave.py, tests/test_annotation_imports.py |  |
+| declaration | src/rcr/evaluation/statistics.py:46 `album_bootstrap.entry` | main | tests/test_annotation_imports.py, tests/test_whoweave.py |  |
 | module | src/rcr/whoweave/__init__.py | main |  |  |
-| declaration | src/rcr/whoweave/__init__.py:7 `bank_schema` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/__init__.py:16 `scorer_schema` | main | tests/test_whoweave_results.py, tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/__init__.py:38 `sentence_schema` | main | tests/test_whoweave.py, tests/test_whoweave_consistency.py |  |
+| declaration | src/rcr/whoweave/__init__.py:8 `bank_schema` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/__init__.py:18 `scorer_schema` | main | tests/test_whoweave_results.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/__init__.py:40 `sentence_schema` | main | tests/test_whoweave_consistency.py, tests/test_whoweave.py |  |
 | module | src/rcr/whoweave/ablation/__init__.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/ablation/__init__.py:76 `reranker_class` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/__init__.py:109 `build_reranker` | registered ablation or probe | tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/ablation/__init__.py:109 `build_reranker` | registered ablation or probe | tests/test_naming_contracts.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/ablation/__init__.py:114 `reranker_evidence_class` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/__init__.py:119 `load_reranker_evidence` | registered ablation or probe | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/ablation/__init__.py:126 `normalization_probe` | registered ablation or probe | tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/ablation/__init__.py:119 `load_reranker_evidence` | registered ablation or probe | tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/ablation/__init__.py:126 `normalization_probe` | registered ablation or probe | tests/test_whoweave_pass4.py, tests/test_whoweave_pass2.py |  |
 | module | src/rcr/whoweave/ablation/fixed_crop_share.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/ablation/fixed_crop_share.py:7 `FixedCropShare` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/fixed_crop_share.py:8 `FixedCropShare.make_scene_interaction` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/ablation/global_crop_share.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/ablation/global_crop_share.py:9 `GlobalCropInteraction` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/global_crop_share.py:10 `GlobalCropInteraction.__init__` | registered ablation or probe | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/ablation/global_crop_share.py:10 `GlobalCropInteraction.__init__` | registered ablation or probe | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/ablation/global_crop_share.py:16 `GlobalCropInteraction.mix` | registered ablation or probe | tests/test_whoweave_results.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/ablation/global_crop_share.py:31 `GlobalCropShare` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/global_crop_share.py:32 `GlobalCropShare.make_scene_interaction` | registered ablation or probe | indirect integration; no direct symbol reference |  |
@@ -404,7 +404,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/ablation/image_sentence_context.py:21 `ImageVectorEvidence.load_context` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/image_sentence_context.py:33 `ImageVectorEvidence.context_files` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/image_sentence_context.py:38 `ImageSentenceFusion` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/image_sentence_context.py:41 `ImageSentenceFusion.inputs` | registered ablation or probe | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/whoweave/ablation/image_sentence_context.py:41 `ImageSentenceFusion.inputs` | registered ablation or probe | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/ablation/image_sentence_context.py:58 `ImageSentenceContext` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/image_sentence_context.py:61 `ImageSentenceContext.make_fusion` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/ablation/next_candidate_scene.py | registered ablation or probe |  |  |
@@ -429,7 +429,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/ablation/separate_scene_channel.py:49 `SeparateSceneChannel.make_normalization_context` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/ablation/shared_initialization.py | main |  |  |
 | declaration | src/rcr/whoweave/ablation/shared_initialization.py:12 `SharedInitializationAblation` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/shared_initialization.py:13 `SharedInitializationAblation.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/ablation/shared_initialization.py:13 `SharedInitializationAblation.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | module | src/rcr/whoweave/ablation/subject_balanced_pooling.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/ablation/subject_balanced_pooling.py:6 `SubjectBalancedPooling` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/subject_balanced_pooling.py:7 `SubjectBalancedPooling.pool_person_features` | registered ablation or probe | indirect integration; no direct symbol reference |  |
@@ -441,7 +441,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/ablation/unbound_pooling.py:9 `unbound_pool` | registered ablation or probe | tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/ablation/unbound_pooling.py:27 `unbound_pool.reduce` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/unbound_pooling.py:66 `UnboundPersonPooling` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/unbound_pooling.py:67 `UnboundPersonPooling.forward` | registered ablation or probe | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/ablation/unbound_pooling.py:67 `UnboundPersonPooling.forward` | registered ablation or probe | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/ablation/unbound_pooling.py:71 `UnboundPooling` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/unbound_pooling.py:72 `UnboundPooling.make_person_pooling` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/unbound_pooling.py:75 `UnboundPooling.pool_person_features` | registered ablation or probe | indirect integration; no direct symbol reference |  |
@@ -451,7 +451,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:33 `AppearanceSceneInteraction` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:34 `AppearanceSceneInteraction._init_selection` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:40 `AppearanceSceneInteraction.reader_parameters` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:44 `AppearanceSceneInteraction.selection` | registered ablation or probe | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:44 `AppearanceSceneInteraction.selection` | registered ablation or probe | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:61 `AppearanceSceneInteraction.selection.add_person` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:79 `AppearanceSceneInteraction.person_query` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/with_appearance_affinity.py:87 `AppearanceSceneInteraction.person_query.person_query` | registered ablation or probe | indirect integration; no direct symbol reference |  |
@@ -468,7 +468,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/ablation/without_bilinear_reader.py:12 `WithoutBilinearReader.make_pair_reader` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/ablation/without_image_features.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/ablation/without_image_features.py:13 `ZeroImageFeatureFusion` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/without_image_features.py:14 `ZeroImageFeatureFusion.image_features` | registered ablation or probe | tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/ablation/without_image_features.py:14 `ZeroImageFeatureFusion.image_features` | registered ablation or probe | tests/test_dataset.py, tests/test_whoweave_consistency.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/ablation/without_image_features.py:19 `WithoutImageFeatures` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/without_image_features.py:20 `WithoutImageFeatures.make_fusion` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/ablation/without_max_pooling.py | registered ablation or probe |  |  |
@@ -478,8 +478,8 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/ablation/without_max_pooling.py:20 `WithoutMaxPooling.make_person_pooling` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/ablation/without_position_logits.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/ablation/without_position_logits.py:18 `PositionFreeSceneInteraction` | registered ablation or probe | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/ablation/without_position_logits.py:19 `PositionFreeSceneInteraction.__init__` | registered ablation or probe | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/ablation/without_position_logits.py:28 `PositionFreeSceneInteraction.selection` | registered ablation or probe | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/ablation/without_position_logits.py:19 `PositionFreeSceneInteraction.__init__` | registered ablation or probe | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/ablation/without_position_logits.py:28 `PositionFreeSceneInteraction.selection` | registered ablation or probe | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/ablation/without_position_logits.py:40 `WithoutPositionLogits` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/ablation/without_position_logits.py:41 `WithoutPositionLogits.make_scene_interaction` | registered ablation or probe | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/coarse/__init__.py | main |  |  |
@@ -489,9 +489,9 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | module | src/rcr/whoweave/coarse/contracts.py | main |  |  |
 | declaration | src/rcr/whoweave/coarse/contracts.py:22 `_finite` | main | tests/test_dataset.py, tests/test_whoweave_consistency.py |  |
 | declaration | src/rcr/whoweave/coarse/contracts.py:26 `scoring_values` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/contracts.py:59 `checkpoint_fingerprint` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/contracts.py:64 `validate_checkpoint_contract` | main | tests/test_naming_contracts.py |  |
-| declaration | src/rcr/whoweave/coarse/contracts.py:111 `contracts_record` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/contracts.py:59 `checkpoint_fingerprint` | main | tests/test_coarse.py |  |
+| declaration | src/rcr/whoweave/coarse/contracts.py:64 `validate_checkpoint_contract` | main | tests/test_coarse.py, tests/test_naming_contracts.py |  |
+| declaration | src/rcr/whoweave/coarse/contracts.py:119 `contracts_record` | main | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/coarse/identity.py | main |  |  |
 | declaration | src/rcr/whoweave/coarse/identity.py:32 `identity_similarity` | main | tests/test_coarse.py |  |
 | declaration | src/rcr/whoweave/coarse/identity.py:47 `crop_representation` | main | tests/test_coarse.py |  |
@@ -500,11 +500,11 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/coarse/identity.py:111 `train_identity_projections` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/whoweave/coarse/identity.py:142 `train_identity_projections.compute_loss` | main | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/coarse/membership.py | main |  |  |
-| declaration | src/rcr/whoweave/coarse/membership.py:20 `ReferenceMembership` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/coarse/membership.py:28 `ReferenceMembershipPredictions` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/coarse/membership.py:20 `ReferenceMembership` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/coarse/membership.py:28 `ReferenceMembershipPredictions` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/coarse/membership.py:36 `ReferenceMembershipPredictions.from_config` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/whoweave/coarse/membership.py:76 `ReferenceMembershipPredictions.test_extension` | main | tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/coarse/membership.py:98 `ReferenceMembershipPredictions.member_sets` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/coarse/membership.py:98 `ReferenceMembershipPredictions.member_sets` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/coarse/membership.py:153 `ReferenceMembershipPredictions.check_checkpoint` | main | tests/test_coarse.py |  |
 | declaration | src/rcr/whoweave/coarse/membership.py:176 `ReferenceMembershipPredictions.check_evidence` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/membership.py:192 `load_reference_membership` | main | tests/test_coarse.py, tests/test_whoweave.py |  |
@@ -516,43 +516,43 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/coarse/model.py:28 `CoarseRetrievalModel.from_checkpoint` | main | tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/whoweave/coarse/model.py:49 `build_checkpoint` | main | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/coarse/ranking.py | main |  |  |
-| declaration | src/rcr/whoweave/coarse/ranking.py:31 `IdentityTable` | main | tests/test_coarse.py |  |
-| declaration | src/rcr/whoweave/coarse/ranking.py:40 `identity_table` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/ranking.py:58 `reference_member_indices` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/ranking.py:64 `initial_retrieval_components` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/ranking.py:99 `initial_retrieval_order` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/ranking.py:110 `retrieve_rankings` | main | tests/test_whoweave.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/coarse/ranking.py:32 `IdentityTable` | main | tests/test_coarse.py |  |
+| declaration | src/rcr/whoweave/coarse/ranking.py:41 `identity_table` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/ranking.py:59 `reference_member_indices` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/ranking.py:65 `initial_retrieval_components` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/ranking.py:100 `initial_retrieval_order` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/ranking.py:111 `retrieve_rankings` | main | tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | module | src/rcr/whoweave/coarse/retrieve.py | main |  |  |
-| declaration | src/rcr/whoweave/coarse/retrieve.py:48 `load_checkpoint` | main | tests/test_coarse.py |  |
-| declaration | src/rcr/whoweave/coarse/retrieve.py:58 `check_checkpoint_inputs` | main | tests/test_coarse.py |  |
-| declaration | src/rcr/whoweave/coarse/retrieve.py:86 `check_validation_selection` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/retrieve.py:101 `retrieve` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/whoweave/coarse/retrieve.py:199 `run_coarse_evaluation` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/retrieve.py:205 `run_coarse_evaluation.stage` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_golden_trace.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
-| artifact reference | src/rcr/whoweave/coarse/retrieve.py:193 `rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/retrieve.py:193 `run.json` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/retrieve.py:195 `f'Saved {directory}/rankings.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/retrieve.py:202 `run_config.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/retrieve.py:195 `/rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/retrieve.py:215 `metrics.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/whoweave/coarse/retrieve.py:49 `load_checkpoint` | main | tests/test_coarse.py |  |
+| declaration | src/rcr/whoweave/coarse/retrieve.py:60 `check_checkpoint_inputs` | main | tests/test_coarse.py |  |
+| declaration | src/rcr/whoweave/coarse/retrieve.py:88 `check_validation_selection` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/retrieve.py:104 `retrieve` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/coarse/retrieve.py:202 `run_coarse_evaluation` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/retrieve.py:208 `run_coarse_evaluation.stage` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_golden_trace.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| artifact reference | src/rcr/whoweave/coarse/retrieve.py:196 `rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/retrieve.py:196 `run.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/retrieve.py:198 `f'Saved {directory}/rankings.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/retrieve.py:205 `run_config.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/retrieve.py:198 `/rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/retrieve.py:218 `metrics.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/coarse/schema.py | main |  |  |
 | module | src/rcr/whoweave/coarse/scores.py | main |  |  |
 | declaration | src/rcr/whoweave/coarse/scores.py:9 `gallery_population_zscore` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/scores.py:18 `subject_weights` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/scores.py:27 `gallery_identity_score` | main | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/coarse/selection.py | main |  |  |
-| declaration | src/rcr/whoweave/coarse/selection.py:33 `_write_selection` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/selection.py:47 `validate_candidate` | main | tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/coarse/selection.py:173 `ensure_selection` | main | tests/test_whoweave_pass3.py |  |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:191 `best.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:192 `selected.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:92 `metrics.json` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:110 `selection.json` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:149 `validation.json` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:107 `f'epoch-{epoch}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:107 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:207 `rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/coarse/selection.py:207 `run.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/whoweave/coarse/selection.py:34 `_write_selection` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/coarse/selection.py:49 `validate_candidate` | main | tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/coarse/selection.py:175 `ensure_selection` | main | tests/test_whoweave_pass3.py |  |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:193 `best.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:194 `selected.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:94 `metrics.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:112 `selection.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:151 `validation.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:109 `f'epoch-{epoch}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:109 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:211 `rankings.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/coarse/selection.py:211 `run.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/coarse/supervision.py | main |  |  |
 | declaration | src/rcr/whoweave/coarse/supervision.py:24 `_head_boxes` | main | tests/test_dataset.py, tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/whoweave/coarse/supervision.py:31 `_head_centers_inside` | main | indirect integration; no direct symbol reference |  |
@@ -563,18 +563,18 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/coarse/supervision.py:167 `head_alignment` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/supervision.py:184 `align_identities` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/supervision.py:192 `TrainIdentityLabels` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/supervision.py:195 `TrainIdentityLabels.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/coarse/supervision.py:195 `TrainIdentityLabels.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/supervision.py:225 `TrainIdentityLabels.__call__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/coarse/supervision.py:238 `TrainIdentityLabels.save` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/whoweave/coarse/supervision.py:238 `TrainIdentityLabels.save` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/supervision.py:252 `identity_codes` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/supervision.py:266 `prepare_train_supervision` | main | tests/test_whoweave_pass3.py |  |
 | module | src/rcr/whoweave/coarse/train.py | main |  |  |
 | declaration | src/rcr/whoweave/coarse/train.py:64 `_training_config` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/train.py:81 `train_slot_labels` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/train.py:98 `train` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/whoweave/coarse/train.py:116 `_train` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/coarse/train.py:98 `train` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/coarse/train.py:116 `_train` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/train.py:234 `_fit_stages` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/train.py:251 `_fit_stages.candidate` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/whoweave/coarse/train.py:251 `_fit_stages.candidate` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/train.py:305 `_fit_stages.fit_identity_stage` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/whoweave/coarse/train.py:72 `best.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/coarse/train.py:72 `last.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -591,21 +591,21 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | module | src/rcr/whoweave/coarse/training_run.py | main |  |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:31 `TrainingInterrupted` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:35 `TrainingRun` | main | tests/test_naming_contracts.py, tests/test_whoweave_protocol.py |  |
-| declaration | src/rcr/whoweave/coarse/training_run.py:38 `TrainingRun.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/coarse/training_run.py:38 `TrainingRun.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:65 `TrainingRun._restore` | main | tests/test_whoweave_protocol.py |  |
-| declaration | src/rcr/whoweave/coarse/training_run.py:96 `TrainingRun.epoch` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/coarse/training_run.py:96 `TrainingRun.epoch` | main | tests/test_coarse.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:100 `TrainingRun.__enter__` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:106 `TrainingRun._interrupt` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:111 `TrainingRun.__exit__` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:117 `TrainingRun.start_tracking` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:136 `TrainingRun.track_best` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:146 `TrainingRun.restore_logs` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/training_run.py:154 `TrainingRun.save` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/whoweave/coarse/training_run.py:154 `TrainingRun.save` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:194 `TrainingRun.finish_stage` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/coarse/training_run.py:204 `TrainingRun.stage` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_golden_trace.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/coarse/training_run.py:204 `TrainingRun.stage` | main | tests/test_coarse.py, tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_golden_trace.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:213 `TrainingRun.check_interrupt` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:220 `FitLoop` | main | tests/test_coarse.py |  |
-| declaration | src/rcr/whoweave/coarse/training_run.py:223 `FitLoop.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/coarse/training_run.py:223 `FitLoop.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:242 `FitLoop._restore` | main | tests/test_whoweave_protocol.py |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:259 `FitLoop._snapshot` | main | tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/coarse/training_run.py:287 `FitLoop.optimize_epoch` | main | indirect integration; no direct symbol reference |  |
@@ -626,24 +626,24 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/whoweave/coarse/training_run.py:152 `performance.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/coarse/training_run.py:180 `training_status.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/evidence/__init__.py | main |  |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:21 `load_crop_vectors` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:33 `load_condition_index` | main | tests/test_naming_contracts.py |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:47 `load_evidence_artifact` | main | tests/test_naming_contracts.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:57 `save_evidence_artifact` | main | tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:66 `permitted_splits` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:75 `requested_splits` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:81 `validate_splits` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:102 `validate_bank_features` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:131 `load_candidate_bank_split` | main | tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:166 `build_frozen_evidence` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:188 `_build` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/evidence/__init__.py:377 `fit_evidence` | main | tests/test_whoweave_pass3.py |  |
-| artifact reference | src/rcr/whoweave/evidence/__init__.py:24 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/__init__.py:136 `f'candidate-bank-seed-{seed}-{split}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/__init__.py:136 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/__init__.py:270 `evidence-state.json` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/__init__.py:331 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/__init__.py:340 `f'candidate-bank-seed-{s}{suffix}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/whoweave/evidence/__init__.py:26 `load_crop_vectors` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:38 `load_condition_index` | main | tests/test_naming_contracts.py |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:52 `load_evidence_artifact` | main | tests/test_naming_contracts.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:62 `save_evidence_artifact` | main | tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:71 `permitted_splits` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:80 `requested_splits` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:86 `validate_splits` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:107 `validate_bank_features` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:136 `load_candidate_bank_split` | main | tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:171 `build_frozen_evidence` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:193 `_build` | main | tests/test_coarse.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/__init__.py:387 `fit_evidence` | main | tests/test_whoweave_pass3.py |  |
+| artifact reference | src/rcr/whoweave/evidence/__init__.py:29 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/__init__.py:141 `f'candidate-bank-seed-{seed}-{split}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/__init__.py:141 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/__init__.py:275 `evidence-state.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/__init__.py:337 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/__init__.py:346 `f'candidate-bank-seed-{s}{suffix}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/evidence/candidate_bank.py | main |  |  |
 | declaration | src/rcr/whoweave/evidence/candidate_bank.py:54 `partition_album_components` | main | tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/evidence/candidate_bank.py:82 `candidate_labels` | main | indirect integration; no direct symbol reference |  |
@@ -655,16 +655,16 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:255 `f'candidate-bank-seed-{seed}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:255 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:403 `f'candidate-bank-seed-{seed}-{split}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:443 `selected.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:441 `selected.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:244 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:446 `bank requires the coarse stage's validation-selected selected.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/candidate_bank.py:444 `bank requires the coarse stage's validation-selected selected.yaml` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/evidence/checks.py | main |  |  |
 | declaration | src/rcr/whoweave/evidence/checks.py:22 `agreement` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/evidence/checks.py:33 `gap` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/evidence/checks.py:44 `compare_candidate_banks` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/evidence/checks.py:132 `compare_condition_sentences` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/evidence/checks.py:171 `compare_scene_tokens` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/checks.py:216 `compare` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py |  |
+| declaration | src/rcr/whoweave/evidence/checks.py:216 `compare` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_golden_trace.py, tests/test_whoweave.py |  |
 | artifact reference | src/rcr/whoweave/evidence/checks.py:144 `condition-sentence-index.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/checks.py:52 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/checks.py:205 `detection-patch-boxes.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -674,14 +674,31 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/whoweave/evidence/checks.py:78 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/evidence/condition_sentences.py | main |  |  |
 | declaration | src/rcr/whoweave/evidence/condition_sentences.py:27 `SentenceEncoder` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/condition_sentences.py:30 `SentenceEncoder.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/evidence/condition_sentences.py:34 `SentenceEncoder.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/evidence/condition_sentences.py:41 `load_condition_text_encoder` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/evidence/condition_sentences.py:51 `tokenize` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/condition_sentences.py:30 `SentenceEncoder.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/condition_sentences.py:34 `SentenceEncoder.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/condition_sentences.py:41 `load_condition_text_encoder` | main | tests/test_whoweave_protocol.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/condition_sentences.py:51 `tokenize` | main | tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/evidence/condition_sentences.py:67 `encode_sentences` | main | tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/evidence/condition_sentences.py:84 `load_sentences` | main | tests/test_whoweave.py, tests/test_whoweave_consistency.py |  |
-| declaration | src/rcr/whoweave/evidence/condition_sentences.py:113 `training_sentence_digest` | main | tests/test_whoweave_protocol.py |  |
-| declaration | src/rcr/whoweave/evidence/condition_sentences.py:133 `build_condition_sentences` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/condition_sentences.py:84 `load_sentences` | main | tests/test_whoweave_consistency.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/condition_sentences.py:114 `training_sentence_digest` | main | tests/test_whoweave_protocol.py |  |
+| declaration | src/rcr/whoweave/evidence/condition_sentences.py:134 `build_condition_sentences` | main | tests/test_whoweave.py |  |
+| module | src/rcr/whoweave/evidence/fitted.py | main |  |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:19 `validate_image_moments` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:38 `phase_path` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:47 `phase_config_digest` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:58 `publish_phase` | main | tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:102 `_track_phase` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:146 `load_phase` | main | tests/test_whoweave_protocol.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:216 `export_coarse_phases` | main | tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/evidence/fitted.py:248 `verify_evidence_phases` | main | indirect integration; no direct symbol reference |  |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:44 `f'{phase}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:152 `.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:43 `normalization.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:44 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:232 `reference-grounder.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:237 `reference-memberships.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:238 `selection.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/fitted.py:239 `folds.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/evidence/scene_inputs.py | main |  |  |
 | declaration | src/rcr/whoweave/evidence/scene_inputs.py:27 `candidate_inventory` | main | tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/evidence/scene_inputs.py:75 `missing_image_ids` | main | tests/test_whoweave.py |  |
@@ -692,72 +709,72 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/evidence/scene_inputs.py:119 `jpeg_bytes` | main | tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/evidence/scene_inputs.py:126 `read_scene_input` | main | tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/evidence/scene_inputs.py:153 `export_scene_inputs` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_inputs.py:196 `export_scene_inputs.write` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_golden_trace.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_inputs.py:196 `export_scene_inputs.write` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_golden_trace.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_review_bundle.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | artifact reference | src/rcr/whoweave/evidence/scene_inputs.py:44 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/scene_inputs.py:54 `f'candidate-bank-seed-{seed}-{split}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/scene_inputs.py:184 `images.jsonl` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/evidence/scene_inputs.py:54 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/evidence/scene_tokens.py | main |  |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:40 `load_scene_encoder` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:58 `scene_token_vectors` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:70 `scene_input_processor` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:77 `scene_input_processor.encode` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:95 `detection_patch_boxes` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:115 `fit_scene_basis` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:200 `extend_scene_tokens_for_test` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:276 `fit_scene_projection` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:334 `native_scene_units` | main | tests/test_whoweave_protocol.py |  |
-| declaration | src/rcr/whoweave/evidence/scene_tokens.py:382 `build_scene_token_cache` | main | tests/test_whoweave.py |  |
-| artifact reference | src/rcr/whoweave/evidence/scene_tokens.py:306 `f'candidate-bank-seed-{pipeline_seed(cfg)}-train.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/scene_tokens.py:306 `-train.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/evidence/scene_tokens.py:357 `units.bin` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:41 `load_scene_encoder` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:59 `scene_token_vectors` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:71 `scene_input_processor` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:78 `scene_input_processor.encode` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:96 `detection_patch_boxes` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:116 `fit_scene_basis` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:201 `extend_scene_tokens_for_test` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:278 `fit_scene_projection` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:336 `native_scene_units` | main | tests/test_whoweave_protocol.py |  |
+| declaration | src/rcr/whoweave/evidence/scene_tokens.py:384 `build_scene_token_cache` | main | tests/test_whoweave.py |  |
+| artifact reference | src/rcr/whoweave/evidence/scene_tokens.py:308 `f'candidate-bank-seed-{pipeline_seed(cfg)}-train.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/scene_tokens.py:308 `-train.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/evidence/scene_tokens.py:359 `units.bin` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/features/__init__.py | main |  |  |
 | module | src/rcr/whoweave/features/build.py | main |  |  |
-| declaration | src/rcr/whoweave/features/build.py:32 `cache_paths` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/build.py:49 `cache_coverage` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/build.py:62 `split_prompts` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/build.py:71 `build_feature_caches` | main | tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/features/build.py:145 `prepare_encoders` | main | indirect integration; no direct symbol reference |  |
-| artifact reference | src/rcr/whoweave/features/build.py:108 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/whoweave/features/build.py:33 `cache_paths` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/build.py:50 `cache_coverage` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/build.py:63 `split_prompts` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/build.py:72 `build_feature_caches` | main | tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/features/build.py:147 `prepare_encoders` | main | indirect integration; no direct symbol reference |  |
+| artifact reference | src/rcr/whoweave/features/build.py:109 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/features/crops.py | main |  |  |
 | declaration | src/rcr/whoweave/features/crops.py:39 `_geometry_key` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/features/crops.py:49 `CropCache` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/crops.py:52 `CropCache.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/crops.py:52 `CropCache.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/crops.py:111 `CropCache.validate_detections` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/crops.py:121 `CropCache.require` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/whoweave/features/crops.py:121 `CropCache.require` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/crops.py:131 `_source_vectors` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/crops.py:165 `_encode` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/features/crops.py:165 `_encode` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/crops.py:170 `_encode.flush` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/features/crops.py:207 `_load_encoder` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/features/crops.py:226 `build_crop_cache` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/whoweave/features/crops.py:54 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/features/encoders.py | main |  |  |
-| declaration | src/rcr/whoweave/features/encoders.py:31 `check_encoder_config` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/encoders.py:45 `FrozenImageEncoder` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/encoders.py:48 `FrozenImageEncoder.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/features/encoders.py:54 `FrozenImageEncoder.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/features/encoders.py:61 `_native_tokenizer_model` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/encoders.py:79 `encode_native_text` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/encoders.py:115 `PooledTextCache` | main | tests/test_coarse.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/features/encoders.py:118 `PooledTextCache.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/features/encoders.py:145 `PooledTextCache.from_vectors` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/encoders.py:159 `PooledTextCache.__contains__` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/encoders.py:162 `PooledTextCache.missing` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_review_bundle.py |  |
-| declaration | src/rcr/whoweave/features/encoders.py:166 `PooledTextCache.get` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_annotation_imports.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/whoweave/features/encoders.py:178 `build_pooled_text_cache` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/encoders.py:215 `image_encoder_record` | main | tests/test_coarse.py |  |
-| artifact reference | src/rcr/whoweave/features/encoders.py:120 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/whoweave/features/encoders.py:39 `check_encoder_config` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/encoders.py:53 `FrozenImageEncoder` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/encoders.py:56 `FrozenImageEncoder.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/encoders.py:62 `FrozenImageEncoder.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/encoders.py:69 `_native_tokenizer_model` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/encoders.py:87 `encode_native_text` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/encoders.py:123 `PooledTextCache` | main | tests/test_coarse.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/features/encoders.py:126 `PooledTextCache.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/encoders.py:155 `PooledTextCache.from_vectors` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/encoders.py:169 `PooledTextCache.__contains__` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/encoders.py:172 `PooledTextCache.missing` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_review_bundle.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/encoders.py:176 `PooledTextCache.get` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_annotation_imports.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/encoders.py:188 `build_pooled_text_cache` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/encoders.py:225 `image_encoder_record` | main | tests/test_coarse.py |  |
+| artifact reference | src/rcr/whoweave/features/encoders.py:128 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/features/image_features.py | main |  |  |
 | declaration | src/rcr/whoweave/features/image_features.py:33 `scene_regions` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/features/image_features.py:90 `ImageFeatureCache` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/image_features.py:93 `ImageFeatureCache.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/image_features.py:93 `ImageFeatureCache.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/image_features.py:139 `ImageFeatureCache.validate_gallery` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/features/image_features.py:144 `ImageFeatureCache.validate_detections` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/features/image_features.py:152 `ImageFeatureCache.load_global_features` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/image_features.py:156 `ImageFeatureCache.require` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/whoweave/features/image_features.py:156 `ImageFeatureCache.require` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/image_features.py:171 `build_image_feature_cache` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/features/image_features.py:306 `_LetterboxProcessor` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/features/image_features.py:307 `_LetterboxProcessor.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/image_features.py:307 `_LetterboxProcessor.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/image_features.py:311 `_LetterboxProcessor.__call__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/image_features.py:323 `_prepare_scene` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/whoweave/features/image_features.py:212 `.build.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -766,28 +783,33 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/whoweave/features/image_features.py:227 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/features/pretrained.py | main |  |  |
 | declaration | src/rcr/whoweave/features/pretrained.py:9 `_tokenizer_eos` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/pretrained.py:29 `read_pretrained_constants` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py |  |
+| declaration | src/rcr/whoweave/features/pretrained.py:29 `read_pretrained_constants` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/features/pretrained.py:85 `record_pretrained_constants` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/whoweave/features/pretrained.py:35 `config.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/features/pretrained.py:38 `tokenizer_config.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/features/pretrained.py:40 `tokenizer.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| module | src/rcr/whoweave/features/public_text.py | main |  |  |
+| declaration | src/rcr/whoweave/features/public_text.py:11 `condition_body` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/public_text.py:17 `canonical_condition` | main | tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/public_text.py:24 `canonical_condition.anonymize` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/features/public_text.py:35 `condition_prompt` | main | tests/test_whoweave_pass2.py |  |
 | module | src/rcr/whoweave/features/store.py | main |  |  |
 | declaration | src/rcr/whoweave/features/store.py:16 `gallery_cache_options` | main | tests/test_coarse.py, tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/whoweave/features/store.py:26 `GalleryCache` | main | tests/test_coarse.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/features/store.py:29 `GalleryCache.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/store.py:29 `GalleryCache.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/store.py:63 `GalleryCache.signature` | main | tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/features/store.py:74 `GalleryCache.validate_gallery` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/store.py:78 `GalleryCache.require` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py |  |
-| declaration | src/rcr/whoweave/features/store.py:88 `GalleryCache.slots` | main | tests/test_whoweave.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/features/store.py:78 `GalleryCache.require` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/store.py:88 `GalleryCache.slots` | main | tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/features/store.py:95 `GalleryCache.crop_vectors` | main | tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/store.py:99 `GalleryCache.global_features` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/features/store.py:103 `GalleryCache.geometry` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/features/store.py:103 `GalleryCache.geometry` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/features/store.py:107 `GalleryCache.positions` | main | tests/test_whoweave_config.py |  |
 | artifact reference | src/rcr/whoweave/features/store.py:55 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/features/test_inputs.py | main |  |  |
 | declaration | src/rcr/whoweave/features/test_inputs.py:10 `InferenceConfig` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/features/test_inputs.py:13 `InferenceConfig.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/features/test_inputs.py:18 `test_input_config` | main | tests/test_whoweave.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/features/test_inputs.py:13 `InferenceConfig.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/features/test_inputs.py:18 `test_input_config` | main | tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/features/test_inputs.py:79 `extend_test_features` | main | tests/test_whoweave_pass3.py |  |
 | declaration | src/rcr/whoweave/features/test_inputs.py:108 `verify_test_features` | main | tests/test_whoweave_pass3.py |  |
 | artifact reference | src/rcr/whoweave/features/test_inputs.py:100 `extension.json` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -795,23 +817,6 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/whoweave/features/test_inputs.py:60 `index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/features/test_inputs.py:136 `/index.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/features/test_inputs.py:132 `*.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| module | src/rcr/whoweave/fitted.py | main |  |  |
-| declaration | src/rcr/whoweave/fitted.py:19 `validate_image_moments` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/fitted.py:38 `phase_path` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/fitted.py:47 `phase_config_digest` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/fitted.py:58 `publish_phase` | main | tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/fitted.py:100 `_track_phase` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/fitted.py:144 `load_phase` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py |  |
-| declaration | src/rcr/whoweave/fitted.py:212 `export_coarse_phases` | main | tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/fitted.py:244 `verify_evidence_phases` | main | indirect integration; no direct symbol reference |  |
-| artifact reference | src/rcr/whoweave/fitted.py:44 `f'{phase}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/fitted.py:150 `.json` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/fitted.py:43 `normalization.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/fitted.py:44 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/fitted.py:228 `reference-grounder.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/fitted.py:233 `reference-memberships.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/fitted.py:234 `selection.json` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/fitted.py:235 `folds.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/grounding/__init__.py | main |  |  |
 | module | src/rcr/whoweave/grounding/ablation.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/grounding/ablation.py:10 `WithoutLearnedMatching` | registered ablation or probe | indirect integration; no direct symbol reference |  |
@@ -824,12 +829,12 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | module | src/rcr/whoweave/grounding/model.py | main |  |  |
 | declaration | src/rcr/whoweave/grounding/model.py:16 `geometry_features` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/grounding/model.py:28 `ReferenceSetGrounder` | main | tests/test_naming_contracts.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/grounding/model.py:35 `ReferenceSetGrounder.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/grounding/model.py:63 `ReferenceSetGrounder.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/grounding/model.py:35 `ReferenceSetGrounder.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/grounding/model.py:63 `ReferenceSetGrounder.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/grounding/model.py:96 `ReferenceSetGrounder.learned_matching_score` | main | tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/grounding/model.py:104 `ReferenceSetGrounder.text_geometry_score` | main | tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/grounding/model.py:112 `ReferenceSetGrounder.person_context_score` | main | tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/grounding/model.py:148 `ReferenceSetGrounder.logits` | main | tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/grounding/model.py:148 `ReferenceSetGrounder.logits` | main | tests/test_naming_contracts.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/grounding/model.py:156 `membership_loss` | main | tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/grounding/model.py:201 `decode_member_sets` | main | tests/test_whoweave_consistency.py |  |
 | declaration | src/rcr/whoweave/grounding/model.py:247 `decode_without_count` | main | tests/test_whoweave_pass4.py |  |
@@ -843,19 +848,19 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/grounding/train.py:66 `alignment_supervision` | main | tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/grounding/train.py:88 `annotated_supervision` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/grounding/train.py:100 `annotated_membership` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/grounding/train.py:105 `cache_description_token_states` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py |  |
-| declaration | src/rcr/whoweave/grounding/train.py:144 `cache_description_vectors` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:105 `cache_description_token_states` | main | tests/test_whoweave_protocol.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:144 `cache_description_vectors` | main | tests/test_whoweave_protocol.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/grounding/train.py:164 `collate_grounding_queries` | main | tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/grounding/train.py:208 `fit_grounder` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/grounding/train.py:367 `predict_member_sets` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/grounding/train.py:405 `_report` | main | tests/test_whoweave_pass2.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/whoweave/grounding/train.py:444 `_report.mean` | main | tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:208 `fit_grounder` | main | tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:367 `predict_member_sets` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:405 `_report` | main | tests/test_evaluation_statistics.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:444 `_report.mean` | main | tests/test_whoweave_results.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/grounding/train.py:472 `aligned_subject_mean_f1` | main | tests/test_whoweave_protocol.py |  |
 | declaration | src/rcr/whoweave/grounding/train.py:491 `grounding_folds` | main | tests/test_whoweave_protocol.py |  |
 | declaration | src/rcr/whoweave/grounding/train.py:516 `_grounding_items` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/grounding/train.py:626 `train_grounding` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:626 `train_grounding` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/grounding/train.py:643 `_train_grounding` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/grounding/train.py:716 `_train_grounding.evaluate` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/whoweave/grounding/train.py:716 `_train_grounding.evaluate` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/grounding/train.py:855 `predict_test_grounding` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/whoweave/grounding/train.py:863 `reference-grounder.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/grounding/train.py:867 `reference-memberships-test.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -870,82 +875,78 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/whoweave/grounding/train.py:256 `last.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/grounding/train.py:271 `history.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/grounding/train.py:359 `f'epoch-{epoch + 1}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
-| module | src/rcr/whoweave/public_text.py | main |  |  |
-| declaration | src/rcr/whoweave/public_text.py:9 `condition_body` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/public_text.py:16 `anonymize_condition` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/public_text.py:48 `condition_plan` | main | tests/test_whoweave_pass2.py |  |
 | module | src/rcr/whoweave/rerank/__init__.py | main |  |  |
 | module | src/rcr/whoweave/rerank/evaluate.py | main |  |  |
-| declaration | src/rcr/whoweave/rerank/evaluate.py:47 `score_shortlist` | main | tests/test_whoweave.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
+| declaration | src/rcr/whoweave/rerank/evaluate.py:47 `score_shortlist` | main | tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/evaluate.py:79 `_checkpoints` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/rerank/evaluate.py:87 `_load_model` | main | tests/test_whoweave.py, tests/test_naming_contracts.py |  |
-| declaration | src/rcr/whoweave/rerank/evaluate.py:161 `evaluate_reranker` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/rerank/evaluate.py:357 `aligned_reference` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/rerank/evaluate.py:87 `_load_model` | main | tests/test_naming_contracts.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/rerank/evaluate.py:165 `evaluate_reranker` | main | tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/rerank/evaluate.py:361 `aligned_reference` | main | tests/test_whoweave.py |  |
 | artifact reference | src/rcr/whoweave/rerank/evaluate.py:82 `f'seed-{s}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/evaluate.py:82 `.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/rerank/evaluate.py:350 `manifest.json` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/rerank/evaluate.py:354 `manifest.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/rerank/evidence.py | main |  |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:26 `_load` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:30 `validate_condition_sentence_rows` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:40 `gather_condition_sentences` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:51 `SceneTokenCache` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:65 `SceneTokenCache.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:128 `RerankerEvidence` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:131 `RerankerEvidence.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:211 `RerankerEvidence.load_context` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:232 `RerankerEvidence.context_files` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:239 `RerankerEvidence._pack` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:353 `scoring_run` | main | tests/test_whoweave.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:358 `evaluator_run` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:378 `evaluator_run.local` | main | tests/test_coarse.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py |  |
-| declaration | src/rcr/whoweave/rerank/evidence.py:398 `public_evidence` | main | tests/test_whoweave.py |  |
-| artifact reference | src/rcr/whoweave/rerank/evidence.py:156 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
+| declaration | src/rcr/whoweave/rerank/evidence.py:27 `_load` | main | tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_config.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:31 `validate_condition_sentence_rows` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:41 `gather_condition_sentences` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:52 `SceneTokenCache` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:66 `SceneTokenCache.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:133 `RerankerEvidence` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:136 `RerankerEvidence.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:216 `RerankerEvidence.load_context` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:237 `RerankerEvidence.context_files` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:244 `RerankerEvidence._pack` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:358 `scoring_run` | main | tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:363 `evaluator_run` | main | indirect integration; no direct symbol reference |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:383 `evaluator_run.local` | main | tests/test_coarse.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/whoweave/rerank/evidence.py:403 `public_evidence` | main | tests/test_whoweave.py |  |
+| artifact reference | src/rcr/whoweave/rerank/evidence.py:161 `gallery-geometry.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | module | src/rcr/whoweave/rerank/metrics.py | main |  |  |
-| declaration | src/rcr/whoweave/rerank/metrics.py:17 `listwise_loss` | main | tests/test_whoweave.py, tests/test_whoweave_config.py |  |
-| declaration | src/rcr/whoweave/rerank/metrics.py:38 `_validate` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/metrics.py:118 `per_query_gallery_metrics` | main | tests/test_whoweave.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/rerank/metrics.py:17 `listwise_loss` | main | tests/test_whoweave_config.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/rerank/metrics.py:38 `_validate` | main | tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/metrics.py:118 `per_query_gallery_metrics` | main | tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/rerank/metrics.py:188 `summarize` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/metrics.py:215 `paired_album_bootstrap` | main | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/rerank/model.py | main |  |  |
 | declaration | src/rcr/whoweave/rerank/model.py:26 `reassign_condition_rows` | main | tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:55 `FrozenCosinePairReader` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/model.py:58 `FrozenCosinePairReader.identity` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py, tests/test_review_bundle.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:58 `FrozenCosinePairReader.identity` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_evaluation_statistics.py, tests/test_review_bundle.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:75 `FrozenCosinePairReader.reader_parameters` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:79 `FrozenCosinePairReader.condition_rows` | main | tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:95 `FrozenCosinePairReader.conditions` | main | tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:109 `FrozenCosinePairReader.scene_value` | main | tests/test_whoweave_consistency.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:114 `IdentityBoundPairReader` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/model.py:117 `IdentityBoundPairReader.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:117 `IdentityBoundPairReader.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:128 `IdentityBoundPairReader.reader_parameters` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:132 `IdentityBoundPairReader.conditions` | main | tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:153 `IdentityBoundPairReader.scene_value` | main | tests/test_whoweave_consistency.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:160 `CropConditionContext` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/model.py:165 `CropConditionContext.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:165 `CropConditionContext.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:182 `CropConditionContext.reader_parameters` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/model.py:186 `CropConditionContext.diagnostics` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:186 `CropConditionContext.diagnostics` | main | tests/test_dataset.py, tests/test_whoweave_consistency.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:191 `sentence_slots` | main | tests/test_whoweave_consistency.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:206 `AdaptivePersonSceneInteraction` | main | tests/test_whoweave_consistency.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:209 `AdaptivePersonSceneInteraction.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:209 `AdaptivePersonSceneInteraction.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:228 `AdaptivePersonSceneInteraction._init_selection` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:234 `AdaptivePersonSceneInteraction.candidate_images` | main | tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:238 `AdaptivePersonSceneInteraction.selection` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:238 `AdaptivePersonSceneInteraction.selection` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:252 `AdaptivePersonSceneInteraction.selection.add_position` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/model.py:258 `AdaptivePersonSceneInteraction.context` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:258 `AdaptivePersonSceneInteraction.context` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:285 `AdaptivePersonSceneInteraction.context.attend` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:311 `AdaptivePersonSceneInteraction.mix` | main | tests/test_whoweave_results.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:341 `AdaptivePersonSceneInteraction.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:360 `AdaptivePersonSceneInteraction.diagnostics` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:341 `AdaptivePersonSceneInteraction.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:360 `AdaptivePersonSceneInteraction.diagnostics` | main | tests/test_dataset.py, tests/test_whoweave_consistency.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:368 `PersonEvidencePooling` | main | tests/test_whoweave_pass4.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:371 `PersonEvidencePooling.maximum` | main | tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:378 `PersonEvidencePooling.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:378 `PersonEvidencePooling.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:394 `rho_input_layer` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:417 `ResidualFusion` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/model.py:422 `ResidualFusion.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:435 `ResidualFusion.image_features` | main | tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:441 `ResidualFusion.inputs` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:447 `ResidualFusion.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:422 `ResidualFusion.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:435 `ResidualFusion.image_features` | main | tests/test_dataset.py, tests/test_whoweave_consistency.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:441 `ResidualFusion.inputs` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_evaluation_statistics.py, tests/test_whoweave.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:447 `ResidualFusion.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:456 `IdentityBoundReranker` | main | tests/test_whoweave_consistency.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:459 `IdentityBoundReranker.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:459 `IdentityBoundReranker.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:468 `IdentityBoundReranker.make_person_encoder` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:477 `IdentityBoundReranker.make_scene_interaction` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:481 `IdentityBoundReranker.make_fusion` | main | indirect integration; no direct symbol reference |  |
@@ -953,10 +954,10 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/rerank/model.py:489 `IdentityBoundReranker.make_person_pooling` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:493 `IdentityBoundReranker.make_normalization_context` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/model.py:497 `IdentityBoundReranker.make_normalization_pair_reader` | main | indirect integration; no direct symbol reference |  |
-| declaration | src/rcr/whoweave/rerank/model.py:502 `IdentityBoundReranker.normalization_probe` | main | tests/test_whoweave_pass2.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:502 `IdentityBoundReranker.normalization_probe` | main | tests/test_whoweave_pass4.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:516 `IdentityBoundReranker.parameter_groups` | main | tests/test_whoweave.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:537 `IdentityBoundReranker.features` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/rerank/model.py:634 `IdentityBoundReranker.forward` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:537 `IdentityBoundReranker.features` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_naming_contracts.py, tests/test_whoweave_protocol.py, tests/test_whoweave_config.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/model.py:634 `IdentityBoundReranker.forward` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/model.py:649 `IdentityBoundReranker.pool_person_features` | main | indirect integration; no direct symbol reference |  |
 | module | src/rcr/whoweave/rerank/probes.py | registered ablation or probe |  |  |
 | declaration | src/rcr/whoweave/rerank/probes.py:21 `component_probe_inputs` | registered ablation or probe | tests/test_evaluation_statistics.py |  |
@@ -987,7 +988,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/rerank/results.py:422 `_compatible` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/results.py:450 `_same_pipeline` | main | indirect integration; no direct symbol reference |  |
 | declaration | src/rcr/whoweave/rerank/results.py:459 `aggregate_results` | main | tests/test_whoweave_results.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_evaluation_statistics.py |  |
-| declaration | src/rcr/whoweave/rerank/results.py:638 `_format` | main | tests/test_whoweave.py, tests/test_naming_contracts.py |  |
+| declaration | src/rcr/whoweave/rerank/results.py:638 `_format` | main | tests/test_naming_contracts.py, tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/rerank/results.py:642 `_write_summary` | main | indirect integration; no direct symbol reference |  |
 | artifact reference | src/rcr/whoweave/rerank/results.py:178 `f'{prefix}metrics.json'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/results.py:181 `f'{prefix}per-query.npz'` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -1005,13 +1006,13 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | declaration | src/rcr/whoweave/rerank/train.py:55 `_device` | main | tests/test_whoweave.py |  |
 | declaration | src/rcr/whoweave/rerank/train.py:63 `reranker_config_digest` | main | tests/test_naming_contracts.py |  |
 | declaration | src/rcr/whoweave/rerank/train.py:70 `StreamingMoments` | main | tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/rerank/train.py:73 `StreamingMoments.__init__` | main | tests/test_coarse.py, tests/test_whoweave.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave_pass2.py |  |
-| declaration | src/rcr/whoweave/rerank/train.py:77 `StreamingMoments.update` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/rerank/train.py:95 `StreamingMoments.finish` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_tracking.py, tests/test_whoweave_pass2.py, tests/test_review_bundle.py |  |
-| declaration | src/rcr/whoweave/rerank/train.py:114 `fit_normalization_moments` | main | tests/test_whoweave.py, tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
-| declaration | src/rcr/whoweave/rerank/train.py:161 `fit_reranker` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass2.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py |  |
+| declaration | src/rcr/whoweave/rerank/train.py:73 `StreamingMoments.__init__` | main | tests/test_coarse.py, tests/test_naming_contracts.py, tests/test_tracking.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/train.py:77 `StreamingMoments.update` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_whoweave_protocol.py, tests/test_tracking.py, tests/test_whoweave_consistency.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/train.py:95 `StreamingMoments.finish` | main | tests/test_coarse.py, tests/test_dataset.py, tests/test_tracking.py, tests/test_review_bundle.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/train.py:114 `fit_normalization_moments` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave.py, tests/test_whoweave_pass2.py |  |
+| declaration | src/rcr/whoweave/rerank/train.py:161 `fit_reranker` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py, tests/test_whoweave_pass4.py, tests/test_whoweave_pass2.py |  |
 | declaration | src/rcr/whoweave/rerank/train.py:379 `fit_normalization_phase` | main | tests/test_whoweave_protocol.py, tests/test_whoweave_pass3.py |  |
-| declaration | src/rcr/whoweave/rerank/train.py:418 `train_reranker` | main | tests/test_whoweave.py, tests/test_whoweave_pass3.py |  |
+| declaration | src/rcr/whoweave/rerank/train.py:418 `train_reranker` | main | tests/test_whoweave_pass3.py, tests/test_whoweave.py |  |
 | artifact reference | src/rcr/whoweave/rerank/train.py:219 `f'epoch-{first}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/train.py:462 `config.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/train.py:487 `f'seed-{seed}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
@@ -1021,7 +1022,7 @@ tooling. `ablation all` never means the priority subset or a TEST run.
 | artifact reference | src/rcr/whoweave/rerank/train.py:234 `history.json` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/train.py:407 `f'candidate-bank-seed-{pipeline_seed(cfg)}-train.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/train.py:490 `epoch-*.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
-| artifact reference | src/rcr/whoweave/rerank/train.py:226 `f'epoch-{best['epoch']}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
+| artifact reference | src/rcr/whoweave/rerank/train.py:226 `f"epoch-{best['epoch']}.pt"` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/train.py:363 `f'epoch-{epoch + 1}.pt'` | main | producer/consumer at anchor | input or output; includes temporary files |
 | artifact reference | src/rcr/whoweave/rerank/train.py:407 `-train.pt` | main | producer/consumer at anchor | input or output; includes temporary files |
 | config science | schema | main | strict resolver + integration |  |

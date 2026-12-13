@@ -375,7 +375,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         record = pipeline_lock(bound)
         assert record["seed"] == seed
         from rcr.whoweave.evidence.condition_sentences import training_sentence_digest
-        from rcr.whoweave.fitted import load_phase
+        from rcr.whoweave.evidence.fitted import load_phase
 
         phase = load_phase(bound, "scene-basis")
         assert phase["details"]["train_sentence_digest"] == training_sentence_digest(
@@ -493,7 +493,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     summary = json.loads((tmp_path / "official/published/summary.json").read_text())
     assert any(row["row_type"] == "paired_seed_delta" for row in summary["rows"])
     # Every fitted phase must remain present and byte-identical during inference.
-    from rcr.whoweave.fitted import phase_path
+    from rcr.whoweave.evidence.fitted import phase_path
 
     bound = seed_config(cfg, 0)
     for phase in (

@@ -12,7 +12,7 @@ from rcr.common.protocol import pipeline_seeds, seed_config
 from rcr.common.provenance import source_digest
 from rcr.common.runtime import resolve_device
 from rcr.whoweave.ablation import load_reranker_evidence
-from rcr.whoweave.fitted import phase_path
+from rcr.whoweave.evidence.fitted import phase_path
 from rcr.whoweave.grounding.oracle import oracle_membership_probe
 from rcr.whoweave.rerank.evaluate import _load_model
 from rcr.whoweave.rerank.probes import (

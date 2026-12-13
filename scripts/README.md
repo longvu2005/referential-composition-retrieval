@@ -48,7 +48,7 @@ ALLOW_TEST=1 bash scripts/whoweave.bash test
 The driver separates TRAIN/VAL ablations, locking and final TEST. `train` prepares shared frozen caches, then
 completes each independent pipeline in `pipeline.seeds: [0,7,21]`. Grounding,
 coarse, scene basis and reranker all use the same seed and separate directories
-under `runs/official/whoweave-sentence-v1/seed-<s>/`. `val` evaluates selected models. Gated `test`
+under `runs/official/whoweave-shared-anonymized-v1/seed-<s>/`. `val` evaluates selected models. Gated `test`
 verifies the all-seed/all-method manifest, extracts public TEST features,
 predicts membership, builds label-free evidence and evaluates all locked methods. All 15 reranker arms use the same
 20-epoch selection protocol and share the main frozen evidence.
@@ -60,8 +60,8 @@ Grounding controls require separate upstream chains.
 environment lock must be populated before official execution. See the
 [run guide](../docs/whoweave_runs.md) for resume and evidence reuse.
 
-Immutable results are published to `results/official/whoweave-sentence-v1/<split>/seed-<s>/` and
-`results/official/whoweave-sentence-v1/ablations/<name>/<split>/seed-<s>/`. Reports contain all three
+Immutable results are published to `results/official/whoweave-shared-anonymized-v1/<split>/seed-<s>/` and
+`results/official/whoweave-shared-anonymized-v1/ablations/<name>/<split>/seed-<s>/`. Reports contain all three
 independent pipelines, Mean ± sample Std (ddof=1), selected checkpoint hashes,
 full selection tables and paired per-seed ablation deltas.
 

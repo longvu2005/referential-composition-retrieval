@@ -11,6 +11,8 @@ from torch import Tensor, nn
 
 from rcr.common.runtime import numerical_runtime
 from rcr.common.torch_io import save_torch
+from rcr.whoweave import PUBLIC_TEXT_POLICY
+from rcr.whoweave.features.public_text import CAPTION_WRAPPER
 
 SIGLIP_MODEL = "google/siglip2-base-patch16-256"
 SIGLIP_REVISION = "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
@@ -25,6 +27,12 @@ NATIVE_TEXT_POLICY = {
     "pooling": "pooler_output per block, sum weighted by length incl. EOS, L2",
     "dtype": "float32",
     "empty_text": "zero vector",
+}
+
+CAPTION_TEXT_POLICY = {
+    **NATIVE_TEXT_POLICY,
+    "text_policy": PUBLIC_TEXT_POLICY,
+    "wrapper": CAPTION_WRAPPER,
 }
 
 
@@ -121,11 +129,13 @@ class PooledTextCache:
         if (self.root / ".building").exists() or not path.is_file():
             raise ValueError("missing or incomplete native text cache; run --part text")
         index = torch.load(path, map_location="cpu", weights_only=True)
-        if index.get("policy") != NATIVE_TEXT_POLICY or index["vectors"].shape != (
+        if index.get("policy") != CAPTION_TEXT_POLICY or index["vectors"].shape != (
             len(index["texts"]),
             768,
         ):
-            raise ValueError("native text cache layout differs; use a new directory")
+            raise ValueError(
+                "caption text policy or cache layout differs; use a new directory"
+            )
         self.cache_id = index["cache_id"]
         self.runtime = index.get("runtime")
         self.texts = index["texts"]
@@ -134,7 +144,7 @@ class PooledTextCache:
         from rcr.common.torch_io import tensor_digest
 
         self.signature = {
-            "policy": NATIVE_TEXT_POLICY,
+            "policy": CAPTION_TEXT_POLICY,
             "cache_id": self.cache_id,
             "content_sha256": tensor_digest(
                 {"texts": self.texts, "vectors": self.vectors}
@@ -153,7 +163,7 @@ class PooledTextCache:
         cache.texts = list(texts)
         cache.vectors = vectors.float()
         cache.rows = {text: i for i, text in enumerate(cache.texts)}
-        cache.signature = {"policy": NATIVE_TEXT_POLICY, "cache_id": cache_id}
+        cache.signature = {"policy": CAPTION_TEXT_POLICY, "cache_id": cache_id}
         return cache
 
     def __contains__(self, text):
@@ -201,7 +211,7 @@ def build_pooled_text_cache(
     vectors = encode_native_text(pending, device, batch_size=batch_size)
     save_torch(
         {
-            "policy": NATIVE_TEXT_POLICY,
+            "policy": CAPTION_TEXT_POLICY,
             "cache_id": cache_id or uuid4().hex,
             "runtime": current,
             "texts": [*old_texts, *pending],

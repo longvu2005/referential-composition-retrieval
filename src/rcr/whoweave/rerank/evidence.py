@@ -13,6 +13,7 @@ from torch import Tensor
 
 from rcr.common.io import sha256_file
 from rcr.common.protocol import active_seeds
+from rcr.whoweave import PUBLIC_TEXT_POLICY
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.evidence import (
     load_candidate_bank_split,
@@ -66,6 +67,10 @@ class SceneTokenCache:
         self, path, geometry_path, det_image, grid, device, dtype=torch.float16
     ):
         stored = load_evidence_artifact(path)
+        if stored.get("text_policy") != PUBLIC_TEXT_POLICY:
+            raise ValueError(
+                "scene tokens: incompatible text policy; reproject with new U"
+            )
         self.seed = stored.get("seed")
         z16, self.image_to_row, self.basis = (
             stored["coordinates"],
@@ -129,7 +134,7 @@ class RerankerEvidence:
     """Frozen inputs and packed Top-K evidence per coarse seed and split."""
 
     def __init__(self, cfg: dict, splits, device: str):
-        from rcr.whoweave.fitted import verify_evidence_phases
+        from rcr.whoweave.evidence.fitted import verify_evidence_phases
 
         splits = validate_splits(cfg, splits)
         phases = verify_evidence_phases(cfg)

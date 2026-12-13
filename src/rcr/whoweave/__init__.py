@@ -1,12 +1,14 @@
 """WhoWeave retrieval with reference grounding and direct APSI reranking."""
 
 SCORER_ARCHITECTURE = "whoweave-shared-sentence-direct-1"
+PUBLIC_TEXT_POLICY = "whoweave-shared-anonymized-v1"
 IMAGE_FEATURE_NAMES = ("z_caption", "log1p(n)")
 
 
 def bank_schema():
     """Only candidate banks carry this version. Geometry and patch caches are shared."""
     return {
+        "text_policy": PUBLIC_TEXT_POLICY,
         "format": "whoweave-candidate-bank-2",
         "image_feature_names": list(IMAGE_FEATURE_NAMES),
         "image_feature_dim": len(IMAGE_FEATURE_NAMES),
@@ -36,10 +38,14 @@ def scorer_schema(cfg):
 
 
 def sentence_schema(cfg):
+    from rcr.whoweave.features.public_text import CONDITION_WRAPPER
+
     return {
+        "text_policy": PUBLIC_TEXT_POLICY,
+        "wrapper": CONDITION_WRAPPER,
         "format": "whoweave-shared-sentence-1",
         "encoder": cfg["text_encoder"],
         "length": cfg["evidence"]["condition_sentences"]["token_length"],
-        "preprocessing": "public-change-anonymized-photo-where-eos-zero-pad-v1",
+        "preprocessing": "eos-zero-pad-v1",
         "readout": "unmasked-last-position-head-l2-fp16",
     }

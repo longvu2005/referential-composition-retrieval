@@ -18,6 +18,7 @@ from rcr.evaluation.evaluate import (
 )
 from rcr.evaluation.provenance import retrieval_metadata
 from rcr.evaluation.runner import save_evaluation
+from rcr.whoweave import PUBLIC_TEXT_POLICY
 from rcr.whoweave.coarse.contracts import SCORING_KEYS
 from rcr.whoweave.coarse.model import CoarseRetrievalModel
 from rcr.whoweave.coarse.ranking import retrieve_rankings
@@ -39,6 +40,7 @@ def _write_selection(cfg, output, checkpoint_path, data, scoring):
     selected["coarse"]["checkpoint"] = str(checkpoint_path)
     selected["selected_checkpoint_sha256"] = sha256_file(checkpoint_path)
     selected["selected_validation_sha256"] = split_fingerprint(data, "val")
+    selected["selected_text_policy"] = PUBLIC_TEXT_POLICY
     selected["selected_retrieval"] = {key: scoring[key] for key in SCORING_KEYS}
     save_config(output / "selected.yaml", selected)
     return selected
@@ -192,11 +194,13 @@ def ensure_selection(
     selection = output / "selected.yaml"
     if path.is_file() and sha256_file(path) != best["sha256"]:
         raise ValueError("best.pt differs from the completed training run")
-    if (
-        selection.is_file()
-        and load_config(selection).get("selected_checkpoint_sha256") != best["sha256"]
-    ):
-        raise ValueError("selected.yaml differs from the completed training run")
+    if selection.is_file():
+        selected = load_config(selection)
+        if (
+            selected.get("selected_checkpoint_sha256") != best["sha256"]
+            or selected.get("selected_text_policy") != PUBLIC_TEXT_POLICY
+        ):
+            raise ValueError("selected.yaml differs from the completed training run")
     results = output / "selected" / "val"
     if not all(
         member.is_file()

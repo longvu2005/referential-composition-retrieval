@@ -3543,3 +3543,79 @@ Trên checkpoint O-S seed 0 đã chọn, hai view của mỗi query giống nhau
 - Phạm vi kiểm tra là VAL seed 0 trên upstream lịch sử, CI chỉ có điều kiện trên run hiện tại. Seed 7 và xác nhận sau cleanup của A vẫn thiếu. Tất cả đã hoàn tất, GPU7 không còn tiến trình tính toán của nhánh B. Không mở TEST.
 
 **Bàn giao.** Nhánh `research/b-minimal-c3d6979`, triển khai ba phép thử `2533794`, phép đo attention `0bd3971`. Đã qua Ruff check, format và 756 CPU tests, 3 skip do thiếu transformers hoặc CUDA opt-in. Kết quả mới ở `/Volumes/T9/rcr-b-minimal-c3d6979/runs/whoweave-minimal-ablation-b1/review/`, gồm REPORT.md, all-28.csv, panel/registry.json, attention.json, storage.json, review.patch và resume.json. 28 dòng gồm 27 lần train và một replay tham chiếu, không tính benchmark inference là arm huấn luyện.
+
+## 2026-12-14 · WhoWeave · Kiểm tra văn bản công khai và export seed 0
+
+Policy `whoweave-public-references-v1` giữ ID, thứ tự và mọi lần nhắc Subject.
+Caption dùng `a photo of`, condition dùng `a photo where`. Cả hai đọc cùng thân
+câu. Mọi member dùng chung một vector condition. Các số O-S trước đây thuộc
+policy cũ. Chưa có so sánh chất lượng có đối chứng giữa hai cách viết.
+
+- Kiểm tra đầu vào công khai trên 4.893 query TRAIN và 1.799 query VAL.
+  Cả 5.947 và 2.164 lượt nhắc tương ứng đều khớp ID và thứ tự gốc.
+  Parser T_sel đọc đủ số mô tả. Phần này chỉ kiểm tra văn bản.
+- GPU7, RTX 4060, lấy mẫu không hoàn lại bằng `random.Random(0).sample`
+  từ danh sách ID VAL theo thứ tự split. Cả 64 query có caption FP32
+  và shared sentence FP16 hữu hạn, mỗi nhánh [64,768]. SigLIP2 dùng revision
+  `3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab`.
+- Chẩn đoán S_init với membership và projection identity seed 0 lịch sử,
+  epoch 10. Đã đối chiếu SHA, cache ảnh, trọng số và cấu hình encoder.
+  Gallery 5.684 ảnh, mỗi hàng đủ 5.683 ảnh khác nhau sau loại self.
+  CandidateRecall@500 trung bình **96,987%**. Có 61/64 hàng giữ toàn bộ
+  positives. Hai lần chạy cùng policy cho cùng digest thứ hạng.
+- Chưa chọn lại epoch coarse trên VAL, chưa refit U hay moments và chưa
+  train reranker. Chưa có Full/Macro mới hoặc bằng chứng về role binding.
+  Không mở TEST. Không xuất checkpoint production từ trọng số lịch sử.
+
+Checkout gốc `e07e46b366048fa6317686d68576aa9bcdf300f6`. Source digest
+`6de618a490cffc0ee39a092a341fe81209e4320db6cb14d5e4b9c7b7552d8ec2`.
+Chi tiết theo query và hashes nằm trong `/Volumes/T9/whoweave-subject-policy-b2/seed0.json`.
+Bản chạy nằm trên GPU7 trong `/workspace/ww-public-refs-b2-final/smoke-seed0-qjjz8fdk/`.
+
+## 2026-12-14 · WhoWeave · VAL seed 0 · Giữ nguyên Subject trong câu điều kiện
+
+Hoàn tất 4.893 truy vấn TRAIN và 1.799 truy vấn VAL, 80 cụm album, gallery 5.684 ảnh. Không mở TEST. Policy `whoweave-public-references-v1` dùng chung nội dung với hai wrapper `a photo of` và `a photo where`. Một câu điều kiện dùng cho mọi member. Reranker dùng direct rho với caption z và log1p(n).
+
+Giữ nguyên membership full và OOF seed 0 đã xác minh. Dùng lại các projection identity lịch sử, xây lại cache caption và xét lại cả ba epoch trên VAL. CandidateRecall@500 theo epoch 3, 7, 10 lần lượt là 97.512, 97.518, 97.584. Chọn epoch 10. Tất cả Top-500 VAL đều thay đổi, trung bình giữ 413,12 ảnh. Đã đối chiếu chính xác 432 hàng patch FP16, bổ sung 16 ảnh thiếu và chiếu lại scene. U rank 128 và moments fit trên TRAIN. Reranker train từ đầu 20 epoch với 1.020 bước.
+
+| Mốc | Full | Macro | IND | GROUP | DUAL | REL | ID-R@1 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| S_init | 58.826 | 49.590 | 63.837 | 50.645 | 40.979 | 42.901 | 69.094 |
+| Epoch 5 | 68.628 | 62.067 | 72.214 | 61.791 | 57.809 | 56.455 | 84.658 |
+| Epoch 10 | 70.091 | 64.216 | 73.289 | 64.625 | 59.606 | 59.344 | 86.492 |
+| Epoch 15 (chọn) | 70.089 | 64.222 | 73.286 | 64.544 | 59.869 | 59.191 | 86.103 |
+| Epoch 20 | 70.071 | 63.869 | 73.450 | 64.541 | 59.332 | 58.151 | 85.714 |
+
+Lệnh evaluate-reranker độc lập xác nhận các số chưa làm tròn của checkpoint được chọn. Chênh lệch tính bằng điểm phần trăm. CI 95% ghép cặp theo cụm album, 8.000 lượt, seed 94, tính lại Macro từng lượt. CI có điều kiện trên hai run sẵn có, chưa đo biến thiên do seed train.
+
+| Chỉ số | O-S own-U cũ | Mới | Mới − cũ [CI] | Mới − S_init mới [CI] |
+|---|---:|---:|---:|---:|
+| full | 71.082 | 70.089 | -0.992 [-1.855, -0.098] | +11.263 [+9.898, +13.853] |
+| macro | 65.044 | 64.222 | -0.821 [-2.502, +1.392] | +14.632 [+12.375, +21.535] |
+| INDIVIDUAL | 74.405 | 73.286 | -1.119 [-1.922, -0.371] | +9.450 [+7.993, +11.779] |
+| GROUP | 62.005 | 64.544 | +2.540 [-2.091, +6.984] | +13.899 [+8.911, +21.058] |
+| DUAL | 61.989 | 59.869 | -2.120 [-3.956, +1.926] | +18.890 [+14.322, +32.770] |
+| RELATIONAL | 61.775 | 59.191 | -2.585 [-6.969, +1.103] | +16.290 [+11.448, +26.706] |
+| candidate_recall | 98.132 | 97.584 | -0.548 [-1.320, -0.099] | — |
+| id_r1 | 86.604 | 86.103 | -0.500 [-1.974, +0.698] | — |
+
+So sánh lịch sử chỉ mang tính mô tả. Membership, projection, khởi tạo và thứ tự batch đã đối chiếu. Cả caption, thứ hạng, đầu vào reranker và U thay đổi. Không quy toàn bộ delta cho một nhánh. Không suy ra khả năng gán vai trò từ thay đổi AP sau hoán chuyển.
+
+- full_r1 = 67.982%
+- full_r5 = 87.771%
+- full_r10 = 91.662%
+- id_r1 = 86.103%
+- id_r5 = 96.165%
+- id_r10 = 97.721%
+- id_map = 33.989%
+- id_filtered_full_map = 78.955%
+- candidate_recall = 97.584%
+- candidate_success_at_k = 99.055%
+- Δ Full AP gốc trừ hoán chuyển condition trong cùng ảnh = +2.877 [+2.156, +4.035].
+- Δ Full AP gốc trừ đổi nhãn membership hai singleton = +0.000 [+0.000, +0.000]. Có 305 truy vấn đủ điều kiện.
+
+AP không đổi ở cả 305 truy vấn sau khi hoán đổi hai identity giữa hai Subject, gồm 144 DUAL và 161 REL. Trên 149 truy vấn DUAL, xáo trộn evidence điều kiện giữa các detection làm giảm AP trung bình +3.666 [+1.787, +7.781] điểm. Hai phép đo này chưa chứng minh mô hình gán đúng mệnh đề cho từng Subject.
+
+GPU7 RTX 4060. Tổng thời gian vòng train 255.7 giây, peak 4163 MiB. Log kappa phát cảnh báo chuyển tensor sang scalar. Các gradient trung bình từng epoch đều hữu hạn. Lệnh train ban đầu dừng khi ghi khóa sau epoch 20 do thiếu bản ghi ngân sách upstream. Đã kiểm tra 17 file gốc theo SHA trong khóa lịch sử, đối chiếu projections và chạy thành công bước ghi khóa seed riêng. Không dùng các file lịch sử để resume dưới policy mới.
+
+Checkout `e07e46b366048fa6317686d68576aa9bcdf300f6`, source digest `6de618a490cffc0ee39a092a341fe81209e4320db6cb14d5e4b9c7b7552d8ec2`. SHA checkpoint `dbacb2e9905c19ef50482d5bf5a5b2b13f98a47cda9ea16fa956988e73acf51c`. Dữ liệu chi tiết nằm tại `/Volumes/T9/whoweave-subject-policy-b2/val-seed0/`, run GPU7 tại `/workspace/ww-refs-val-s0-b2/`.

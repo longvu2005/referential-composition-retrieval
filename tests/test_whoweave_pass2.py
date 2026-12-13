@@ -20,8 +20,8 @@ from rcr.whoweave.ablation import (
 )
 from rcr.whoweave.coarse.conditions import caption_prompt
 from rcr.whoweave.evidence.condition_sentences import tokenize
+from rcr.whoweave.features.public_text import canonical_condition, condition_prompt
 from rcr.whoweave.grounding.train import _report, alignment_supervision
-from rcr.whoweave.public_text import condition_plan
 from rcr.whoweave.rerank.evaluate import score_shortlist
 from rcr.whoweave.rerank.train import (
     StreamingMoments,
@@ -62,15 +62,80 @@ def query(text, ids=(1, 2)):
     return {"subjects": [{"subject_id": s} for s in ids], "final_change": text}
 
 
+@pytest.mark.parametrize(
+    "change,body",
+    [
+        (
+            "Subject 1 is wearing red and Subject 2 is holding a bag.",
+            "a person is wearing red and another person is holding a bag",
+        ),
+        ("Subject 1 is looking at Subject 2.", "a person is looking at another person"),
+        (
+            "the members of Subject 1 are sitting together.",
+            "a group of people are sitting together",
+        ),
+        (
+            "Subject 2 is standing while Subject 1 is looking at Subject 2.",
+            "another person is standing while a person is looking at another person",
+        ),
+        (
+            "  SUBJECT 2’s bag ISN’T  behind\n"
+            "the members of Subject 1; neither is red !?;.",
+            "another person's bag isn't behind a group of people; neither is red",
+        ),
+        (
+            "Only two members of Subject 1 are not facing Subject 2.",
+            "only two members of a person are not facing another person",
+        ),
+        (
+            "a sign says Then retrieve target images where snow falls.",
+            "a sign says then retrieve target images where snow falls",
+        ),
+    ],
+)
+def test_same_public_body_before_distinct_wrappers(change, body):
+    row = query("  Then  retrieve TARGET images where " + change)
+    assert canonical_condition(row) == body
+    assert caption_prompt(row) == f"a photo of {body}"
+    assert condition_prompt(row) == f"a photo where {body}"
+
+
 @pytest.mark.parametrize("members", [[], [0], [0, 1, 2]])
 def test_group_public_meaning_does_not_read_predicted_count(members):
-    q = query(
-        "Then retrieve target images where the members of Subject 1 are sitting", (1,)
+    q = query("The members of Subject 37 are sitting with Subject 8.", (8, 37))
+    annotated = dict(
+        q,
+        members=members,
+        detection_count=len(members),
+        case_type="IND",
+        gt=members,
+        subjects=[dict(s, identity_ids=members) for s in reversed(q["subjects"])],
     )
-    plan = condition_plan({**q, "members": members})
-    assert "a group of people are sitting" in plan["text"]
-    assert "a group of people are sitting" in caption_prompt(q["final_change"])
-    assert plan == condition_plan(q)
+    assert (
+        canonical_condition(annotated)
+        == "a group of people are sitting with another person"
+    )
+    assert condition_prompt(annotated) == condition_prompt(q)
+    assert caption_prompt(annotated) == caption_prompt(q)
+
+
+@pytest.mark.parametrize("prompt", [caption_prompt, condition_prompt])
+def test_validate_public_ids_before_either_export(prompt):
+    with pytest.raises(ValueError, match="unknown Subject 3"):
+        prompt(query("Subject 2 and the members of Subject 3 are waiting"))
+    for ids in [(), (1, 1), (1, 2, 3)]:
+        with pytest.raises(ValueError, match="distinct"):
+            prompt(query("a landscape", ids))
+
+
+def test_empty_or_implicit_subject_is_never_invented():
+    for text in ["", "   ", "Then retrieve target images where", "  ...;!?"]:
+        row = query(text, (7,))
+        assert canonical_condition(row) == ""
+        assert condition_prompt(row) is None
+        assert caption_prompt(row) == "a photo of"
+    assert condition_prompt(query("It is raining.")) == "a photo where it is raining"
+    assert caption_prompt(query("A pair is sitting.")) == "a photo of a pair is sitting"
 
 
 @pytest.mark.parametrize(
@@ -82,9 +147,9 @@ def test_group_public_meaning_does_not_read_predicted_count(members):
     ],
 )
 def test_sentence_uses_only_public_text(text):
-    item = condition_plan(query(text))
-    ids, valid = tokenize([item["text"]], Words(), 32, 1)
-    expected = Words()([item["text"]])["input_ids"][0]
+    item = condition_prompt(query(text))
+    ids, valid = tokenize([item], Words(), 32, 1)
+    expected = Words()([item])["input_ids"][0]
     assert valid == [True] and ids[0, : len(expected) + 1].tolist() == expected + [1]
     assert FrozenTower().eval()(ids).shape == (1, 8)
 
@@ -98,12 +163,10 @@ def test_sentence_uses_only_public_text(text):
         ("a landscape is visible", 32, False),
     ],
 )
-def test_after_tokenization_incomplete_role_falls_back_to_sentence(
-    text, length, partial
-):
-    item = condition_plan(query(text))
-    ids, valid = tokenize([item["text"]], Words(), length, 1)
-    tokens = Words()([item["text"]])["input_ids"][0][: length - 1]
+def test_sentence_tokenization_keeps_prefix_and_reserves_eos(text, length, partial):
+    item = condition_prompt(query(text))
+    ids, valid = tokenize([item], Words(), length, 1)
+    tokens = Words()([item])["input_ids"][0][: length - 1]
     assert valid == [True]
     assert ids[0].tolist() == tokens + [1] + [0] * (length - len(tokens) - 1)
     if partial:
@@ -112,12 +175,12 @@ def test_after_tokenization_incomplete_role_falls_back_to_sentence(
 
 def test_missing_mapping_empty_text_and_single_subject():
     with pytest.raises(ValueError, match="unknown Subject"):
-        condition_plan(query("Subject 3 is here"))
+        condition_prompt(query("Subject 3 is here"))
     with pytest.raises(ValueError, match="distinct"):
-        condition_plan(query("Subject 1 is here", (1, 1)))
-    assert condition_plan(query("  ", (1,))) is None
-    item = condition_plan(query("Subject 1 is here", (1,)))
-    ids, valid = tokenize([item["text"]], Words(), 32, 1)
+        condition_prompt(query("Subject 1 is here", (1, 1)))
+    assert condition_prompt(query("  ", (1,))) is None
+    item = condition_prompt(query("Subject 1 is here", (1,)))
+    ids, valid = tokenize([item], Words(), 32, 1)
     assert valid == [True] and ids.shape == (1, 32)
 
 
@@ -129,7 +192,10 @@ def test_direct_sentence_export_without_fit(monkeypatch):
     monkeypatch.setattr(
         stage, "load_condition_text_encoder", lambda *_: (Words(), tower)
     )
-    texts = ["a group of people", "a person"]
+    texts = [
+        condition_prompt(query(t))
+        for t in ["the members of Subject 1 are sitting", "Subject 2 is walking"]
+    ]
     actual, valid = stage.encode_sentences(cfg, texts, 1, "cpu")
     ids, _ = tokenize(texts, Words(), cfg["architecture"]["token_length"], 1)
     assert valid == [True, True] and torch.equal(actual, tower(ids).half())

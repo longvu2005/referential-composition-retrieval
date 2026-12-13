@@ -9,7 +9,8 @@ The fixed-upstream seed-0 ablation does not measure the new selection pipeline.
 | Contract | Previous | Current |
 |---|---|---|
 | Scientific schema | whoweave-config-4 | whoweave-config-5 |
-| Coarse checkpoint / score schema | 5 / 12 | 6 / 13 |
+| Coarse checkpoint / score schema | 5 / 12 | 6 / 14 |
+| Public condition policy | branch-specific replacements | whoweave-shared-anonymized-v1, shared retrieval wording |
 | Candidate bank | four components and additive score | whoweave-candidate-bank-2, [z_caption, log1p(n)] |
 | Condition | multiple views | whoweave-shared-sentence-1 [Q,768] FP16 and a seed-bound index |
 | Scorer | additive | whoweave-shared-sentence-direct-1, strict 18-column rho input |
@@ -32,7 +33,7 @@ previous checkpoint/phase/evidence format is rejected, not adapted into main.
 |---|---|
 | Grounding padding/empty fixes from pass 1 | All full + OOF grounder fits, selected epoch, memberships; entire downstream chain |
 | Remove reference–candidate assignment and select by recall | Coarse epoch evaluations, selected checkpoint/config/table, candidate banks; sentences, basis, moments, reranker, locks and results |
-| Public plurality and shared sentence readout | Caption text entries if normalized text changes; all condition sentences, joint basis, patches projected on new basis, moments, reranker, locks/results |
+| Shared Subject anonymization | All captions, coarse VAL selection, rankings and banks, all condition sentences, TRAIN basis, scene projections, moments, reranker, locks and results |
 | Full-TRAIN FP64 normalization | Per-arm normalization and reranker fits/checkpoints/selection/locks/results; no identity or grounding refit solely for this change |
 | New versions/source digest | All learned/fitted/evidence run artifacts must be newly produced; no manual hash migration |
 | Frozen cache reuse | Only when encoder SHA/revision, preprocessing, image/detection IDs, offsets, slot order, masks, coverage and consumed bytes are proven compatible; otherwise rebuild |
@@ -64,7 +65,7 @@ detector or retuning in this pass.
 | Scene basis and normalization | fitted statistics | TRAIN bank of same seed; joint patch/crop/text; full-TRAIN moments | historical values are incompatible with protocol v2 |
 | SigLIP exp(logit_scale), EOS | pretrained constants | read from pinned local safetensors/config and SHA-bound | not fitted or hand-tuned coefficients |
 | Detection/crop/image frozen caches | frozen input cache | formats and source signatures in feature_contracts.md; layout/consumed-byte checks required | original per-file construction run unknown unless its manifest proves it |
-| Caption pooled-text cache | frozen input cache | current canonical text keys and pinned native-text policy | old BHC prompt rows are unused; rebuild changed/missing caption keys |
+| Caption pooled-text cache | frozen input cache | shared anonymization and pinned native pooling | encode all prompts in a new directory |
 | Condition sentences, candidate banks, scene tokens | seed-dependent derived cache | rebuild from new same-seed chain, evidence format 4 | old cache bytes cannot be relabeled |
 | Device, paths, threads, W&B | runtime | separate resolved runtime manifest; W&B disabled by default | numerical changes still bound; no online opt-in implied |
 

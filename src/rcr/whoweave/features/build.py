@@ -12,6 +12,7 @@ from rcr.common.runtime import resolve_device, seed_feature_extraction
 from rcr.whoweave.coarse.conditions import query_prompts
 from rcr.whoweave.features.crops import build_crop_cache
 from rcr.whoweave.features.encoders import (
+    CAPTION_TEXT_POLICY,
     build_pooled_text_cache,
     check_encoder_config,
 )
@@ -139,7 +140,8 @@ def build_feature_caches(cfg: dict, *, part: str = "all") -> None:
         ("text", native_root),
     ):
         if part in ("all", name):
-            record_artifact(root / "index.pt", provenance)
+            metadata = {"caption_policy": CAPTION_TEXT_POLICY} if name == "text" else {}
+            record_artifact(root / "index.pt", {**provenance, **metadata})
 
 
 def prepare_encoders(cfg: dict) -> None:

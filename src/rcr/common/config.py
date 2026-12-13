@@ -188,6 +188,7 @@ def _validate_resolved_keys(cfg):
     allowed = {
         "selected_checkpoint_sha256",
         "selected_validation_sha256",
+        "selected_text_policy",
         "selected_retrieval",
     }
 

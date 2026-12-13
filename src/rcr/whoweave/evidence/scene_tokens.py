@@ -18,6 +18,7 @@ from torch.nn import Module
 
 from rcr.common.geometry import letterbox_geometry
 from rcr.common.protocol import pipeline_seed
+from rcr.whoweave import PUBLIC_TEXT_POLICY
 from rcr.whoweave.evidence import (
     load_crop_vectors,
     load_evidence_artifact,
@@ -219,7 +220,8 @@ def extend_scene_tokens_for_test(
     slot, basis = previous["image_to_row"].clone(), previous["basis"]
     grid = p["native_grid_size"]
     if (
-        previous.get("seed") != pipeline_seed(cfg)
+        previous.get("text_policy") != PUBLIC_TEXT_POLICY
+        or previous.get("seed") != pipeline_seed(cfg)
         or slot.shape != (len(common["image_ids"]),)
         or basis.shape != (768, p["basis_rank"])
         or previous["coordinates"].shape[1:] != (grid * grid, p["basis_rank"])
@@ -282,7 +284,7 @@ def fit_scene_projection(cfg: dict) -> None:
 
     from rcr.common.data import load_rcr_data
     from rcr.common.runtime import resolve_device
-    from rcr.whoweave.fitted import load_phase, phase_path, publish_phase
+    from rcr.whoweave.evidence.fitted import load_phase, phase_path, publish_phase
 
     load_phase(cfg, "identity")
     if phase_path(cfg, "scene-basis").exists():
@@ -381,7 +383,7 @@ def native_scene_units(cfg, data, common, images, device):
 @torch.inference_mode()
 def build_scene_token_cache(cfg, data, splits, device):
     """Apply the frozen TRAIN basis; never fit, including on an empty output root."""
-    from rcr.whoweave.fitted import load_phase
+    from rcr.whoweave.evidence.fitted import load_phase
 
     fitted = load_phase(cfg, "scene-basis")["values"]
     splits = validate_splits(cfg, splits)
@@ -431,6 +433,7 @@ def build_scene_token_cache(cfg, data, splits, device):
             z[start : start + len(chunk)] = (chunk @ basis).half()
     save_evidence_artifact(
         {
+            "text_policy": PUBLIC_TEXT_POLICY,
             "coordinates": z,
             "image_to_row": slot,
             "basis": basis,

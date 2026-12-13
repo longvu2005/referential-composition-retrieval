@@ -132,7 +132,11 @@ def test_cache_build_train_retrieve_evaluate(cached_workflow, tmp_path, monkeypa
     main(["build-features", "--config", str(path), "--part", "text"])
     assert sha256_file(Path(cfg["data"]["pooled_text_cache"]) / "index.pt") == before
     samples = split_inputs(data, "val")
-    assert PooledTextCache(cfg["data"]["pooled_text_cache"]).vectors.shape[1] == 768
+    captions = PooledTextCache(cfg["data"]["pooled_text_cache"])
+    assert captions.vectors.shape[1] == 768
+    assert captions.texts == [
+        "a photo of a person is wearing a red hat while another person is sitting"
+    ]
 
     checkpoint = main(["train-coarse", "--config", str(path)])
     selected = checkpoint.parent / "selected.yaml"
@@ -551,3 +555,31 @@ def test_coarse_rejects_a_different_membership_file(saved_pipeline, tmp_path):
     save_config(path, cfg)
     with pytest.raises(ValueError, match="membership sha256 differs"):
         main(["retrieve-coarse", "--config", str(path), "--split", "val"])
+
+
+def test_old_text_policy_rejected_even_with_matching_shapes(saved_pipeline, tmp_path):
+    from rcr.whoweave.coarse.contracts import (
+        checkpoint_fingerprint,
+        validate_checkpoint_contract,
+    )
+    from rcr.whoweave.features.encoders import PooledTextCache
+
+    cfg, _, path = saved_pipeline
+    checkpoint, _ = load_checkpoint(path)
+    checkpoint["contracts"]["native_text_policy"] = {
+        **checkpoint["contracts"]["native_text_policy"],
+        "text_policy": "obsolete",
+    }
+    checkpoint["fingerprint"] = checkpoint_fingerprint(checkpoint)
+    with pytest.raises(ValueError, match="text policy"):
+        validate_checkpoint_contract(checkpoint)
+    torch.save(checkpoint, tmp_path / "obsolete.pt")
+    with pytest.raises(ValueError, match="text policy"):
+        load_checkpoint(tmp_path / "obsolete.pt")
+    index = torch.load(
+        Path(cfg["data"]["pooled_text_cache"]) / "index.pt", weights_only=True
+    )
+    index["policy"]["text_policy"] = "obsolete"
+    torch.save(index, tmp_path / "index.pt")
+    with pytest.raises(ValueError, match="text policy"):
+        PooledTextCache(tmp_path)

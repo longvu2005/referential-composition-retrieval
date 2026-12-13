@@ -1,12 +1,12 @@
-"""Caption anonymization for initial retrieval; public Subject semantics are shared."""
+"""Initial retrieval uses the shared public body with the native caption wrapper."""
 
-from rcr.whoweave.public_text import anonymize_condition
+from rcr.whoweave.features.public_text import CAPTION_WRAPPER, canonical_condition
 
 
-def caption_prompt(final_change: str) -> str:
-    plan = anonymize_condition(final_change)
-    return plan["text"] if plan is not None else "a photo of"
+def caption_prompt(sample: dict) -> str:
+    body = canonical_condition(sample)
+    return f"{CAPTION_WRAPPER} {body}" if body else CAPTION_WRAPPER
 
 
 def query_prompts(sample: dict) -> list[str]:
-    return [caption_prompt(sample["final_change"])]
+    return [caption_prompt(sample)]

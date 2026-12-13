@@ -31,7 +31,7 @@ The production architecture is `whoweave-reference-grounded-coarse`, checkpoint 
 | `training`, `provenance` | Mode, stage reports, data and cache signatures, source, runtime and the `membership_sha256` of `grounding.predictions_path` |
 | `fingerprint` | Digest of all fields above; any edit is rejected |
 
-Score schema 13 stores the complete `rankings` in stable S_init order,
+Score schema 14 records `score_config.text_policy` and stores the complete `rankings` in stable S_init order,
 `shortlist_indices`, gallery-normalized `z_caption` for the prefix, reference
 membership and grounding statuses. The selected checkpoint maximizes
 CandidateRecall@K on VAL, with earliest epoch breaking ties.
@@ -52,6 +52,12 @@ The canonical configuration schema is `whoweave-config-5`; frozen evidence uses
 `whoweave-reference-memberships-2`, the reranker uses
 `whoweave-direct-reranker-8`, and evaluation uses `whoweave-evaluation-5` (evaluator protocol `rcr-id-full-v2`).
 Readers reject other run formats with “rebuild with the current code”.
-Frozen detection, crop, image feature, pooled text and supervision cache formats
+The caption cache and coarse checkpoint bind `CAPTION_TEXT_POLICY` including
+`text_policy=whoweave-shared-anonymized-v1`. The VAL selection stores
+`selected_text_policy`. The same version is required by the bank, sentence
+tensor/index, TRAIN basis, scene projection, normalization and reranker.
+`T_sel` continues to use the native encoder policy independently.
+
+Frozen detection, crop, image feature and supervision cache formats
 and identity strings are unchanged. In those caches the encoder record retains
 `scene_size`; `image_encoder.input_size` is compared against that exact record.

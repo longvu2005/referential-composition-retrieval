@@ -11,7 +11,7 @@ from rcr.whoweave.coarse.schema import SCORE_SCHEMA_VERSION as SCORE_SCHEMA_VERS
 from rcr.whoweave.coarse.schema import SCORING_KEYS as SCORING_KEYS
 from rcr.whoweave.features import NATIVE_DIM
 from rcr.whoweave.features.crops import CROP_POLICY
-from rcr.whoweave.features.encoders import NATIVE_TEXT_POLICY
+from rcr.whoweave.features.encoders import CAPTION_TEXT_POLICY
 
 COARSE_ARCHITECTURE_ID = "whoweave-reference-grounded-coarse"
 COARSE_CHECKPOINT_FORMAT = 6
@@ -80,6 +80,14 @@ def validate_checkpoint_contract(checkpoint: dict) -> None:
         raise ValueError(f"checkpoint is missing {', '.join(missing)}")
     if checkpoint.get("fingerprint") != checkpoint_fingerprint(checkpoint):
         raise ValueError("checkpoint content differs from its recorded fingerprint")
+    caption = checkpoint["training"].get("native_text", {})
+    upstream = checkpoint["provenance"].get("upstream_sha256", {})
+    if (
+        checkpoint["contracts"] != contracts_record()
+        or caption.get("policy") != CAPTION_TEXT_POLICY
+        or upstream.get("native_text") != caption
+    ):
+        raise ValueError("coarse feature contracts or caption text policy differ")
     scoring_values(checkpoint["scoring"])
     for key in ("training", "provenance"):
         digest = checkpoint[key].get("membership_sha256")
@@ -112,5 +120,5 @@ def contracts_record() -> dict:
     """Frozen feature and text policies required by an identity checkpoint."""
     return {
         "crop_preprocessing": CROP_POLICY,
-        "native_text_policy": NATIVE_TEXT_POLICY,
+        "native_text_policy": CAPTION_TEXT_POLICY,
     }

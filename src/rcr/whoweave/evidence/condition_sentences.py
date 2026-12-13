@@ -20,8 +20,8 @@ from rcr.whoweave.evidence import (
     save_evidence_artifact,
     validate_splits,
 )
-from rcr.whoweave.fitted import load_phase
-from rcr.whoweave.public_text import condition_plan
+from rcr.whoweave.evidence.fitted import load_phase
+from rcr.whoweave.features.public_text import condition_prompt
 
 
 class SentenceEncoder(nn.Module):
@@ -94,7 +94,8 @@ def load_sentences(cfg):
         or not torch.isfinite(x).all()
     ):
         raise ValueError(
-            "expected finite shared sentence cache [Q,768] FP16; rebuild"
+            "expected current text policy and finite shared sentence cache "
+            "[Q,768] FP16; rebuild"
             " condition-sentences"
         )
     index = load_condition_index(ev["condition_sentence_index_path"])
@@ -150,15 +151,13 @@ def build_condition_sentences(cfg, data, splits, device):
             sid = sample["sample_id"]
             if sid in index:
                 continue
-            plan = condition_plan(sample)
-            if plan:
-                # Keep public row order and encoder batch boundaries.
-                key = (plan["text"], tuple(map(tuple, plan["spans"])))
-                queries[sid] = rows.setdefault(key, len(rows))
+            prompt = condition_prompt(sample)
+            if prompt is not None:
+                queries[sid] = rows.setdefault(prompt, len(rows))
     if not rows and path.exists():
         return
     vectors, usable = encode_sentences(
-        cfg, [text for text, _ in rows], pretrained["eos_token_id"], device
+        cfg, list(rows), pretrained["eos_token_id"], device
     )
     index.update({sid: len(old) + i for sid, i in queries.items() if usable[i]})
     schema = sentence_schema(cfg)

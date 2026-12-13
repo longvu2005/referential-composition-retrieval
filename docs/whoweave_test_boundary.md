@@ -69,7 +69,7 @@ file provenance for the pure scoring comparison; a separate test confirms that
 edited source annotation bytes are rejected by official provenance.
 
 Output namespaces have distinct roots. The defaults are
-`runs/official/whoweave-sentence-v1` and `results/official/whoweave-sentence-v1`. Custom reproduction,
+`runs/official/whoweave-shared-anonymized-v1` and `results/official/whoweave-shared-anonymized-v1`. Custom reproduction,
 exploratory, oracle and historical work must use corresponding separate root
 components. The official lock rejects a different namespace or nested run/result
 roots. Historical `results/experiments` and `runs/proposed` remain historical;
