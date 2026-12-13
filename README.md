@@ -6,7 +6,7 @@ refer to an individual, a group, two Subjects, or a directed relation. The
 [dataset guide](dataset/README.md) describes the public query and benchmark.
 
 WhoWeave grounds reference Subjects with reference set grounding **M**, retrieves a full
-gallery using identity correspondence and Bound Hybrid Context, then
+gallery using identity correspondence, caption, coverage and matched identity, then
 fits a residual reranker with **Adaptive Person-Scene Interaction (APSI)** on frozen Top-K evidence. Identity and condition
 are read from the same candidate person. The [method guide](docs/whoweave_method.md)
 maps the equations to their implementation; [ablations](src/rcr/whoweave/ablation/README.md)
@@ -15,7 +15,7 @@ replace one component through the `ablation` key.
 ```text
 images + public text → BPJDet / frozen SigLIP 2 → crops, image globals, text
 TRAIN labels + reference features → ReferenceSetGrounder M → immutable member sets
-M + features → identity correspondence + Bound Hybrid Context → full-gallery ranking, Top-K lists
+M + features → S_init shortlist + S_base → full-gallery ranking, Top-K lists
 Top-K + M + crops + condition views + TRAIN-fit scene basis → frozen evidence
 TRAIN evidence → APSI fits → S_base + rho([person evidence; image scores])
 VAL / locked TEST evidence + fitted models → metrics per fit seed → Mean ± Std
@@ -41,19 +41,25 @@ Torch kernels can round the final FP32 bits differently.
 ```bash
 bash scripts/whoweave.bash train
 bash scripts/whoweave.bash val
-ALLOW_TEST=1 bash scripts/whoweave.bash test
 bash scripts/whoweave.bash ablation <name|all>
+bash scripts/whoweave.bash lock
+# Only after explicit authorization for the locked final evaluation:
+ALLOW_TEST=1 bash scripts/whoweave.bash test
 ```
 
 `train` prepares shared frozen features, then runs each complete independent
 pipeline for seeds **[0,7,21]**, with all learned outputs in
-`runs/whoweave/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
+`runs/official/whoweave-v2/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
 selects at 3/7/10 of 10 sampling epochs (440 updates); reranking selects at
 5/10/15/20 of 20 epochs. Budgets always complete. TEST verifies locked models and
 config before predicting public TEST membership and extending evidence without
-refitting. All 11 ablations retrain stage 2 with the same seed/budget/selection
-protocol. See [the run guide](docs/whoweave_runs.md) and
-[static audit](docs/whoweave_pipeline_audit.md).
+refitting. The 19 registered reranker arms retain the 11 historical keys;
+ownership controls declare their separate evidence dependencies.
+See [the run guide](docs/whoweave_runs.md) and
+[static audit](docs/whoweave_pipeline_audit.md). Python guards and the all-method
+manifest are described in the [TEST boundary](docs/whoweave_test_boundary.md).
+Read the [prior TEST exposure timeline](docs/whoweave_test_history.md) before
+claiming independent final evaluation.
 
 Set `PYTHON`, `CONFIG` and whitespace-separated `EXTRA` overrides. The only seed
 list is `pipeline.seeds`; `tools/run.py --seed s` resolves the matching artifact
@@ -62,12 +68,12 @@ paths. CPU smoke tests use synthetic frozen vectors and never download models.
 ## Results and reproducibility
 
 Final unified-run measurements are pending. Evaluations automatically publish
-`results/whoweave/<split>/seed-<s>/{metrics.json,per-query.npz,manifest.json}`;
+`results/official/whoweave-v2/<split>/seed-<s>/{metrics.json,per-query.npz,manifest.json}`;
 ablations use `ablations/<name>/<split>/seed-<s>/` in that tree. Every seed evaluates its own selected upstream models. Report **Mean ± sample
 Std**, **n=3**, **ddof=1**, over independent pipeline seeds **[0,7,21]**.
 `summary.md`, `.csv` and
 `.json` are rebuilt after each evaluation. Manifests pin inputs and refuse mixed
-or overwritten runs. The [results guide](results/whoweave/README.md) specifies
+or overwritten runs. The [results guide](docs/whoweave_results.md) specifies
 all fields and paired album-bootstrap comparisons. Historical measurements
 remain in [results/experiments/](results/experiments/README.md).
 
@@ -85,19 +91,22 @@ python3 -m ruff format --check src tools tests labelstudio
 
 CPU tests use synthetic inputs and never download weights. Tests requiring
 `transformers` skip when it is absent. CUDA checks require `RCR_TEST_CUDA=1`.
-The immutable goldens must pass bit-exact on torch 2.5.1.
+Historical goldens are bit-exact only on their recorded macOS/BLAS/torch/thread
+runtime (new sidecar); other runtimes keep frozen-score tolerance and run
+production determinism/resume/ranking tests. See [trace policy](docs/golden_trace.md).
 
-## Citation
+## Independent reproduction
 
-```bibtex
-@misc{whoweave,
-  title = {TODO: Paper title},
-  author = {TODO: Authors},
-  year = {TODO},
-  howpublished = {TODO: Venue or preprint identifier}
-}
-```
+The [reproduction guide](docs/whoweave_reproduction.md) provides an offline
+synthetic three-seed command, saved-table rebuild and prediction re-evaluation.
+The [baseline inventory](docs/whoweave_baselines.md) distinguishes executable
+adapters from missing assets and methods. The [component inventory](docs/whoweave_component_inventory.md)
+maps formulas to config, tests and registered controls; the
+[diagram](docs/whoweave_diagram.md) shows fitted and public-input boundaries.
+No historical measurement is an official result for this protocol.
 
 ## License
 
 No LICENSE file is present. Licensing terms have not yet been supplied.
+
+The [B/C control guide](docs/whoweave_bc_controls.md) defines paired reranker and grounding ablations, VAL-only probes and the pre-registered decision process. `ablation priority` is distinct from `ablation all`; real B/C VAL runs remain CHƯA CHẠY.

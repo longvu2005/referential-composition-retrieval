@@ -10,7 +10,7 @@ from torch import Tensor
 from torch.nn import Module
 
 from rcr.whoweave.ablation.without_apsi import CropRerankerEvidence, WithoutApsi
-from rcr.whoweave.rerank.evidence import _load
+from rcr.whoweave.rerank.evidence import _load, gather_condition_views
 from rcr.whoweave.rerank.model import ResidualFusion
 
 if TYPE_CHECKING:
@@ -43,15 +43,14 @@ class ImageSentenceFusion(ResidualFusion):
     ) -> list[Tensor]:
         """Pooled person and image channels consumed by rho."""
         text = run["condition_view_rows"][pick]
-        sentence = ev.condition_views[text.clamp_min(0), 2].float()
+        sentence = gather_condition_views(ev.condition_views, text)[:, 2].float()
         raw = torch.einsum(
             "bd,bmd->bm",
             sentence,
             ev.image_vectors[run["candidate_image_indices"][pick]].float(),
         )
-        sc = (raw - raw.mean(1, keepdim=True)) / raw.std(1, keepdim=True).clamp_min(
-            1e-4
-        )
+        std = raw.std(1, keepdim=True) if raw.shape[1] > 1 else torch.zeros_like(raw)
+        sc = (raw - raw.mean(1, keepdim=True)) / std.clamp_min(1e-4)
         sc = sc * (text >= 0)[:, None]
         return [*super().inputs(z, ev, run, pick, stats), sc[..., None]]
 

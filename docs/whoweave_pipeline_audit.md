@@ -1,3 +1,9 @@
+> Historical audit snapshot (2026-12-12). Current scoring/fitted dependencies,
+> normalization, text eligibility, output roots and golden policy are superseded by
+> [protocol v2](whoweave_protocol_v2.md), [method](whoweave_method.md) and
+> [component inventory](whoweave_component_inventory.md). Cost estimates involving
+> BHC calibration or first-query normalization no longer describe main.
+
 # WhoWeave official pipeline: implementation and static audit
 
 Local Mac checkout only. No server access, real feature construction, model

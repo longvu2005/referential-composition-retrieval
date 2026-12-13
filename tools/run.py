@@ -17,8 +17,10 @@ from rcr.common.config import (
     validate_config,
     validate_training_schedule,
 )
+from rcr.common.protocol import test_access_scope
 
 
+@test_access_scope
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -33,9 +35,16 @@ def main(argv=None):
     shared.add_argument(
         "--seed", type=int, help="Independent pipeline seed from pipeline.seeds"
     )
+    shared.add_argument(
+        "--grounding-arm",
+        help="Separate grounding registry arm; dedicated TRAIN/VAL pipeline",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     for name in (
+        "extend-test-features",
+        "lock-official",
+        "verify-official",
         "prepare-assets",
         "build-features",
         "build-identity-supervision",
@@ -43,13 +52,13 @@ def main(argv=None):
         "retrieve-coarse",
         "evaluate-coarse",
         "run-coarse-evaluation",
-        "calibrate-coarse",
         "train-grounding",
         "predict-grounding",
         "fit-evidence",
         "build-evidence",
         "export-scene-inputs",
         "train-reranker",
+        "prepare-ablation",
         "evaluate-reranker",
     ):
         command = commands.add_parser(name, parents=[shared])
@@ -126,7 +135,62 @@ def main(argv=None):
 
     if args.seed is not None:
         cfg = seed_config(cfg, args.seed)
+    if args.grounding_arm:
+        from rcr.whoweave.grounding.ablation import grounding_variant_config
+
+        if (
+            command
+            in (
+                "predict-grounding",
+                "lock-official",
+                "verify-official",
+                "extend-test-features",
+            )
+            or getattr(args, "split", None) == "test"
+        ):
+            parser.error(
+                "grounding arms are TRAIN/VAL experiments; TEST is not authorized"
+            )
+        cfg = grounding_variant_config(cfg, args.grounding_arm)
+    # Resolve the effective split before runtime checks or stage imports.
+    if getattr(args, "split", None) in ("train", "val", "test"):
+        if command == "evaluate-reranker":
+            cfg["rerank"]["evaluate"]["split"] = args.split
+        elif command in ("retrieve-coarse", "evaluate-coarse", "run-coarse-evaluation"):
+            cfg["split"] = args.split
+    from rcr.common.protocol import require_test_access, require_training
+
+    if command in (
+        "prepare-assets",
+        "train-grounding",
+        "train-coarse",
+        "train-reranker",
+        "fit-evidence",
+        "prepare-ablation",
+        "build-identity-supervision",
+        "lock-official",
+    ):
+        require_training(cfg)
+    if command in ("predict-grounding", "verify-official", "extend-test-features") or (
+        getattr(args, "split", None) == "test"
+        or cfg["split"] == "test"
+        or (
+            command == "evaluate-reranker"
+            and cfg["rerank"]["evaluate"]["split"] == "test"
+        )
+    ):
+        require_test_access(cfg)
     validate_config(cfg, execution=True)
+    if command == "extend-test-features":
+        from rcr.whoweave.features.test_inputs import extend_test_features
+
+        return extend_test_features(cfg)
+    if command == "lock-official":
+        from rcr.common.official import lock_official_manifest
+
+        return lock_official_manifest(cfg)
+    if command == "verify-official":
+        return require_test_access(cfg)
     hf_home = cfg["runtime"]["hf_home"]
     if hf_home is not None:
         import os
@@ -148,6 +212,10 @@ def main(argv=None):
         check_environment(cfg)
     if command in ("train-grounding", "train-reranker"):
         validate_training_schedule(cfg)
+    if command == "prepare-ablation":
+        from rcr.whoweave.ablation.prepare import prepare_ablation
+
+        return prepare_ablation(cfg)
     if command == "fit-evidence":
         validate_training_schedule(cfg)
         from rcr.whoweave.evidence import fit_evidence
@@ -179,7 +247,11 @@ def main(argv=None):
     if command == "train-grounding":
         from rcr.whoweave.grounding.train import train_grounding
 
-        return train_grounding(cfg)
+        return (
+            train_grounding(cfg, arm=args.grounding_arm)
+            if args.grounding_arm
+            else train_grounding(cfg)
+        )
     if command == "train-reranker":
         from rcr.whoweave.rerank.train import train_reranker
 
@@ -200,10 +272,6 @@ def main(argv=None):
             validate_training_schedule(cfg)
         except (KeyError, ValueError) as error:
             parser.error(str(error))
-    if command == "calibrate-coarse":
-        from rcr.whoweave.coarse.train import recalibrate
-
-        return recalibrate(cfg)
     if command == "prepare-assets":
         from rcr.common import bpjdet
         from rcr.whoweave.features.build import prepare_encoders

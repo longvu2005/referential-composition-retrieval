@@ -2,6 +2,7 @@
 
 import json
 import random
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -13,9 +14,9 @@ from rcr.common.runtime import isolated_evaluation, rng_state, seed_everything
 from rcr.common.torch_io import tensor_digest
 from rcr.whoweave.grounding.model import GEOMETRY
 from rcr.whoweave.grounding.train import (
+    aligned_subject_mean_f1,
     fit_grounder,
     grounding_folds,
-    membership_macro_f1,
 )
 
 
@@ -68,7 +69,7 @@ def test_locked_schedules_and_seed_paths():
 def test_hand_computed_membership_f1_and_selection_ties():
     items = [{"gold": torch.tensor([[1, 1, 0], [0, 0, 1]], dtype=torch.bool)}]
     pred = [{"member_detection_indices": [[0], [1, 2]]}]
-    assert membership_macro_f1(pred, items) == pytest.approx(2 / 3)
+    assert aligned_subject_mean_f1(pred, items) == pytest.approx(2 / 3)
     a = {"candidate_recall_500": 0.9, "full_map": 0.3}
     b = {"candidate_recall_500": 0.8, "full_map": 0.99}
     assert selection_key("coarse", a, 10) > selection_key("coarse", b, 3)
@@ -131,7 +132,7 @@ def test_grounding_validation_and_resume_are_bit_exact(tmp_path, monkeypatch):
         random.random()
         np.random.rand()
         torch.rand(11)
-        return {"membership_macro_f1": 0.5}
+        return {"aligned_subject_mean_f1": 0.5}
 
     complete = fit_grounder(
         items,
@@ -247,8 +248,8 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     cfg["pipeline"].update(
         seed=None,
         seeds=[0, 7, 21],
-        output_root=str(tmp_path / "pipelines"),
-        results_root=str(tmp_path / "published"),
+        output_root=str(tmp_path / "official/pipelines"),
+        results_root=str(tmp_path / "official/published"),
     )
     cfg["architecture"].update(token_length=32, scene_basis_rank=4)
     cfg["evidence"]["condition_views"]["token_length"] = 32
@@ -265,7 +266,6 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         epochs=2,
         validation_epochs=[1, 2],
         batch_size=2,
-        normalization_query_limit=4,
         normalization_batch_size=2,
     )
     cfg["rerank"]["model"]["apsi"].update(basis_rank=4, grid_size=1)
@@ -279,7 +279,6 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         max_sampled_crops=8,
     )
     cfg["coarse"]["scoring"]["shortlist_size"] = 2
-    cfg["coarse"]["train"]["calibration"]["min_context_candidates"] = 2
     cfg["evidence"]["candidate_bank"].update(top_k=2, train_gallery_partitions=1)
     cfg["evidence"]["threads"] = 1
 
@@ -391,12 +390,14 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     config_path = tmp_path / "flow.yaml"
     save_config(config_path, cfg)
 
-    def call(command, seed=None, split=None, sets=()):
+    def call(command, seed=None, split=None, sets=(), part=None):
         args = [command, "--config", str(config_path)]
         if seed is not None:
             args += ["--seed", str(seed)]
         if split is not None:
             args += ["--split", split]
+        if part:
+            args += ["--part", part]
         if sets:
             args += ["--set", *sets]
         return main(args)
@@ -411,32 +412,82 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         bound = seed_config(cfg, seed)
         record = pipeline_lock(bound)
         assert record["seed"] == seed
+        assert any(
+            Path(name).name == "scene-basis-text-train.pt"
+            for name in record["artifacts"]
+        )
         hashes.append(sha256_file(bound["grounding"]["predictions_path"]))
         call("train-grounding", seed)  # compatible reuse
         call("build-evidence", seed)  # provenance checked, no rebuild
         call("train-reranker", seed)  # completed resume
     assert len(set(hashes)) == 3
 
+    from rcr.common import official
+    from rcr.common.official import lock_official_manifest
+
+    # Tiny smoke budgets are explicit test doubles only. Production official
+    # authorization rejects them; pass3 tests exercise that rejection separately.
+    monkeypatch.setattr(official, "validate_official_schedule", lambda cfg: None)
+    from rcr.whoweave.ablation import ABLATION_REGISTRY
+
+    call("evaluate-reranker", split="val")
+    for name in ABLATION_REGISTRY:
+        for seed in (0, 7, 21):
+            call("prepare-ablation", seed, sets=(f"ablation={name}",))
+            call("train-reranker", seed, sets=(f"ablation={name}",))
+        call("evaluate-reranker", split="val", sets=(f"ablation={name}",))
+    # Fixed-checkpoint diagnostic CLI: source views and statistics stay frozen.
+    from tools.probes import main as probes_main
+
+    probes_main(
+        [
+            "--config",
+            str(config_path),
+            "--kind",
+            "all",
+            "--output",
+            str(tmp_path / "oracle/probes"),
+        ]
+    )
+    from tools.audit.compare_controls import compare as compare_controls
+
+    comparison = compare_controls(
+        Path(cfg["pipeline"]["results_root"]) / "val",
+        Path(cfg["pipeline"]["results_root"])
+        / "ablations/subject-balanced-pooling/val",
+        tmp_path / "oracle/probes",
+    )
+    assert comparison["direction"] == "variant - main"
+    assert comparison["populations"]["all"]["n"] > 0
+    assert all(
+        row["queries"] > 0
+        and all(
+            row["rates"][key] == count / row["queries"]
+            for key, count in row["counts"].items()
+        )
+        for row in comparison["per_seed_coverage"]
+    )
+    lock_official_manifest(cfg)
+    control_states = {}
+    for arm in ("fixed-token-ownership", "frozen-init-ownership"):
+        for seed in (0, 7, 21):
+            control = seed_config({**cfg, "ablation": arm}, seed)
+            path = Path(control["evidence"]["condition_views_path"])
+            state = path.with_suffix(".state.json")
+            control_states[state] = state.read_bytes()
+
     def never_fit(*args, **kwargs):
         raise AssertionError("VAL/TEST must never fit")
 
     with monkeypatch.context() as guard:
-        from rcr.whoweave.coarse import calibration, identity
+        from rcr.whoweave.coarse import identity
         from rcr.whoweave.coarse import train as coarse_train
         from rcr.whoweave.rerank import train as rerank_train
 
         for module, names in (
             (grounding, ("train_grounding", "fit_grounder")),
-            (coarse_train, ("train", "_calibrate")),
+            (coarse_train, ("train",)),
             (identity, ("train_identity_projections",)),
-            (
-                calibration,
-                (
-                    "fit_identity_confidence",
-                    "fit_fallback_margin",
-                    "fit_hybrid_context_scale",
-                ),
-            ),
             (ownership, ("fit_token_ownership", "fit_ownership_tensors")),
             (scene_tokens, ("fit_scene_basis", "fit_scene_projection")),
             (
@@ -451,7 +502,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
             for name in names:
                 guard.setattr(module, name, never_fit)
         call("evaluate-reranker", split="val")
-        summary = json.loads((tmp_path / "published/summary.json").read_text())
+        summary = json.loads((tmp_path / "official/published/summary.json").read_text())
         assert summary["rows"][0]["metrics"]["full_map"]["num_fit_seeds"] == 3
         monkeypatch.setenv("ALLOW_TEST", "1")
         monkeypatch.setenv("WHOWEAVE_TEST_GATE", "test")
@@ -466,10 +517,32 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         call(
             "evaluate-reranker", split="test", sets=("rerank.evaluate.allow_test=true",)
         )
-    for seed in (0, 7, 21):
-        call("train-reranker", seed, sets=("ablation=without-apsi",))
-    call("evaluate-reranker", split="val", sets=("ablation=without-apsi",))
-    summary = json.loads((tmp_path / "published/summary.json").read_text())
+        from rcr.common.official import official_methods
+
+        for name in official_methods()[1:]:
+            for seed in (0, 7, 21):
+                call(
+                    "build-evidence",
+                    seed,
+                    "test",
+                    (
+                        f"ablation={name}",
+                        "evidence.allow_test=true",
+                        "rerank.evaluate.allow_test=true",
+                    ),
+                    part="condition-views",
+                )
+            call(
+                "evaluate-reranker",
+                split="test",
+                sets=(f"ablation={name}", "rerank.evaluate.allow_test=true"),
+            )
+    monkeypatch.delenv("WHOWEAVE_TEST_GATE")
+    monkeypatch.delenv("ALLOW_TEST")
+    assert all(
+        path.read_bytes() == original for path, original in control_states.items()
+    )
+    summary = json.loads((tmp_path / "official/published/summary.json").read_text())
     assert any(row["row_type"] == "paired_seed_delta" for row in summary["rows"])
     # Every fitted phase must remain present and byte-identical during inference.
     from rcr.whoweave.fitted import phase_path
@@ -478,7 +551,6 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     for phase in (
         "grounding",
         "identity",
-        "calibration",
         "pretrained",
         "ownership",
         "scene-basis",
@@ -572,7 +644,7 @@ def test_resume_repairs_final_snapshot_publication(tmp_path, monkeypatch, stage_
                 seed=0,
                 output=output,
                 signature="same",
-                validate=lambda model: {"membership_macro_f1": 0.5},
+                validate=lambda model: {"aligned_subject_mean_f1": 0.5},
             )
     else:
         import test_whoweave

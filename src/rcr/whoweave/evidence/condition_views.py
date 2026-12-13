@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
-from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,7 +12,6 @@ from torch import Tensor, nn
 
 from rcr.common.data import split_inputs
 from rcr.common.protocol import pipeline_seed
-from rcr.dataset.text import CHANGE_PREFIX
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.evidence import (
     EVIDENCE_FORMAT,
@@ -23,36 +20,15 @@ from rcr.whoweave.evidence import (
     save_evidence_artifact,
     validate_splits,
 )
+from rcr.whoweave.public_text import condition_plan
 
 if TYPE_CHECKING:
     from rcr.common.data import RCRData
 
-MENTION = re.compile(r"\b(?:the members of\s+)?subject\s+(\d+)\b", re.IGNORECASE)
 
-
-def condition_encoding_plan(sample: dict, members: list) -> dict | None:
-    """Anonymize Subject mentions and return the sentence with role mention spans."""
-    subjects = sample["subjects"]
-    body = " ".join(sample["final_change"].split()).casefold()
-    body = body.removeprefix(CHANGE_PREFIX).rstrip(" .;!?")
-    if len(subjects) == 1:
-        noun = "a group of people" if len(members[0]) > 1 else "a person"
-        text, count = MENTION.subn(noun, body)
-        return {"text": "a photo where " + text, "spans": []} if count else None
-    if len(subjects) != 2:
-        return None
-    ids = {str(s["subject_id"]): i for i, s in enumerate(subjects)}
-    text, spans, pos = "a photo where ", [], 0
-    for match in MENTION.finditer(body):
-        if match[1] not in ids:
-            return None
-        text += body[pos : match.start()]
-        start = len(text)
-        text += "a person"
-        spans.append([start, len(text), ids[match[1]]])
-        pos = match.end()
-    text += body[pos:]
-    return {"text": text, "spans": spans} if spans else None
+def condition_encoding_plan(sample: dict, members=None) -> dict | None:
+    """Public text only. The legacy members argument is ignored, never read."""
+    return condition_plan(sample)
 
 
 def load_condition_text_encoder(cfg: dict, device: str | torch.device) -> tuple:
@@ -91,10 +67,12 @@ class TokenOwnershipTextEncoder(nn.Module):
         return F.normalize(self.text.head(states[:, -1]), dim=-1)
 
 
-def tokenize(
-    items: list[dict], tokenizer: Callable, length: int, eos: int
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Token IDs [B,L], role mentions [B,2,L] and content mask [B,L]."""
+def tokenize(items, tokenizer, length, eos, *, return_diagnostics=False):
+    """Tokenize once; only complete mention spans establish role eligibility.
+
+    Track partial/dropped mentions and lost content. Repeated complete mentions
+    may still establish a role after another occurrence was truncated.
+    """
     encoded = tokenizer(
         [x["text"] for x in items],
         add_special_tokens=False,
@@ -105,18 +83,114 @@ def tokenize(
     ids = torch.zeros(len(items), length, dtype=torch.long)
     mention = torch.zeros(len(items), 2, length, dtype=torch.bool)
     content = torch.zeros_like(ids, dtype=torch.bool)
-    for t, (item, line, offsets) in enumerate(
+    diagnostics = []
+    for t, (item, full, offsets) in enumerate(
         zip(items, encoded["input_ids"], encoded["offset_mapping"], strict=True)
     ):
-        line, offsets = line[: length - 1], offsets[: length - 1]
+        line = full[: length - 1]
         ids[t, : len(line)] = torch.tensor(line, dtype=torch.long)
         ids[t, len(line)] = eos
         content[t, : len(line)] = True
-        for j, (a, b) in enumerate(offsets):
-            for start, end, subject in item["spans"]:
-                if a < end and b > start:
-                    mention[t, subject, j] = True
-    return ids, mention, content
+        partial = dropped = 0
+        for start, end, subject in item["spans"]:
+            tokens = [j for j, (a, b) in enumerate(offsets) if a < end and b > start]
+            kept = [j for j in tokens if j < len(line)]
+            if tokens and len(tokens) == len(kept):
+                mention[t, subject, kept] = True
+            elif kept:
+                partial += 1
+            else:
+                dropped += 1
+        paired = bool(mention[t].any(-1).all())
+        diagnostics.append(
+            {
+                "partial_mentions": partial,
+                "dropped_mentions": dropped,
+                "lost_content_tokens": len(full) - len(line),
+                "paired_eligible": paired,
+                "reason": "role-views"
+                if paired
+                else "sentence-fallback"
+                if line
+                else "no-content",
+            }
+        )
+    result = (ids, mention, content)
+    return (*result, diagnostics) if return_diagnostics else result
+
+
+def ownership_visibility(mention, content, weights, *, features=None):
+    """One visibility implementation for fitting and frozen view construction."""
+    features = (
+        token_ownership_features(mention.cpu()).to(weights.device)
+        if features is None
+        else features
+    )
+    own, valid = mention.to(weights.device), content.to(weights.device)
+    vis = torch.sigmoid(features @ weights)
+    vis = torch.where(own, 1.0, vis)
+    vis = torch.where(own.flip(1), 0.0, vis)
+    return torch.where(valid[:, None], vis, 1.0)
+
+
+def fixed_ownership_visibility(mention, content):
+    """Nearest complete mention by token distance; ties are shared (visibility 1)."""
+    at = torch.arange(mention.shape[-1], device=mention.device)
+    distance = (at[:, None] - at[None, :]).abs()
+    d = (
+        distance[None, None]
+        .masked_fill(~mention[:, :, None, :], mention.shape[-1] + 1)
+        .amin(-1)
+    )
+    vis = (d <= d.flip(1)).float()
+    vis = torch.where(mention, 1.0, vis)
+    vis = torch.where(mention.flip(1), 0.0, vis)
+    return torch.where(content[:, None], vis, 1.0)
+
+
+def ownership_mode(cfg):
+    from rcr.whoweave.ablation import ABLATION_REGISTRY
+
+    cls = ABLATION_REGISTRY.get(cfg["ablation"])
+    return getattr(cls, "ownership_mode", "learned")
+
+
+def initial_ownership_weights(cfg, device="cpu"):
+    weights = torch.zeros(9, device=device)
+    weights[-1] = cfg["evidence"]["ownership_fit"]["initial_visibility_bias"]
+    return weights
+
+
+def encode_condition_vectors(
+    tower, ids, mention, content, weights, *, features=None, mode="learned"
+):
+    """Identical eval tower, dtype, visibility and fallback in fit and inference."""
+    if isinstance(tower, nn.Module):
+        tower.eval()
+    vis = (
+        fixed_ownership_visibility(
+            mention.to(weights.device), content.to(weights.device)
+        )
+        if mode == "fixed"
+        else ownership_visibility(mention, content, weights, features=features)
+    )
+    tokens = ids.to(weights.device)
+    with torch.autocast(
+        "cuda", dtype=torch.bfloat16, enabled=weights.device.type == "cuda"
+    ):
+        subject = tower(tokens.repeat_interleave(2, 0), vis.flatten(0, 1))
+        full = tower(tokens)
+    vectors = torch.cat(
+        (subject.float().reshape(len(ids), 2, -1), full.float()[:, None]), 1
+    )
+    paired = mention.any(-1).all(-1).to(weights.device)
+    return torch.cat(
+        (
+            torch.where(paired[:, None, None], vectors[:, :2], vectors[:, 2:]),
+            vectors[:, 2:],
+        ),
+        1,
+    )
 
 
 def token_ownership_features(mention: Tensor) -> Tensor:
@@ -161,10 +235,13 @@ def build_condition_views(
     ev, params = cfg["evidence"], cfg["evidence"]["condition_views"]
     from rcr.whoweave.fitted import load_phase
 
-    fitted = load_phase(cfg, "ownership")
+    mode = ownership_mode(cfg)
+    fitted = load_phase(cfg, "ownership") if mode == "learned" else None
     pretrained = load_phase(cfg, "pretrained")["values"]
     weights = torch.as_tensor(
-        fitted["values"]["weights"],
+        fitted["values"]["weights"]
+        if fitted is not None
+        else initial_ownership_weights(cfg),
         dtype=torch.float32,
         device=device,
     )
@@ -174,57 +251,78 @@ def build_condition_views(
         )
     memberships = ReferenceMembershipPredictions.from_config(cfg)
     items, lookup = [], {}
+    query_split = {}
+    public_type = {}
+    no_view = {}
     index, selected = {}, set()
     for split in splits:
         for sample in split_inputs(data, split):
             sid = sample["sample_id"]
             selected.add(sid)
-            members, _ = memberships.member_sets(sid, subjects=len(sample["subjects"]))
-            item = condition_encoding_plan(sample, members)
+            query_split[sid] = split
+            public_type[sid] = (
+                "two-subject"
+                if len(sample["subjects"]) == 2
+                else "plural"
+                if "the members of" in sample["final_change"].casefold()
+                else "single"
+            )
+            item = condition_encoding_plan(sample)
             if item is None:
-                continue  # Queries without Subject mentions have no view.
+                no_view[sid] = {
+                    "reason": "empty-public-condition",
+                    "split": split,
+                    "public_type": public_type[sid],
+                }
+                continue
             key = (item["text"], tuple(tuple(s) for s in item["spans"]))
             if key not in lookup:
                 lookup[key] = len(items)
                 items.append(item)
             index[sid] = lookup[key]
-    if not items:
-        raise ValueError("no planned Subject views")
     if Path(ev["condition_view_index_path"]).exists():
         previous_index = load_condition_index(ev["condition_view_index_path"])
         memberships.check_evidence(previous_index, "retained Subject views")
         if selected <= previous_index["sample_to_encoding_row"].keys():
+            previous = load_evidence_artifact(ev["condition_views_path"])
+            if previous.get("ownership_mode", "learned") != mode:
+                raise ValueError(
+                    "condition ownership mode differs; use separate variant paths"
+                )
             return
-    tokenizer, tower = load_condition_text_encoder(cfg, device)
-    if tokenizer.eos_token_id != pretrained["eos_token_id"]:
-        raise ValueError("tokenizer EOS differs from pinned model")
-    ids, mention, content = tokenize(
-        items, tokenizer, params["token_length"], pretrained["eos_token_id"]
-    )
+    if items:
+        tokenizer, tower = load_condition_text_encoder(cfg, device)
+        if tokenizer.eos_token_id != pretrained["eos_token_id"]:
+            raise ValueError("tokenizer EOS differs from pinned model")
+        ids, mention, content, diagnostics = tokenize(
+            items,
+            tokenizer,
+            params["token_length"],
+            pretrained["eos_token_id"],
+            return_diagnostics=True,
+        )
+    else:
+        ids = torch.empty(0, params["token_length"], dtype=torch.long)
+        mention = torch.empty(0, 2, params["token_length"], dtype=torch.bool)
+        content = torch.empty_like(ids, dtype=torch.bool)
+        diagnostics = []
     out = torch.empty(len(items), 3, 768, dtype=torch.float16)
     for start in range(0, len(items), params["batch_size"]):
         sl = slice(start, start + params["batch_size"])
-        tokens = ids[sl].to(device)
-        own = mention[sl].to(device)
-        vis = torch.sigmoid(token_ownership_features(mention[sl]).to(device) @ weights)
-        vis = torch.where(own, 1.0, vis)
-        vis = torch.where(own.flip(1), 0.0, vis)
-        vis = torch.where(content[sl, None].to(device), vis, 1.0)
-        n = len(tokens)
-        with torch.autocast(
-            "cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"
-        ):
-            subject = tower(
-                tokens.repeat_interleave(2, 0),
-                vis.reshape(n * 2, params["token_length"]),
-            )
-            full = tower(tokens)
-        vectors = torch.cat(
-            (subject.float().reshape(n, 2, -1), full.float()[:, None]), 1
+        vectors = encode_condition_vectors(
+            tower, ids[sl], mention[sl], content[sl], weights, mode=mode
         ).cpu()
-        paired = mention[sl].any(-1).all(-1)
-        vectors[~paired, :2] = vectors[~paired, 2:]
         out[sl] = vectors.half()
+    query_diagnostics = {
+        sid: {
+            **diagnostics[row],
+            "split": query_split[sid],
+            "public_type": public_type[sid],
+        }
+        for sid, row in index.items()
+    }
+    query_diagnostics.update(no_view)
+    index = {sid: row for sid, row in index.items() if content[row].any()}
     # Preserve previously built splits (a later --split val must not erase TRAIN).
     if (
         Path(ev["condition_views_path"]).exists()
@@ -240,12 +338,24 @@ def build_condition_views(
         }
         if keep:
             memberships.check_evidence(old_index, "retained Subject views")
-            if not torch.equal(previous["token_ownership_weights"], weights.cpu()):
+            if previous.get("ownership_mode", "learned") != mode or not torch.equal(
+                previous["token_ownership_weights"], weights.cpu()
+            ):
                 raise ValueError("retained view splits use different ownership weights")
+            query_diagnostics.update(
+                {
+                    sid: old_index.get("query_diagnostics", {}).get(sid, {})
+                    for sid in keep
+                }
+            )
             index.update({sid: len(out) + j for j, sid in enumerate(keep)})
             out = torch.cat((out, old[list(keep.values())]))
     save_evidence_artifact(
-        {"vectors": out, "token_ownership_weights": weights.cpu()},
+        {
+            "vectors": out,
+            "token_ownership_weights": weights.cpu(),
+            "ownership_mode": mode,
+        },
         ev["condition_views_path"],
     )
     path = Path(ev["condition_view_index_path"])
@@ -257,6 +367,7 @@ def build_condition_views(
                 "sample_to_encoding_row": index,
                 "membership_sha256": memberships.sha256,
                 "seed": pipeline_seed(cfg),
+                "query_diagnostics": query_diagnostics,
             }
         ),
         encoding="utf-8",

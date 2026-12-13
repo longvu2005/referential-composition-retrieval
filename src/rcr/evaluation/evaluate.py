@@ -192,6 +192,17 @@ def _aggregate_overall(rows: Sequence[dict], candidate_ks: Sequence[int]) -> dic
         "full_r5": _mean(rows, "full_r5"),
         "full_r10": _mean(rows, "full_r10"),
     }
+    subset = [
+        row for row in rows if row["num_id_positives"] > row["num_full_positives"]
+    ]
+    output["id_negative_subset_n"] = len(subset)
+    output["id_negative_subset_full_map"] = _mean(subset, "full_ap") if subset else None
+    means = [
+        _mean([r for r in rows if r["case_type"] == c], "full_ap")
+        for c in CASE_TYPES
+        if any(r["case_type"] == c for r in rows)
+    ]
+    output["macro_full_map"] = fmean(means) if len(means) == len(CASE_TYPES) else None
     for k in candidate_ks:
         for metric in ("candidate_recall", "candidate_success_at"):
             key = f"{metric}_{k}"

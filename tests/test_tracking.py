@@ -74,7 +74,7 @@ class Stub:
 def _cfg():
     cfg = load_config("configs/whoweave.yaml")
     cfg["pipeline"]["seed"] = 7
-    cfg["wandb"].update(mode="offline", log_every_steps=1)
+    cfg["wandb"].update(enabled=True, mode="offline", log_every_steps=1)
     return cfg
 
 
@@ -428,3 +428,13 @@ def test_evaluation_reads_saved_summary_exactly_once(tmp_path, monkeypatch):
     recorded = next(row for _, row in stub.runs[0].logs if name in row)
     assert recorded[name] == diagnostic["delta"]["Full-mAP"][0]
     assert gpu_metrics("cpu") == {}
+
+
+def test_repository_defaults_never_send_even_with_credentials(tmp_path, monkeypatch):
+    cfg = load_config("configs/whoweave.yaml")
+    assert cfg["wandb"]["enabled"] is False and cfg["wandb"]["mode"] == "disabled"
+    monkeypatch.setenv("WANDB_API_KEY", "synthetic-credential-for-test")
+    stub = Stub()
+    with Tracker(cfg, tmp_path, "coarse", backend=stub) as tracker:
+        tracker.epoch(1, {"train/loss": 1.0})
+    assert not stub.runs

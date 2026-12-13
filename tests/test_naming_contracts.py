@@ -16,7 +16,12 @@ import torch
 from torch import nn
 
 from rcr.common.config import load_config
-from rcr.whoweave.ablation import ABLATION_LABELS, ABLATION_REGISTRY, build_reranker
+from rcr.whoweave.ablation import (
+    ABLATION_LABELS,
+    ABLATION_REGISTRY,
+    LEGACY_ABLATIONS,
+    build_reranker,
+)
 from rcr.whoweave.grounding.model import BINS, GEOMETRY, ReferenceSetGrounder
 
 # Legacy state-key map, test only. Sequential indices and parameter order are fixed.
@@ -210,7 +215,7 @@ class _OriginalGrounder(nn.Module):
 
 
 @pytest.mark.parametrize("seed", [0, 7, 21])
-@pytest.mark.parametrize("name", [None, *ABLATION_REGISTRY])
+@pytest.mark.parametrize("name", [None, *LEGACY_ABLATIONS])
 def test_reranker_state_mapping_is_byte_exact_bijection(name, seed):
     cfg = load_config("configs/whoweave.yaml")
     cfg["ablation"] = name
@@ -301,7 +306,7 @@ def test_noncanonical_artifacts_require_rebuild(tmp_path, monkeypatch, kind):
             from rcr.evaluation import runner
             from rcr.whoweave.coarse.contracts import SCORE_SCHEMA_VERSION
 
-            monkeypatch.setattr(runner, "load_rcr_data", lambda *a: None)
+            monkeypatch.setattr(runner, "load_rcr_data", lambda *a, **kw: None)
             monkeypatch.setattr(runner, "split_samples", lambda *a: [])
             cfg["coarse"]["output_dir"] = str(tmp_path)
             directory = coarse_output_directory(cfg)

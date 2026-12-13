@@ -1,17 +1,10 @@
 """Album names and connected components shared by split and bootstrap protocols."""
 
-import hashlib
-
 import numpy as np
 
 
 def album(image_id):
     return image_id.split("_", 1)[0]
-
-
-def album_bucket(component, modulus):
-    """Deterministic TRAIN calibration bucket of an album component."""
-    return int(hashlib.sha256(component.encode()).hexdigest(), 16) % modulus == 0
 
 
 def album_components(samples, image_ids=None):

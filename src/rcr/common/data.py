@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from rcr.common.io import index_unique, load_jsonl
+from rcr.common.io import index_unique
 from rcr.dataset.text import parse_selection_texts
 
 SPLIT_NAMES = ("train", "val", "test")
@@ -81,40 +81,85 @@ def inference_data(data: RCRInputs) -> RCRInputs:
 def load_rcr_inputs(
     final_dir: str | Path = "dataset/data/final",
     image_root: str | Path = "dataset/data/raw/images",
+    *,
+    splits=("train", "val"),
+    cfg=None,
 ) -> RCRInputs:
-    """Load public fields without retaining labels or opening head annotations."""
-    return _load_data(final_dir, image_root, inputs_only=True)
+    """Project only requested public values; never decode private Subject fields."""
+    return _load_data(
+        final_dir, image_root, inputs_only=True, requested=splits, cfg=cfg
+    )
 
 
 def _load_split_ids(final_dir: Path) -> dict[str, list[str]]:
     splits = {}
     for name in SPLIT_NAMES:
         path = final_dir / "splits" / f"{name}.txt"
-        splits[name] = [
-            line.strip()
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        splits[name] = (
+            []
+            if not path.exists()
+            else [
+                line.strip()
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+        )
     return splits
 
 
 def load_rcr_data(
     final_dir: str | Path = "dataset/data/final",
     image_root: str | Path = "dataset/data/raw/images",
+    *,
+    splits=("train", "val"),
+    cfg=None,
 ) -> RCRData:
-    """Load annotations for supervision, evaluation and provenance."""
-    return _load_data(final_dir, image_root, inputs_only=False)
+    """Decode requested supervision only (TRAIN/VAL by default); TEST is gated."""
+    return _load_data(
+        final_dir, image_root, inputs_only=False, requested=splits, cfg=cfg
+    )
 
 
-def _load_data(final_dir, image_root, *, inputs_only):
+def _load_data(final_dir, image_root, *, inputs_only, requested, cfg):
+    from rcr.common.json_views import project_object, public_sample, selected_jsonl
+
+    if not requested or set(requested) - set(SPLIT_NAMES):
+        raise ValueError("request explicit train/val/test splits")
+    if "test" in requested:
+        from rcr.common.protocol import require_test_access
+
+        if cfg is None:
+            raise PermissionError("TEST requires a verified official manifest")
+        require_test_access(cfg, labels=not inputs_only)
 
     final_dir = Path(final_dir)
     image_root = Path(image_root)
 
-    samples = load_jsonl(final_dir / "samples.jsonl")
-    images = load_jsonl(final_dir / "images.jsonl")
-    gallery = load_jsonl(final_dir / "gallery.jsonl")
-    manifest = json.loads((final_dir / "manifest.json").read_text(encoding="utf-8"))
+    splits = _load_split_ids(final_dir)
+    if any(not (final_dir / "splits" / f"{name}.txt").is_file() for name in requested):
+        raise FileNotFoundError("requested split routing file is missing")
+    wanted = {sid for name in requested for sid in splits[name]}
+    samples = selected_jsonl(
+        final_dir / "samples.jsonl",
+        "sample_id",
+        wanted,
+        project=public_sample if inputs_only else None,
+    )
+    images = selected_jsonl(
+        final_dir / "images.jsonl",
+        "image_id",
+        None,
+        project=lambda line: project_object(line, ("image_id", "path")),
+    )
+    gallery = selected_jsonl(
+        final_dir / "gallery.jsonl",
+        "image_id",
+        None,
+        project=lambda line: project_object(line, ("image_id",)),
+    )
+    manifest = project_object(
+        (final_dir / "manifest.json").read_text(encoding="utf-8"), ("version",)
+    )
 
     samples_by_id = index_unique(samples, "sample_id", "samples.jsonl")
     images_by_id = index_unique(images, "image_id", "images.jsonl")
@@ -130,7 +175,7 @@ def _load_data(final_dir, image_root, *, inputs_only):
         if len(set(ids)) != len(ids):
             raise ValueError(f"duplicate sample_id in {name}.txt")
         seen.update(ids)
-    if seen != set(samples_by_id):
+    if wanted != set(samples_by_id):
         raise ValueError("splits must contain every sample exactly once")
 
     inputs = RCRInputs(
@@ -146,7 +191,10 @@ def _load_data(final_dir, image_root, *, inputs_only):
     if inputs_only:
         return inference_data(inputs)
     gt_head_boxes_by_image = defaultdict(list)
-    for box in load_jsonl(final_dir / "head_boxes.jsonl"):
+    allowed_images = {i for name in requested for i in split_image_ids(inputs, name)}
+    for box in selected_jsonl(
+        final_dir / "head_boxes.jsonl", "image_id", allowed_images
+    ):
         gt_head_boxes_by_image[box["image_id"]].append(box)
     return RCRData(**vars(inputs), gt_head_boxes_by_image=dict(gt_head_boxes_by_image))
 

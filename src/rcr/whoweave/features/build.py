@@ -76,13 +76,30 @@ def build_feature_caches(cfg: dict, *, part: str = "all") -> None:
     if part != "detections":
         check_encoder_config(cfg)
     data_cfg = cfg["data"]
-    data = load_rcr_inputs(data_cfg["final_dir"], data_cfg["image_root"])
+    from rcr.common.protocol import require_test_access, require_training
+
+    splits = cfg["cache"]["splits"]
+    if "test" in splits:
+        require_test_access(cfg)
+        from rcr.whoweave.features.test_inputs import InferenceConfig
+
+        if not isinstance(cfg, InferenceConfig) or splits != ["test"]:
+            raise PermissionError(
+                "TEST public features require the separate extend-test-features stage"
+            )
+    else:
+        require_training(cfg)
+    data = load_rcr_inputs(
+        data_cfg["final_dir"], data_cfg["image_root"], splits=splits, cfg=cfg
+    )
+    covered_images = {g for split in splits for g in split_image_ids(data, split)}
+    gallery = [i for i in data.gallery_ids if i in covered_images]
     device = resolve_device(cfg)
     if part in ("all", "detections"):
         seed_feature_extraction(cfg)
         build_detection_cache(
-            data.gallery_ids,
-            [data.image_path(i) for i in data.gallery_ids],
+            gallery,
+            [data.image_path(i) for i in gallery],
             detection_root,
             cfg["detector"],
             device=device,
@@ -94,7 +111,8 @@ def build_feature_caches(cfg: dict, *, part: str = "all") -> None:
         if part == "detections":
             return
     detections = DetectionCache(detection_root)
-    detections.validate_gallery(data.gallery_ids)
+    if not set(gallery) <= set(detections.image_ids):
+        raise ValueError("configured public split images are missing from detections")
     detections.check_config(cfg["detector"])
     splits = cfg["cache"]["splits"]
     needed, references = cache_coverage(data, detections, splits)

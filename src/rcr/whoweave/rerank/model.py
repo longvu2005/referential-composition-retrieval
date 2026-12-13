@@ -13,24 +13,42 @@ import torch.utils.checkpoint
 from torch import Tensor, nn
 from torch.nn import Module
 
+from rcr.whoweave.rerank.evidence import (
+    gather_condition_views,
+    validate_condition_view_rows,
+)
+
 if TYPE_CHECKING:
     from rcr.whoweave.rerank.evidence import RerankerEvidence
 
 
 def reassign_condition_rows(
-    seg: Tensor, position: Tensor, counts: Tensor, seed: int
+    seg: Tensor, position: Tensor, counts: Tensor, seed: int, *, keys=None
 ) -> Tensor:
-    """Move condition evidence to another person within the same image."""
-    n = counts.long()[seg.long()]
-    generator = torch.Generator(device=seg.device).manual_seed(seed)
-    offset = 1 + (
-        torch.rand(len(seg), device=seg.device, generator=generator)
-        * (n - 1).clamp_min(1)
-    ).long().clamp_max((n - 2).clamp_min(0))
-    moved = torch.where(
-        n > 1, (position.long() + offset) % n.clamp_min(1), position.long()
-    )
-    return torch.arange(len(seg), device=seg.device) - position.long() + moved
+    """One nonzero cyclic shift per image, keyed by public query/image IDs.
+
+    No global RNG draws, Python hash, batch offset or chunk-dependent seeds.
+    ``keys`` maps segment indices to (sample_id, gallery image_id).
+    """
+    import hashlib
+    import json
+
+    result = torch.arange(len(seg), device=seg.device)
+    for segment in seg.unique().tolist():
+        use = torch.nonzero(seg == segment).flatten()
+        n = int(counts[segment])
+        if len(use) != n or sorted(position[use].tolist()) != list(range(n)):
+            raise ValueError("reassignment requires complete detection rows per image")
+        if n <= 1:
+            continue
+        key = keys[segment] if keys is not None else segment
+        digest = hashlib.sha256(
+            json.dumps([int(seed), key], separators=(",", ":")).encode()
+        ).digest()
+        shift = 1 + int.from_bytes(digest[:8], "big") % (n - 1)
+        ordered = use[position[use].long().argsort()]
+        result[use] = ordered[(position[use].long() + shift) % n]
+    return result
 
 
 class FrozenCosinePairReader(nn.Module):
@@ -69,6 +87,7 @@ class FrozenCosinePairReader(nn.Module):
                 run["within_candidate_position"][index],
                 run["flat_detection_counts"],
                 reassignment_seed,
+                keys=run.get("candidate_keys"),
             )
         ]
 
@@ -232,7 +251,7 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
         """APSI scene values, log-partitions [N, 2] and coverage [N]."""
         cache, T = ev.scene_tokens, ev.scene_logit_scale
         B, m = len(pick), run["correspondence_base_scores"].shape[1]
-        views = ev.condition_views[text.clamp_min(0)][:, :2].float()
+        views = gather_condition_views(ev.condition_views, text)[:, :2].float()
         vt = views @ cache.basis
         gamma = F.softplus(views @ self.text_scale_weight + self.text_scale_bias)
         value = pair.scene_value(vt, views, cache.basis)
@@ -284,12 +303,14 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
     ) -> list[Tensor]:
         """Mix crop/scene evidence for the same candidate person [N, R]."""
         k = sub.clamp(0, 1)
-        views2 = ev.condition_views[text.clamp_min(0)][:, :2].float()
+        views2 = gather_condition_views(ev.condition_views, text)[:, :2].float()
         l_self = (views2 @ self.crop_gate_weight + self.crop_gate_bias)[owner]
         share = torch.sigmoid(
             l_self
             - self.partition_gate_weight * (lse - math.log(ev.scene_tokens.token_count))
         )[:, k]
+        if getattr(self, "collect_pair_diagnostics", False):
+            self._gate_pairs = (share.detach(), covered.detach())
         cos[0] = torch.where(
             covered[:, None], share * cos[0] + (1 - share) * ctx[:, k], cos[0]
         )
@@ -340,13 +361,13 @@ class PersonEvidencePooling(nn.Module):
         self, e: Tensor, local: Tensor, member: Tensor, B: int, m: int
     ) -> Tensor:
         """Compute this component from its packed input tensors."""
-        total = torch.zeros(B * m, *e.shape[1:], device=e.device).index_add_(
-            0, local, e
-        )
+        total = torch.zeros(
+            B * m, *e.shape[1:], device=e.device, dtype=e.dtype
+        ).index_add_(0, local, e)
         count = torch.bincount(local, minlength=B * m).float()[:, None, None]
         most = self.maximum(total, local, e)
         pooled = torch.cat((total / (count + 1), most), -1).view(
-            B, m, -1, 2 * e.shape[-1]
+            B, m, e.shape[1], 2 * e.shape[-1]
         )
         weight = member[:, None, :, None].float()
         return (pooled * weight).sum(2) / weight.sum(2).clamp_min(1)
@@ -479,6 +500,9 @@ class IdentityBoundReranker(nn.Module):
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Return pair evidence, person segments, member mask and person owners."""
         device = ev.device
+        self.scene_interaction.mean_crop_share = None
+        self.scene_interaction._gate_pairs = None
+        self.scene_interaction.last_gate_contributions = None
         B, m = len(pick), run["correspondence_base_scores"].shape[1]
         lo, hi = (
             run["query_detection_offsets"][pick],
@@ -496,12 +520,37 @@ class IdentityBoundReranker(nn.Module):
             run["reference_detection_rows"][pick],
             run["reference_subject_indices"][pick],
         )
-        R = max(1, int((refs >= 0).sum(1).max()))
+        if ((refs < -1) | (refs >= len(ev.body))).any():
+            raise ValueError("corrupt reference detection row")
+        if ((rows < 0) | (rows >= len(ev.body))).any():
+            raise ValueError("corrupt candidate detection row")
+        if ((refs >= 0) & ((subject < 0) | (subject > 1))).any():
+            raise ValueError("corrupt reference Subject slot")
+        if refs.shape[1] == 0:
+            refs = refs.new_full((B, 1), -1)
+            subject = subject.new_full((B, 1), -1)
+        R = max(1, int((refs >= 0).sum(1).max())) if B else 1
         order = (refs < 0).float().argsort(dim=1, stable=True)[:, :R]
         refs, subject = refs.gather(1, order), subject.gather(1, order)
         text = run["condition_view_rows"][pick]
+        validate_condition_view_rows(ev.condition_views, text)
         member = (refs >= 0) & (text >= 0)[:, None]
+        # Queries without a valid view/member do not read another query's view,
+        # contribute candidate rows to APSI, or enter its diagnostics.
+        usable = member.any(1)[owner]
+        if not usable.all():
+            rows, local, owner, index = (
+                value[usable] for value in (rows, local, owner, index)
+            )
         flat_b, flat_r = torch.nonzero(member, as_tuple=True)
+        if rows.numel() == 0 or flat_b.numel() == 0:
+            # Match empty people in mixed batches. Retain the image features
+            # in residual fusion and the feature width of the active reader.
+            x = self.person_encoder[0].weight.new_zeros(
+                (rows.numel(), member.shape[1], self.person_encoder[0].in_features),
+                device=device,
+            )
+            return x, local, member, owner
         column = torch.zeros((B, R), dtype=torch.long, device=device)
         column[flat_b, flat_r] = torch.arange(len(flat_b), device=device)
         ref_rows = refs[flat_b, flat_r].long()
@@ -532,6 +581,17 @@ class IdentityBoundReranker(nn.Module):
         gather = column[owner]
         x = torch.stack([v.gather(1, gather) for v in (sim, *cos)], -1)  # (N, R, F)
         valid = member[owner]
+        gate = getattr(self.scene_interaction, "_gate_pairs", None)
+        if gate is not None:
+            shares, covered = gate
+            contributing = valid & covered[:, None]
+            actual = shares.gather(1, gather)[contributing]
+            self.scene_interaction.last_gate_contributions = (
+                actual,
+                int(valid.sum()),
+                int(contributing.sum()),
+            )
+            self.scene_interaction._gate_pairs = None
         return x * valid[..., None], local, member, owner
 
     def forward(
@@ -546,6 +606,10 @@ class IdentityBoundReranker(nn.Module):
         B, m = len(pick), run["correspondence_base_scores"].shape[1]
         x, local, member, owner = self.features(ev, run, pick, reassignment_seed)
         x = (x - stats["pair_features"][0]) / stats["pair_features"][1]
-        e = self.person_encoder(x) * member[owner][..., None]
-        z = self.person_pooling(e, local, member, B, m)
+        z = self.pool_person_features(x, local, member, owner, B, m, run, pick)
         return self.residual_fusion(z, ev, run, pick, stats)
+
+    def pool_person_features(self, x, local, member, owner, B, m, run, pick):
+        """Shared phi and pooling; ablations replace only the specified reduction."""
+        e = self.person_encoder(x) * member[owner][..., None]
+        return self.person_pooling(e, local, member, B, m)

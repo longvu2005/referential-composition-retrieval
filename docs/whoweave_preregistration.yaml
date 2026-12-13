@@ -1,0 +1,76 @@
+# Research plan only. This file is never merged into the main configuration.
+format: whoweave-bc-preregistration-1
+status: no-real-val-runs
+reference: post-A main; member average, learned ownership, adaptive APSI
+seeds: [0, 7, 21]
+primary_metrics: [Full-mAP, Macro Full-mAP]
+explanatory_metrics: [INDIVIDUAL, GROUP, DUAL, RELATIONAL, affected-query Full-mAP]
+diagnostic_metrics: [ID-R@1, CandidateRecall@500, success@500, time, peak-memory]
+grounding_primary_metric: aligned_subject_mean_f1
+grounding_explanatory_metrics: [full_identity_f1, full_identity_exact, identity_recall_all_queries, cross_subject_assignment_rate, all_identities_aligned_query_rate]
+affected_population_across_seeds: any-seed
+variant_delta: variant-minus-main
+probe_delta: main-minus-perturbed
+bootstrap: {unit: connected-album-component, draws: 8000, seed: 94, confidence: 0.95}
+equivalence_margin: null # OWNER DECISION, before seeing real VAL results.
+decision_rule: >-
+  Keep the post-A main until the owner decides after paired three-seed VAL.
+  Support a superiority claim only when both primary album-bootstrap intervals
+  exclude zero in the positive direction and the seed deltas agree in direction;
+  disclose affected-population size, seed SD, cost and any contradictory subsets.
+  An interval containing zero does not establish equivalence. No equivalence
+  decision is allowed until the owner records a margin before real VAL runs.
+  Incomplete, discordant or small affected populations mean insufficient evidence.
+  Combinations need a separately registered interaction experiment and reruns.
+mechanism_support_rule: >-
+  With delta = variant minus main, negative deltas favor retaining the removed
+  main mechanism. For retrieval controls, require both primary intervals below
+  zero and seed deltas agreeing in direction before claiming main superiority.
+  For grounding-only controls use aligned_subject_mean_f1 with paired seeds;
+  report detector coverage, full-ID metrics and contradictory subsets, and make
+  no retrieval claim without rebuilding and evaluating the dependent pipeline.
+  Neither direction automatically changes main. Fixed-checkpoint probes only
+  establish the diagnostic behavior stated for each probe.
+priority: [unbound-pooling, sentence-condition, without-apsi, without-position-logits, global-crop-share, without-bilinear-reader, subject-balanced-pooling, fixed-token-ownership, frozen-init-ownership]
+reranker:
+  without-apsi: {scope: reranker-only, mechanism: crop-only-body, basis: frozen-main}
+  image-sentence-context: {scope: reranker-only, mechanism: whole-image-context-plus-fusion, basis: frozen-main}
+  sentence-condition: {scope: reranker-only, mechanism: shared-sentence-views, basis: frozen-main}
+  without-bilinear-reader: {scope: reranker-only, mechanism: frozen-cosine-reader, basis: frozen-main}
+  without-max-pooling: {scope: reranker-only, mechanism: zero-max-channel, basis: frozen-main}
+  without-image-features: {scope: reranker-only, mechanism: zero-image-fusion-channel, basis: frozen-main}
+  reassigned-conditions: {scope: reranker-only, mechanism: stable-per-image-cyclic-derangement, basis: frozen-main}
+  next-candidate-scene: {scope: reranker-only, mechanism: next-candidate-scene, basis: frozen-main}
+  separate-scene-channel: {scope: reranker-only, mechanism: separate-fourth-scene-channel, basis: frozen-main}
+  without-position-logits: {scope: reranker-only, mechanism: no-relative-position-selection, basis: frozen-main}
+  with-appearance-affinity: {scope: reranker-only, mechanism: appearance-selection, basis: frozen-main}
+  subject-balanced-pooling: {scope: reranker-only, mechanism: mean-within-subject-then-public-S, basis: frozen-main}
+  subject-nonempty-pooling: {scope: reranker-only, mechanism: mean-within-nonempty-subjects, basis: frozen-main, priority: secondary}
+  fixed-token-ownership: {scope: reranker-only, mechanism: nearest-complete-mention-tie-shared, basis: frozen-main}
+  frozen-init-ownership: {scope: reranker-only, mechanism: unchanged-nine-initial-weights, basis: frozen-main}
+  frozen-init-ownership-end-to-end: {scope: ownership-and-dependent-evidence, mechanism: unchanged-nine-initial-weights, basis: refit-own-joint, priority: secondary}
+  global-crop-share: {scope: reranker-only, mechanism: one-learned-sigmoid-b, basis: frozen-main}
+  fixed-crop-share: {scope: reranker-only, mechanism: fixed-initial-share, basis: frozen-main, priority: secondary}
+  unbound-pooling: {scope: reranker-only, mechanism: within-image-cartesian-identity-condition, basis: frozen-main}
+grounding:
+  without-learned-matching: {owner_label: G1, scope: grounding, mechanism: native-cosines-only-matching}
+  without-text-geometry: {owner_label: G2, scope: grounding, mechanism: remove-direct-text-geometry-keep-relative-geometry}
+  without-person-context: {owner_label: G3, scope: grounding-and-end-to-end-retrieval, mechanism: remove-person-person-context}
+  without-count-prior: {owner_label: G4, scope: grounding, mechanism: no-count-loss-or-decode-prior-exclusive-nonempty}
+  without-within-set-contrast: {owner_label: G5, scope: grounding, mechanism: no-within-set-contrast-loss}
+optional_grounding:
+  person-scene: {owner_label: G6, status: not-implemented, reason: no-independent-person-anchored-reference-scene-input-in-grounding-contract}
+probes:
+  reassign-condition-rows: {scope: fixed-checkpoint, primary: Full-mAP-delta, claim: sensitivity-only}
+  view-swap: {scope: fixed-checkpoint, primary: DUAL-and-RELATIONAL-AP-delta, populations: [all, both-predicted-roles-and-distinct-views], negative-controls: [INDIVIDUAL, GROUP, sentence-condition], claim: sensitivity-only}
+  collision: {scope: fixed-checkpoint, primary: eligible-candidate-image-collision-rate, claim: soft-reader-proxy-only}
+  oracle-membership: {scope: fixed-checkpoint-VAL-only, primary: Full-mAP-on-same-full-ID-aligned-queries, claim: existing-detector-ceiling-diagnostic-only}
+
+# Conditional input probes added before any real protocol-v2 VAL measurement.
+component_probes:
+  scope: fixed-checkpoint-VAL-only
+  direction: main-minus-perturbed
+  arms: [identity-body-zero, identity-head-zero, base-identity-zero, base-caption-zero, base-coverage-zero, base-matched-zero, scene-coordinates-zero, neutral-train-moments]
+  fixed: [checkpoint, membership, candidate-order, tail, basis, fitted-statistics]
+  exception: neutral-train-moments-replaces-moments-with-zero-one-without-refitting
+  claim: sensitivity-only-not-end-to-end-removal-or-source-superiority

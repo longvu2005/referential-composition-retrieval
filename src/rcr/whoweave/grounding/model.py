@@ -26,6 +26,12 @@ def geometry_features(boxes: Tensor, heads: Tensor, valid: Tensor, size: int) ->
 
 
 class ReferenceSetGrounder(nn.Module):
+    learned_matching = True
+    text_geometry = True
+    person_context = True
+    use_count = True
+    within_set_contrast = True
+
     def __init__(self, cfg: dict):
         super().__init__()
         rank = cfg["matching_rank"]
@@ -74,18 +80,36 @@ class ReferenceSetGrounder(nn.Module):
             1, 2
         ) + self.head_cosine_scale * text @ head.transpose(1, 2)
         lifted = torch.cat((text, torch.ones_like(text[..., :1])), -1)
+        if self.learned_matching:
+            s = s + self.learned_matching_score(text, body, head)
+        if self.text_geometry:
+            s = s + self.text_geometry_score(tokens, tmask, geom)
+        if self.person_context:
+            s = s + self.person_context_score(cos, lifted, geom, det)
+        prior = (
+            F.log_softmax(self.count_prior(lifted), -1)
+            if self.use_count
+            else lifted.new_zeros(*lifted.shape[:-1], BINS)
+        )
+        return s, prior
+
+    def learned_matching_score(self, text, body, head):
         visual = torch.cat((body, head), -1)
         language = F.normalize(
             self.description_projection(self.match_drop(text)), dim=-1
         )
         vision = F.normalize(self.detection_projection(self.match_drop(visual)), dim=-1)
-        s = s + self.matching_logit_scale * language @ vision.transpose(1, 2)
+        return self.matching_logit_scale * language @ vision.transpose(1, 2)
+
+    def text_geometry_score(self, tokens, tmask, geom):
         tokens = F.normalize(tokens, dim=-1)
         weight = (
             self.token_attention(tokens).masked_fill(~tmask[..., None], -1e4).softmax(2)
         )  # [B,S,T,2]
         pooled = torch.einsum("bsth,bstd->bshd", weight, tokens).flatten(2)
-        s = s + self.geometry_projection(self.drop(pooled)) @ geom.transpose(1, 2)
+        return self.geometry_projection(self.drop(pooled)) @ geom.transpose(1, 2)
+
+    def person_context_score(self, cos, lifted, geom, det):
         centre, size = geom[..., 0:2], geom[..., 2:4].clamp_min(1e-3)
         delta = (
             (centre[:, None, :, :] - centre[:, :, None, :]) / size[:, :, None, :]
@@ -97,6 +121,9 @@ class ReferenceSetGrounder(nn.Module):
         )
         feats = torch.cat((delta, delta.abs(), ratio[..., None]), -1)
         K = geom.shape[1]
+        if K == 0:
+            # The decoder returns an empty set per Subject for an empty image.
+            return cos.new_zeros(cos.shape)
         allowed = (
             det[:, None, :]
             & det[:, :, None]
@@ -112,13 +139,11 @@ class ReferenceSetGrounder(nn.Module):
             log_pi[:, None] + (self.context_cosine_scale * cos)[:, :, None, :], -1
         )  # [B,S,K]
         has = allowed.any(-1)[:, None, :]
-        ctx = torch.where(
-            has,
-            ctx - ctx.detach().masked_fill(~has, 0).amax(-1, keepdim=True),
-            torch.zeros_like(ctx),
-        )
-        s = s + self.context_gain * torch.sigmoid(self.context_gate(lifted)) * ctx
-        return s, F.log_softmax(self.count_prior(lifted), -1)
+        # A padded zero must never beat a negative real context score.
+        center = ctx.detach().masked_fill(~has, -torch.inf).amax(-1, keepdim=True)
+        center = center.masked_fill(~has.any(-1, keepdim=True), 0.0)
+        ctx = torch.where(has, ctx - center, torch.zeros_like(ctx))
+        return self.context_gain * torch.sigmoid(self.context_gate(lifted)) * ctx
 
     def logits(self, s: Tensor, subj: Tensor) -> Tensor:
         """Exclusive logits over {background, Subjects} per detection [B, 1+S, K]."""
@@ -139,8 +164,21 @@ def membership_loss(
     s, prior = model(text, tokens, tmask, body, head, geom, det)
     ce = F.cross_entropy(model.logits(s, subj), target, reduction="none")
     member = ((ce * det).sum(1) / det.sum(1).clamp_min(1)).mean()
-    count_loss = F.nll_loss(prior[subj], count[subj])
+    count_loss = (
+        F.nll_loss(prior[subj], count[subj])
+        if model.use_count
+        else member.new_zeros(())
+    )
     loss = member + count_loss
+    if not model.within_set_contrast:
+        if terms is not None:
+            terms.update(
+                loss=float(loss.detach()),
+                membership_ce=float(member.detach()),
+                count_nll=float(count_loss.detach()),
+                contrast=0.0,
+            )
+        return loss, member
     negative = s.masked_fill(gold | ~det[:, None, :], -1e4).logsumexp(-1, keepdim=True)
     has_negative = (~gold & det[:, None, :]).any(-1, keepdim=True)
     term = torch.where(
@@ -204,3 +242,25 @@ def decode_member_sets(w: np.ndarray, prior: np.ndarray) -> list[list[int]]:
         for j in range(K):
             best_sets[int(w[:, j].argmax())].append(j)
     return [sorted(s) for s in best_sets]
+
+
+def decode_without_count(w: np.ndarray) -> list[list[int]]:
+    """Exclusive utility assignment; nonempty per role when feasible."""
+    S, K = w.shape
+    if S == 0:
+        return []
+    if K < S:
+        result = [[] for _ in range(S)]
+        for j in range(K):
+            result[int(w[:, j].argmax())].append(j)
+        return result
+    # Every remaining detection independently chooses positive best role/background.
+    role = w.argmax(0)
+    gain = np.maximum(w[role, np.arange(K)], 0)
+    # Mandatory assignment pays the opportunity cost of taking a free detection.
+    rows, cols = linear_sum_assignment(gain[None] - w)
+    selected = {int(j): int(s) for s, j in zip(rows, cols, strict=True)}
+    for j in range(K):
+        if j not in selected and gain[j] > 0:
+            selected[j] = int(role[j])
+    return [[j for j in sorted(selected) if selected[j] == s] for s in range(S)]

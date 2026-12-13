@@ -9,11 +9,16 @@ from rcr.common.protocol import pipeline_seed
 from rcr.common.provenance import config_digest, source_digest
 from rcr.common.torch_io import save_torch, tensor_digest
 
-FORMAT = "whoweave-fitted-phase-1"
+FORMAT = "whoweave-fitted-phase-2"
 
 
 def phase_path(cfg, phase):
     root = Path(cfg["grounding"]["predictions_path"]).parent.parent
+    if cfg["ablation"] == "frozen-init-ownership-end-to-end" and phase in (
+        "ownership",
+        "scene-basis",
+    ):
+        return root / "fitted" / cfg["ablation"] / f"{phase}.pt"
     if phase.startswith("normalization"):
         return Path(cfg["rerank"]["output_dir"]) / "normalization.pt"
     return root / "fitted" / f"{phase}.pt"
@@ -24,7 +29,12 @@ def phase_config_digest(cfg, phase):
 
     science = scientific_config(cfg)
     # Ablations share frozen upstream; normalization binds its variant.
-    science["ablation"] = None
+    science["ablation"] = (
+        cfg["ablation"]
+        if cfg["ablation"] == "frozen-init-ownership-end-to-end"
+        and phase in ("ownership", "scene-basis")
+        else None
+    )
     if phase != "normalization":
         science.pop("rerank")
     return config_digest(science)
@@ -34,6 +44,9 @@ def publish_phase(
     cfg, phase, values, inputs, *, details=None, tracker=None, tracking_metrics=None
 ):
     """TRAIN publication refuses mismatched existing artifacts."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     from rcr.common.config import runtime_config
 
     path = phase_path(cfg, phase)
@@ -74,12 +87,14 @@ def _track_phase(cfg, phase, path, record, tracker, metrics):
         stage = {
             "grounding": "grounding",
             "identity": "coarse",
-            "calibration": "coarse",
             "normalization": "rerank",
         }.get(phase, "evidence")
         folder = (
             Path(cfg["rerank"]["output_dir"])
             if stage == "rerank"
+            else Path(cfg["evidence"]["condition_views_path"]).parent
+            if stage == "evidence"
+            and cfg["ablation"] == "frozen-init-ownership-end-to-end"
             else phase_path(cfg, phase).parent.parent / stage
         )
         with Tracker(cfg, folder, stage) as owned:
@@ -114,6 +129,8 @@ def _track_phase(cfg, phase, path, record, tracker, metrics):
 
 def load_phase(cfg, phase, *, _seen=None):
     import json
+
+    cfg = getattr(cfg, "locked_config", cfg)
 
     path = phase_path(cfg, phase)
     sidecar = path.with_suffix(".json")
@@ -154,20 +171,35 @@ def load_phase(cfg, phase, *, _seen=None):
                 f"{phase}: upstream artifact missing or SHA changed: {name}"
             )
         if (
-            upstream.parent == path.parent
+            upstream == phase_path(cfg, upstream.stem)
             and upstream.suffix == ".pt"
             and upstream.with_suffix(".json").is_file()
         ):
             load_phase(cfg, upstream.stem, _seen=seen.copy())
     if phase == "normalization" and record.get("ablation") != cfg["ablation"]:
         raise ValueError("normalization ablation differs")
+    if phase == "normalization":
+        from rcr.whoweave.rerank.provenance import evidence_fingerprint
+
+        if record["details"].get("train_evidence") != evidence_fingerprint(
+            cfg, ("train",)
+        ):
+            raise ValueError("normalization: consumed TRAIN evidence content changed")
     return record
 
 
 def export_coarse_phases(cfg):
     """Publish selected TRAIN parameters/statistics as bound files."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     coarse = Path(cfg["coarse"]["checkpoint"])
     saved = torch.load(coarse, map_location="cpu", weights_only=False)
+    from rcr.whoweave.coarse.contracts import validate_checkpoint_contract
+    from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
+
+    validate_checkpoint_contract(saved)
+    ReferenceMembershipPredictions.from_config(cfg).check_checkpoint(saved)
     root = Path(cfg["grounding"]["predictions_path"]).parent
     ground = publish_phase(
         cfg,
@@ -183,12 +215,11 @@ def export_coarse_phases(cfg):
             )
         ],
     )
-    identity = publish_phase(
+    return publish_phase(
         cfg, "identity", saved["identity_projections"], [ground, coarse]
     )
-    return publish_phase(cfg, "calibration", saved["calibration"], [identity, coarse])
 
 
 def verify_evidence_phases(cfg):
-    for phase in ("calibration", "ownership", "scene-basis", "pretrained"):
+    for phase in ("identity", "ownership", "scene-basis", "pretrained"):
         load_phase(cfg, phase)

@@ -1,0 +1,99 @@
+# Locked training and evaluator boundaries
+
+The production entry point is `tools/run.py`; Python guards also protect direct
+stage functions. `ALLOW_TEST=1` never authorizes fitting. TRAIN/VAL works without a
+TEST annotation export or TEST split file. Canonical cache splits remain
+`[train, val]`; even detection extraction follows these splits.
+
+| Stage | Fit input | Completed budget | VAL selection |
+| --- | --- | --- | --- |
+| Grounding | TRAIN, five album/family-disjoint OOF fits plus full TRAIN | 15 epochs for full and every fold | Full-model aligned-subject membership F1 at 5/10/15; earliest unrounded tie; every fold predicts at the same selected epoch |
+| Identity | TRAIN body/head objective | 10 sampling epochs; actual updates recorded | CandidateRecall@500, then base Full-mAP at 3/7/10; earliest unrounded tie |
+| Ownership and basis | TRAIN, same upstream seed | 150 ownership updates; frozen TRAIN basis | No split-specific refitting |
+| Reranker | TRAIN lists containing positive and negative candidates | 20 epochs | Mean of Full-mAP and Macro Full-mAP at 5/10/15/20; earliest unrounded tie |
+
+Seeds 0, 7 and 21 are separate complete pipelines, with no ensemble. Existing
+resume checks retain RNG, optimizer, sampler, input signature and batch progress.
+`require_training` rejects TEST splits, TEST permission flags and the active TEST
+gate before IO. This applies to train, resume, fit, normalization publication and
+selection producers. Pure verification of an already locked VAL table cannot
+publish a checkpoint or invoke a fit function.
+
+After every required arm has completed TRAIN/VAL, run the separate `lock` stage.
+`official_methods()` includes main and every registry entry not explicitly marked
+exploratory. Neither an evaluation subset nor `ablation all` can shrink this list.
+A pipeline lock binds the variant, seed, scientific configuration, source,
+selected checkpoints, full selection tables, complete full/OOF epoch budgets,
+fitted phases and their recursively validated input closure. The official
+manifest binds the entire seed × method matrix, environment-lock bytes, runtime,
+annotation-file hashes and split/gallery-file hashes. Opaque byte hashing does
+not decode annotations. Verification checks the saved locks and every input SHA
+before any TEST evidence or evaluator label access; a missing seed/arm is an
+error, never a request to train it. SHA reads are deduplicated within one matrix
+check; each evaluator-label boundary performs a fresh check. Runtime environment
+comparison excludes transient in-process thread/determinism switches; their
+stage-specific configurations and actual checkpoint runtimes remain locked.
+
+The only TEST sequence is:
+
+```text
+verify the complete official manifest
+  → extend public frozen TEST features if absent
+  → predict TEST membership with the locked full grounder
+  → build label-free TEST bank, condition views and scene projections
+  → score with locked same-seed/variant models and TRAIN normalization
+  → verify the complete manifest again, join evaluator labels, compute metrics
+```
+
+TEST public features use frozen pretrained towers and detector, with no learned
+parameter, basis, ownership, normalization or checkpoint selection update. A
+complete compatible public cache can be reused; otherwise the extension lives
+under `pipeline.output_root/public-test-features/`, with a parent-manifest SHA and
+checksums for index and shard files. TEST evidence always has separate paths:
+`candidate-banks/test/`, and `*-test.pt` / `*-test.json` view and scene files.
+TRAIN/VAL cache indices, banks, views and projections remain immutable. No TEST
+labels are written to a candidate bank. The evaluator joins by sample ID and
+canonical gallery image ID, validating the complete head and tail.
+
+`json_views.py` scans structural value spans in the immutable combined JSONL
+files. Only requested TRAIN/VAL rows are deserialized for supervision. Public
+sample decoding allowlists image ID, text and Subject IDs; private nested Subject
+values are skipped without deserialization. Head annotations are opened only by
+the annotated loader and only requested image records are decoded. Split files
+are public routing metadata. No dataset files are rewritten. `scoring_run` and `public_evidence` form the
+model boundary: positive masks, case labels, album components, GT identity/boxes
+and target IDs cannot enter the scorer. The tensor-cache view also omits the
+label-bank container, so labels are absent from both model arguments. TRAIN loss and VAL metrics retain their
+separate supervision view. The label-perturbation fixtures deliberately bypass
+file provenance for the pure scoring comparison; a separate test confirms that
+edited source annotation bytes are rejected by official provenance.
+
+Output namespaces have distinct roots. The defaults are
+`runs/official/whoweave-v2` and `results/official/whoweave-v2`. Custom reproduction,
+exploratory, oracle and historical work must use corresponding separate root
+components. The official lock rejects a different namespace or nested run/result
+roots. Historical `results/experiments` and `runs/proposed` remain historical;
+copying a metric file does not create a compatible official lock. An oracle
+membership diagnostic remains VAL-only and cannot be promoted to an official arm.
+
+Commands below are templates for later owner authorization, not permission to
+open real TEST in the review session:
+
+```bash
+bash scripts/whoweave.bash train
+bash scripts/whoweave.bash val
+bash scripts/whoweave.bash ablation all
+bash scripts/whoweave.bash lock
+ALLOW_TEST=1 bash scripts/whoweave.bash test
+```
+
+`ablation` always trains and evaluates VAL, including if `ALLOW_TEST=1` was left in
+the shell. `test` evaluates main and all required variants after verification; it
+never calls train, fit, normalization or selection. Direct Python TEST calls need
+the gate and the same complete official manifest. Use `lock-official`,
+`verify-official` and `extend-test-features` for explicit CLI stages. Read
+[TEST history](whoweave_test_history.md) before making any independence claim.
+
+The local gitignored `tools/modal_runtime.py` and `tools/modal_sync.py` are excluded
+from the review bundle. They retain stale BHC references and are not imported by
+tracked source, CLI, driver or tests. They were not edited in this pass.

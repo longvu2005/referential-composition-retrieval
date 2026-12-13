@@ -42,7 +42,7 @@ def _cohort(root, *, ablation=None, split="val", shift=0.0):
         query = _query(seed, shift, split)
         manifest = {
             "created_at": "2026-12-12T00:00:00+00:00",
-            "format": "whoweave-evaluation-3",
+            "format": "whoweave-evaluation-4",
             "config_digest": hashlib.sha256(f"cfg-{ablation}".encode()).hexdigest(),
             "comparison_config_digest": "common-scoring",
             "data_snapshot": {"md5": "md5", "sha256": "data"},
@@ -54,6 +54,7 @@ def _cohort(root, *, ablation=None, split="val", shift=0.0):
                 "condition_views": "views",
             },
             "source_digest": "source",
+            "gallery_ids_sha256": "c" * 64,
             "runtime": {"torch": "2.5.1", "cuda": None, "gpu": None},
             "deterministic": True,
             "seeds": {"fit": [0, 7, 21], "coarse": [0, 21]},

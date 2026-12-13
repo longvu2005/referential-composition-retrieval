@@ -43,11 +43,11 @@ from rcr.whoweave.ablation import (
     load_reranker_evidence,
     normalization_probe,
 )
-from rcr.whoweave.rerank.evidence import RerankerEvidence
+from rcr.whoweave.rerank.evidence import RerankerEvidence, public_evidence, scoring_run
 from rcr.whoweave.rerank.metrics import listwise_loss
 from rcr.whoweave.rerank.provenance import evidence_fingerprint
 
-CHECKPOINT_FORMAT = "whoweave-residual-reranker-5"
+CHECKPOINT_FORMAT = "whoweave-residual-reranker-7"
 
 
 def _device(cfg):
@@ -65,32 +65,93 @@ def reranker_config_digest(cfg: dict) -> str:
     )[:16]
 
 
-@torch.no_grad()
-def fit_normalization_moments(
-    ev: RerankerEvidence, runs: list[dict], pool: torch.Tensor, cfg: dict
-) -> dict:
-    """Fit TRAIN normalization moments of frozen pair and image evidence."""
-    settings = cfg["rerank"]["train"]
-    flat = torch.cat([run["image_features"][pool].flatten(0, 1) for run in runs])
-    stats = {"image_features": (flat.mean(0), flat.std(0).clamp_min(1e-6))}
-    probe = normalization_probe(cfg).to(ev.device)
-    total, square, count = 0.0, 0.0, 0.0
-    limit, step = (
-        min(len(pool), settings["normalization_query_limit"]),
-        settings["normalization_batch_size"],
-    )
-    for run in runs:
-        for start in range(0, limit, step):
-            x, _, member, owner = probe.features(ev, run, pool[start : start + step])
-            rows = x[member[owner]].double()
-            total, square, count = (
-                total + rows.sum(0),
-                square + (rows**2).sum(0),
-                count + len(rows),
+class StreamingMoments:
+    """Merge centered FP64 moments; population pairs, sample image deviation."""
+
+    def __init__(self):
+        self.count = 0
+        self.mean = self.m2 = None
+
+    def update(self, rows):
+        rows = rows.detach().double()
+        if not len(rows):
+            return
+        if not torch.isfinite(rows).all():
+            raise ValueError("normalization evidence must be finite")
+        n = len(rows)
+        mean = rows.mean(0)
+        m2 = (rows - mean).square().sum(0)
+        if not self.count:
+            self.mean, self.m2, self.count = mean, m2, n
+            return
+        delta = mean - self.mean
+        total = self.count + n
+        self.m2 = self.m2 + m2 + delta.square() * (self.count * n / total)
+        self.mean = self.mean + delta * (n / total)
+        self.count = total
+
+    def finish(self, *, correction=0, empty_width=None, device="cpu"):
+        if not self.count:
+            if empty_width is None:
+                raise ValueError("no valid rows for normalization")
+            # No person evidence contributes: neutral normalization is explicit.
+            return (
+                torch.zeros(empty_width, device=device),
+                torch.ones(empty_width, device=device),
             )
-    mean = total / count
-    std = (square / count - mean**2).clamp_min(0).sqrt().clamp_min(1e-6)
-    stats["pair_features"] = (mean.float(), std.float())
+        std = (
+            (self.m2 / max(1, self.count - correction))
+            .clamp_min(0)
+            .sqrt()
+            .clamp_min(1e-6)
+        )
+        return self.mean.float(), std.float()
+
+
+@torch.no_grad()
+def fit_normalization_moments(ev, runs, pool, cfg, *, diagnostics=None):
+    """Full TRAIN, valid frozen pre-APSI cosine pairs, streaming FP64 moments.
+
+    All query IDs must occur once; chunk size and bank order cannot select a prefix.
+    Image features retain sample std; pair features use population std and 1e-6 floor.
+    """
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
+    if any(run.get("split", "train") != "train" for run in runs):
+        raise PermissionError("normalization fitting requires TRAIN, never VAL/TEST")
+    step = cfg["rerank"]["train"]["normalization_batch_size"]
+    probe = normalization_probe(cfg).to(ev.device)
+    image, pair = StreamingMoments(), StreamingMoments()
+    query_ids = []
+    pair_width = None
+    for run in runs:
+        n = len(run["sample_ids"])
+        if sorted(pool.cpu().tolist()) != list(range(n)):
+            raise ValueError("normalization requires every TRAIN query exactly once")
+        query_ids.append(sorted(run["sample_ids"]))
+        for indices in pool.split(step):
+            image.update(run["image_features"][indices].flatten(0, 1))
+            x, _, member, owner = probe.features(
+                public_evidence(ev), scoring_run(run), indices
+            )
+            pair_width = x.shape[-1]
+            pair.update(x[member[owner]])
+    stats = {
+        "image_features": image.finish(correction=1),
+        "pair_features": pair.finish(empty_width=pair_width, device=ev.device),
+    }
+    if diagnostics is not None:
+        diagnostics.update(
+            policy="full-train-streaming-fp64-v1",
+            query_ids_sha256=tensor_digest(query_ids),
+            queries=sum(map(len, query_ids)),
+            pair_rows=pair.count,
+            image_rows=image.count,
+            empty_pair_policy="mean=0,std=1",
+            pair_correction=0,
+            image_correction=1,
+        )
     return stats
 
 
@@ -106,6 +167,9 @@ def fit_reranker(
     tracker: Tracker | None = None,
 ) -> tuple[Module, dict, list[dict]]:
     """Train one model on every TRAIN query; returns (model, stats, history)."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     settings = cfg["rerank"]["train"]
     device = ev.device
     configure_determinism(cfg["runtime"]["deterministic"])
@@ -172,7 +236,7 @@ def fit_reranker(
             optimizer.zero_grad(set_to_none=True)
             loss_value = 0.0
             scores = run["correspondence_base_scores"][pick] + model(
-                ev, run, pick, stats
+                public_evidence(ev), scoring_run(run), pick, stats
             )
             loss = listwise_loss(scores, run["full_positive_mask"][pick])
             loss.backward()
@@ -311,6 +375,9 @@ def fit_reranker(
 
 def fit_normalization_phase(cfg, ev):
     """Fit once on TRAIN; later fits/resumes restore the recorded probe RNG state."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     from rcr.common.runtime import rng_state
     from rcr.whoweave.fitted import load_phase, phase_path, publish_phase
 
@@ -320,10 +387,12 @@ def fit_normalization_phase(cfg, ev):
     seed_everything(pipeline_seed(cfg))
     runs = ev.banks["train"]
     pool = torch.arange(len(runs[0]["sample_ids"]), device=ev.device)
-    moments = fit_normalization_moments(ev, runs, pool, cfg)
+    diagnostics = {}
+    moments = fit_normalization_moments(ev, runs, pool, cfg, diagnostics=diagnostics)
     values = {
         "moments": {k: tuple(t.cpu() for t in v) for k, v in moments.items()},
         "rng_after_probe": rng_state(),
+        "fit_diagnostics": diagnostics,
     }
     publish_phase(
         cfg,
@@ -331,9 +400,13 @@ def fit_normalization_phase(cfg, ev):
         values,
         [
             phase_path(cfg, p)
-            for p in ("scene-basis", "ownership", "calibration", "pretrained")
+            for p in ("scene-basis", "ownership", "identity", "pretrained")
+        ]
+        + [
+            Path(cfg["evidence"]["candidate_bank_dir"])
+            / f"candidate-bank-seed-{pipeline_seed(cfg)}-train.pt",
         ],
-        details={"train_evidence": evidence_fingerprint(cfg)},
+        details={"train_evidence": evidence_fingerprint(cfg), **diagnostics},
         tracking_metrics={
             "normalization/fit_seconds": time.perf_counter() - started,
             "normalization/train_queries": len(pool),
@@ -344,6 +417,9 @@ def fit_normalization_phase(cfg, ev):
 
 def train_reranker(cfg: dict) -> None:
     """Fit a single independent pipeline, resuming only matching epoch state."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     device, seed = _device(cfg), pipeline_seed(cfg)
     if cfg["ablation"] is not None:
         from rcr.common.protocol import require_locked_upstream
@@ -412,7 +488,6 @@ def train_reranker(cfg: dict) -> None:
     ):
         if path.exists():
             record_artifact(path, provenance)
-    if cfg["ablation"] is None:
-        from rcr.common.protocol import pipeline_lock
+    from rcr.common.protocol import pipeline_lock
 
-        pipeline_lock(cfg, write=True)
+    pipeline_lock(cfg, write=True)

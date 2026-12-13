@@ -26,7 +26,7 @@ component or evidence hook:
 
 Training and evaluation use `build_reranker` and `load_reranker_evidence`. RerankerEvidence subclasses
 extend `load_views`, `load_context` and `context_files`; the default loader has no
-ablation branches. Checkpoint format `whoweave-residual-reranker-4` records the ablation at the
+ablation branches. Checkpoint format `whoweave-residual-reranker-7` records the ablation at the
 checkpoint root and in its configuration, includes it in the config digest, and
 rejects a different ablation during evaluation.
 
@@ -57,9 +57,11 @@ bundle, coarse seeds 0 and 21, fit seed 0 and two TRAIN epochs. For the default
 model and all 11 ablations, tests compare six tensors: fresh
 VAL scores, trained VAL scores, reassigned-condition VAL scores, view-swap VAL
 scores, and pair-evidence mean and standard deviation. Each score tensor stacks
-both coarse seeds. Comparisons use raw tensor bytes whenever the running torch
-version matches the recorded 2.5.1; other versions use
-`torch.allclose(rtol=1e-5, atol=1e-6)` and print both versions. The recorded CPU
+both coarse seeds. Raw bytes are required only on the complete recorded runtime in
+`tests/data/rerank_golden.runtime.json` (OS, BLAS/build, torch and threads).
+Other runtimes retain the existing frozen-score/moment tolerance
+`rtol=1e-5, atol=1e-6`; trained/perturbed byte differences are traced rather than
+asserted portable. Production repeat/resume/ranking contracts run everywhere. The recorded CPU
 environment is Python 3.12.2 / torch 2.5.1. The main model's six tensors are
 unchanged. The fixture files and their historical metadata are immutable; the naming pass
 only translates their keys inside tests.
@@ -70,3 +72,12 @@ PYTHONPATH=src:. python3 -m pytest -q -p no:cacheprovider tests/test_whoweave.py
 
 The flow suite only reads the frozen reference. Use the recorded CPU runtime
 for bit-exact comparisons; do not replace the reference to hide a regression.
+
+
+The B/C controls add eight registry keys and a separate priority list. See
+[the control definitions, dependency scopes and commands](../../../../docs/whoweave_bc_controls.md)
+and [pre-registration](../../../../docs/whoweave_preregistration.yaml).
+The historical adapter alone retains the old non-bijective reassignment and
+batch-offset seed for immutable golden regression. Production uses a stable,
+per-image cyclic derangement. Historical goldens cover only the original eleven
+keys; every new arm has separate production forward/backward/parity tests.

@@ -343,8 +343,8 @@ def _prepare_scene(cfg, data, root, detections, needed, roi):
     )
     cache_cfg = cfg["cache"]
     build_image_feature_cache(
-        data.gallery_ids,
-        [data.image_path(i) for i in data.gallery_ids],
+        detections.image_ids,
+        [data.image_path(i) for i in detections.image_ids],
         root,
         FrozenImageEncoder(backbone).to(device),
         _LetterboxProcessor(processor, image_cfg["scene_size"]),

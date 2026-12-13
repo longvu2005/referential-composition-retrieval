@@ -1,19 +1,14 @@
-"""Fit identity correspondence + Bound Hybrid Context components and calibration on
-TRAIN, then select checkpoints
-using VAL.
-"""
+"""Fit identity correspondence on TRAIN; select by VAL recall, base mAP, epoch."""
 
 from __future__ import annotations
 
 import json
 from copy import deepcopy
 from pathlib import Path
-from time import perf_counter
 
 import torch
 from torch import Tensor
 
-from rcr.common.albums import album_components
 from rcr.common.config import (
     save_config,
     training_operation_settings,
@@ -35,15 +30,7 @@ from rcr.common.provenance import (
 )
 from rcr.common.runtime import numerical_runtime, resolve_device, seed_everything
 from rcr.common.torch_io import save_torch
-from rcr.common.tracking import Tracker, fitted_metrics
-from rcr.whoweave.coarse.calibration import (
-    calibration_training_settings,
-    fit_fallback_margin,
-    fit_hybrid_context_scale,
-    fit_identity_confidence,
-    link_labels,
-)
-from rcr.whoweave.coarse.conditions import parse_subject_conditions
+from rcr.common.tracking import Tracker
 from rcr.whoweave.coarse.contracts import (
     contracts_record,
     scoring_values,
@@ -56,8 +43,8 @@ from rcr.whoweave.coarse.membership import (
     ReferenceMembershipPredictions,
     load_reference_membership,
 )
-from rcr.whoweave.coarse.model import CoarseRetrievalModel, build_checkpoint
-from rcr.whoweave.coarse.ranking import retrieval_settings, retrieve_rankings
+from rcr.whoweave.coarse.model import build_checkpoint
+from rcr.whoweave.coarse.ranking import retrieval_settings
 from rcr.whoweave.coarse.selection import ensure_selection, validate_candidate
 from rcr.whoweave.coarse.supervision import TrainIdentityLabels, identity_codes
 from rcr.whoweave.coarse.training_run import (
@@ -75,99 +62,22 @@ from rcr.whoweave.features.encoders import (
 from rcr.whoweave.features.store import GalleryCache, gallery_cache_options
 
 
-def _training_config(cfg, *, keep_checkpoint=False):
+def _training_config(cfg):
     cfg = deepcopy(cfg)
     check_encoder_config(cfg)
-    if not keep_checkpoint:
-        validate_training_schedule(cfg)
-        cfg["coarse"].update(
-            {k: v for k, v in training_operation_settings(cfg).items() if k != "wandb"}
-        )
-        cfg["wandb"] = training_operation_settings(cfg)["wandb"]
-        cfg["coarse"]["retrieve"] = retrieval_settings(cfg["coarse"]["retrieve"])
-        name = "best.pt" if cfg["coarse"]["validation"]["enabled"] else "last.pt"
-        cfg["coarse"]["checkpoint"] = str(Path(cfg["coarse"]["output_dir"]) / name)
+    validate_training_schedule(cfg)
+    cfg["coarse"].update(
+        {k: v for k, v in training_operation_settings(cfg).items() if k != "wandb"}
+    )
+    cfg["wandb"] = training_operation_settings(cfg)["wandb"]
+    cfg["coarse"]["retrieve"] = retrieval_settings(cfg["coarse"]["retrieve"])
+    name = "best.pt" if cfg["coarse"]["validation"]["enabled"] else "last.pt"
+    cfg["coarse"]["checkpoint"] = str(Path(cfg["coarse"]["output_dir"]) / name)
     cfg["split"] = "val"
     for key in list(cfg):
         if key.startswith("selected_"):
             del cfg[key]
     return cfg
-
-
-def recalibrate(cfg: dict) -> Path:
-    """Refit TRAIN calibration for an existing checkpoint into
-    coarse.output_dir/best.pt.
-    """
-    from rcr.whoweave.coarse.retrieve import load_checkpoint
-
-    cfg = _training_config(cfg, keep_checkpoint=True)
-    source, source_sha256 = load_checkpoint(cfg["coarse"]["checkpoint"])
-    output = Path(cfg["coarse"]["output_dir"])
-    require_new_run(output)
-    device = resolve_device(cfg)
-    seed_everything(source["seed"], deterministic=cfg["runtime"]["deterministic"])
-    data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
-    cache = GalleryCache(**gallery_cache_options(cfg))
-    cache.validate_gallery(data.gallery_ids)
-    prompts = PooledTextCache(cfg["data"]["pooled_text_cache"])
-    memberships = ReferenceMembershipPredictions.from_config(cfg)
-    labels = TrainIdentityLabels(
-        data,
-        cache.detections,
-        settings=cfg["supervision"],
-        cache_file=cfg["supervision"]["cache_path"],
-    )
-    model = CoarseRetrievalModel.from_checkpoint(source, memberships)
-    values, report = _calibrate(
-        cfg,
-        data,
-        cache,
-        model,
-        prompts,
-        memberships,
-        labels,
-        identity_codes(data),
-        device,
-    )
-    labels.save()
-    checkpoint = build_checkpoint(
-        **{
-            key: source[key]
-            for key in (
-                "seed",
-                "encoder",
-                "detector",
-                "contracts",
-                "identity_projections",
-                "scoring",
-            )
-        },
-        calibration=values,
-        training={
-            **source["training"],
-            "mode": "recalibrated",
-            "calibrated_from": source_sha256,
-            "train_split_sha256": split_fingerprint(data, "train"),
-            "calibration_report": report,
-        },
-        provenance=source["provenance"],
-    )
-    output.mkdir(parents=True, exist_ok=True)
-    path = output / "best.pt"
-    save_torch(checkpoint, path)
-    record_artifact(
-        path,
-        artifact_provenance(
-            cfg,
-            device,
-            seeds={"coarse": source["seed"]},
-            membership_sha256=memberships.sha256,
-        ),
-    )
-    cfg["coarse"]["checkpoint"] = str(path)
-    save_config(output / "config.yaml", cfg)
-    print(f"Recalibrated {source_sha256} -> {path}", flush=True)
-    return path
 
 
 def train_slot_labels(
@@ -187,99 +97,11 @@ def train_slot_labels(
     return values
 
 
-def _calibrate(cfg, data, cache, model, prompts, memberships, labels, codes, device):
-    """Fit confidence, fallback margin and Bound Hybrid Context scale on TRAIN
-    shortlists.
-    """
-    settings = calibration_training_settings(cfg["coarse"]["train"]["calibration"])
-    samples = split_samples(data, "train")
-    collected = []
-    retrieve_rankings(
-        samples,
-        cache,
-        model,
-        prompts,
-        device,
-        gallery_ids=split_image_ids(data, "train"),
-        description="TRAIN calibration",
-        settings=cfg["coarse"]["retrieve"],
-        collect=collected,
-    )
-    threshold = model.scoring["assignment_threshold"]
-    rows, gaps, bound_context_scores, support = [], [], [], []
-
-    def slot_codes(image):
-        return torch.tensor(
-            [codes.get(identity, 0) if identity else 0 for identity in labels(image)],
-            dtype=torch.long,
-        )
-
-    for sample, item, component in zip(
-        samples, collected, album_components(samples), strict=True
-    ):
-        bound_context_scores.append(item["bound_context_scores"])
-        support.append(item["support"])
-        if not item["eligible"] or not item["complete"].any():
-            continue
-        reference = cache.by_id[sample["query_image_id"]]
-        reference_labels = slot_codes(reference)
-        groups = [
-            torch.tensor([codes.get(str(pid), -1) for pid in subject["identity_ids"]])
-            for subject in sample["subjects"]
-        ]
-        complete = item["complete"]
-        targets = item["targets"][complete]
-        slots = item["target_slots"][complete]
-        target_labels = torch.stack(
-            [slot_codes(int(t))[s] for t, s in zip(targets, slots, strict=True)]
-        )
-        member = item["reference_membership"].gt(0)
-        if item["features"] is not None:
-            sources = member.long().argmax(1)
-            rows.append(
-                {
-                    "x": item["features"],
-                    "label": link_labels(
-                        groups, reference_labels, sources, target_labels
-                    ),
-                    "album": str(component),
-                }
-            )
-        if parse_subject_conditions(sample) is None or any(
-            len(group) != 1 for group in groups
-        ):
-            continue
-        expected = torch.stack([torch.isin(reference_labels, g) for g in groups])
-        if (member & expected).any(1).sum() != 2:
-            continue
-        correct = target_labels.eq(torch.cat(groups)).all(1)
-        gaps.extend((item["minimum"][complete][correct] - threshold).tolist())
-    confidence = fit_identity_confidence(
-        rows, settings["confidence_l2"], settings["diagnostic_album_modulus"]
-    )
-    margin = fit_fallback_margin(gaps, settings["fallback_margin_floor"])
-    scale, scale_queries = fit_hybrid_context_scale(
-        torch.stack(bound_context_scores),
-        torch.stack(support),
-        settings["min_context_candidates"],
-        settings["context_scale_floor"],
-    )
-    return {
-        "confidence": confidence,
-        "fallback_identity_margin": margin,
-        "hybrid_context_scale": scale,
-    }, {
-        "queries": len(samples),
-        "confidence_queries": len(rows),
-        "margin_pairs": len(gaps),
-        "scale_queries": scale_queries,
-    }
-
-
 def train(cfg: dict, *, resume: bool = False) -> Path:
-    """Fit identity projections and calibration on TRAIN, then publish the VAL-selected
-    checkpoint.
-    """
+    """Fit identity projections on TRAIN and publish the VAL-selected checkpoint."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     cfg = _training_config(cfg)
     output = Path(cfg["coarse"]["output_dir"])
     if resume == "auto" and not (output / "last.pt").exists():
@@ -294,6 +116,9 @@ def train(cfg: dict, *, resume: bool = False) -> Path:
 
 
 def _train(cfg, output, resume):
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     cache_paths(cfg)
     seed = pipeline_seed(cfg)
     seed_everything(seed, deterministic=cfg["runtime"]["deterministic"])
@@ -435,35 +260,8 @@ def _fit_stages(
             "identity_projections": weights,
             "scoring": signature["scoring"],
         }
-        provisional = build_checkpoint(
-            **common,
-            calibration={
-                "confidence": None,
-                "fallback_identity_margin": 1.0,
-                "hybrid_context_scale": 1.0,
-            },
-            training={"mode": "provisional", "membership_sha256": memberships.sha256},
-            provenance={"membership_sha256": memberships.sha256},
-        )
-        model = CoarseRetrievalModel.from_checkpoint(provisional, memberships)
-        calibration_started = perf_counter()
-        values, report = _calibrate(
-            cfg, data, cache, model, prompts, memberships, labels, codes, device
-        )
-        labels.save()
-        if run.tracker is not None:
-            run.tracker.event(
-                f"calibration/{epoch}",
-                {
-                    "epoch": epoch,
-                    "calibration/seconds": perf_counter() - calibration_started,
-                    **{f"calibration/{k}": v for k, v in report.items()},
-                    **fitted_metrics(values, "calibration"),
-                },
-            )
         checkpoint = build_checkpoint(
             **common,
-            calibration=values,
             training={
                 "mode": "trained",
                 "initialization": "random",
@@ -474,7 +272,6 @@ def _fit_stages(
                 "membership_sha256": memberships.sha256,
                 "train_images": len(train_images),
                 "train_queries": len(train_samples),
-                "calibration_report": report,
             },
             provenance={
                 "source_sha256": signature["source"],

@@ -13,7 +13,7 @@ from statistics import fmean
 from rcr.common.io import atomic_write_text
 from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.provenance import BENCHMARK_FIELDS, PROTOCOL, digest_json
-from rcr.whoweave.coarse.contracts import (
+from rcr.whoweave.coarse.schema import (
     SCORING_KEYS,
 )
 

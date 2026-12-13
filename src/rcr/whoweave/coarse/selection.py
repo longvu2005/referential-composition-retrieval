@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 
 
 def _write_selection(cfg, output, checkpoint_path, data, scoring):
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     selected = deepcopy(cfg)
     selected["coarse"]["output_dir"] = str(output / "selected")
     selected["coarse"]["checkpoint"] = str(checkpoint_path)
@@ -53,7 +56,10 @@ def validate_candidate(
     epoch: int,
     restore: bool = False,
 ) -> dict:
-    """Evaluate one calibrated checkpoint on VAL and persist its selection record."""
+    """Evaluate one base checkpoint on VAL and persist its selection record."""
+    from rcr.common.protocol import require_training
+
+    require_training(run.cfg)
     cfg, device, output = run.cfg, run.device, run.output
     started = perf_counter()
     model = CoarseRetrievalModel.from_checkpoint(checkpoint, memberships)
@@ -77,7 +83,7 @@ def validate_candidate(
         "candidate_recall_500": metrics["overall"]["candidate_recall_500"],
     }
     print(
-        f"epoch {epoch}: calibrated val Full-mAP={score['full_map']:.4f}, "
+        f"epoch {epoch}: base val Full-mAP={score['full_map']:.4f}, "
         f"macro={score['macro_full_map']:.4f}, "
         f"CandidateRecall@500={score['candidate_recall_500']:.4f}",
         flush=True,
@@ -175,6 +181,9 @@ def ensure_selection(
     samples: list[dict],
 ) -> bool:
     """Verify the selected checkpoint and recover any missing VAL artifacts."""
+    from rcr.common.protocol import require_training
+
+    require_training(run.cfg)
     best = run.progress["best"]
     if best is None:
         if samples:

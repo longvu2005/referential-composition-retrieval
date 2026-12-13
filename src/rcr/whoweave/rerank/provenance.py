@@ -25,6 +25,14 @@ def evidence_fingerprint(
 ) -> dict:
     """Hash bank tensors, used crop/view/patch rows and identity projections."""
     splits = validate_splits(cfg, splits)
+    if splits == ["test"]:
+        from rcr.whoweave.features.test_inputs import (
+            test_input_config,
+            verify_test_features,
+        )
+
+        cfg = test_input_config(cfg)
+        verify_test_features(cfg)
     ev = cfg["evidence"]
     memberships = ReferenceMembershipPredictions.from_config(cfg)
     common = load_evidence_artifact(

@@ -1,6 +1,4 @@
-"""Build frozen coarse Top-K banks from identity correspondence + Bound Hybrid Context
-grounding_statuses and learned member sets.
-"""
+"""Build frozen S_init-order banks, four base components and learned member sets."""
 
 from __future__ import annotations
 
@@ -145,6 +143,9 @@ def pack_candidate_bank(
     top = out["shortlist_indices"].long().cpu()
     cand = index[top]
     row = {
+        "public_subject_counts": torch.tensor(
+            [len(s["subjects"]) for s in samples], dtype=torch.int8
+        ),
         "candidate_image_indices": cand.int(),
         "candidate_detection_counts": cache.counts[cand].short(),
         "correspondence_components": out["correspondence_components"].cpu().half(),
@@ -180,9 +181,7 @@ def pack_candidate_bank(
 def native_prompts(
     cfg: dict, samples: list[dict], device: str | torch.device
 ) -> PooledTextCache:
-    """Read cached identity/caption and Bound Hybrid Context prompts, encoding only
-    missing public texts.
-    """
+    """Read caption prompts, encoding only missing public texts."""
     prompts = PooledTextCache(cfg["data"]["pooled_text_cache"])
     missing = prompts.missing(t for s in samples for t in query_prompts(s))
     if missing:
@@ -255,7 +254,11 @@ def build_candidate_banks(
                 memberships.check_evidence(stored[split], f"retained {split} bank")
                 continue
             rows, parts, order = public[split], [], []
-            labels = {s["sample_id"]: s for s in split_samples(data, split)}
+            labels = (
+                None
+                if split == "test"
+                else {s["sample_id"]: s for s in split_samples(data, split)}
+            )
             gallery = split_image_ids(data, split)
             if split == "train":
                 image_part, query_part, _ = partition_album_components(
@@ -265,6 +268,7 @@ def build_candidate_banks(
                 )
             else:
                 image_part, query_part = [0] * len(gallery), [0] * len(rows)
+            partition_report = []
             for group in range(
                 params["train_gallery_partitions"] if split == "train" else 1
             ):
@@ -272,6 +276,19 @@ def build_candidate_banks(
                     g for g, p in zip(gallery, image_part, strict=True) if p == group
                 ]
                 chosen = [i for i, p in enumerate(query_part) if p == group]
+                for i in chosen if split == "train" else []:
+                    positives = set(labels[rows[i]["sample_id"]]["positive_image_ids"])
+                    if missing := positives - set(sub):
+                        raise ValueError(
+                            f"Full positives outside TRAIN partition: {sorted(missing)}"
+                        )
+                partition_report.append(
+                    {
+                        "partition": group,
+                        "queries": len(chosen),
+                        "gallery_images": len(sub),
+                    }
+                )
                 for start in range(0, len(chosen), params["query_chunk_size"]):
                     batch = [
                         rows[i]
@@ -304,14 +321,18 @@ def build_candidate_banks(
                         row["tail_image_indices"] = index[
                             ranking[:, top.shape[1] :]
                         ].int()
-                    row.update(
-                        candidate_labels(
-                            data,
-                            [labels[s["sample_id"]] for s in batch],
-                            sub,
-                            top,
-                            ranking if split != "train" else None,
+                    if labels is not None:
+                        row.update(
+                            candidate_labels(
+                                data,
+                                [labels[s["sample_id"]] for s in batch],
+                                sub,
+                                top,
+                                ranking if split != "train" else None,
+                            )
                         )
+                    row["query_partition"] = torch.full(
+                        (len(batch),), group, dtype=torch.int16
                     )
                     parts.append(row)
                     order.extend(s["sample_id"] for s in batch)
@@ -325,23 +346,48 @@ def build_candidate_banks(
                 )
             stored[split] = {k: torch.cat([p[k] for p in parts]) for k in parts[0]}
             stored[split]["sample_ids"] = order
+            stored[split]["partition_statistics"] = []
+            for report in partition_report if labels is not None else []:
+                use = stored[split]["query_partition"] == report["partition"]
+                full = stored[split]["full_positive_mask"][use]
+                stored[split]["partition_statistics"].append(
+                    {
+                        **report,
+                        "shortlist_full_positive_density": float(full.float().mean())
+                        if full.numel()
+                        else None,
+                        "eligible_gallery_full_positive_density": float(
+                            stored[split]["num_full_positives"][use].sum()
+                        )
+                        / max(1, int(use.sum()) * (report["gallery_images"] - 1)),
+                        "trainable_lists": int((full.any(1) & ~full.all(1)).sum()),
+                        "lists_without_positive": int((~full.any(1)).sum()),
+                        "lists_without_negative": int(full.all(1).sum()),
+                        "full_positives_outside_partition": 0,
+                    }
+                )
             stored[split]["gallery_image_indices"] = torch.tensor(
                 [cache.by_id[g] for g in gallery]
             )
-            stored[split]["case_types"] = [labels[s]["case_type"] for s in order]
-            stored[split]["album_components"] = album_components(
-                [labels[s] for s in order]
-            ).tolist()
+            if labels is not None:
+                stored[split]["case_types"] = [labels[s]["case_type"] for s in order]
+                stored[split]["album_components"] = album_components(
+                    [labels[s] for s in order]
+                ).tolist()
             from rcr.whoweave.evidence import EVIDENCE_FORMAT
 
             stored[split]["format"] = EVIDENCE_FORMAT
+            stored[split]["split"] = split
             stored[split]["seed"] = seed
             stored[split]["membership_sha256"] = memberships.sha256
             stored[split]["coarse_checkpoint_sha256"] = digest
         stored["coarse_checkpoint_sha256"] = digest
         stored["seed"] = seed
         stored["membership_sha256"] = memberships.sha256
-        save_evidence_artifact(stored, path)
+        if splits != ["test"]:
+            save_evidence_artifact(
+                {k: v for k, v in stored.items() if k != "test"}, path
+            )
         # Stage-2 fitting must never deserialize held-out bank rows/labels.
         for split in splits:
             split_path = folder / f"candidate-bank-seed-{seed}-{split}.pt"
@@ -368,6 +414,13 @@ def load_coarse_checkpoints(
     from rcr.whoweave.coarse.contracts import validate_checkpoint_contract
 
     memberships = memberships or ReferenceMembershipPredictions.from_config(cfg)
+    selection_data = data
+    if "test" in splits:
+        from rcr.common.data import load_rcr_data
+
+        selection_data = load_rcr_data(
+            cfg["data"]["final_dir"], cfg["data"]["image_root"], splits=("val",)
+        )
     checkpoints = {}
     for seed in active_seeds(cfg):
         path = Path(
@@ -376,15 +429,14 @@ def load_coarse_checkpoints(
         checkpoint, digest = load_checkpoint(path)
         validate_checkpoint_contract(checkpoint)
         memberships.check_checkpoint(checkpoint)
-        if "test" in splits:
+        if splits:
             selected = path.parent / "selected.yaml"
             if not selected.is_file():
                 raise ValueError(
-                    "TEST bank requires the coarse stage's validation-selected "
-                    "selected.yaml"
+                    "bank requires the coarse stage's validation-selected selected.yaml"
                 )
             check_validation_selection(
-                load_config(selected), digest, checkpoint["scoring"], data
+                load_config(selected), digest, checkpoint["scoring"], selection_data
             )
         checkpoints[seed] = checkpoint, digest
     return checkpoints

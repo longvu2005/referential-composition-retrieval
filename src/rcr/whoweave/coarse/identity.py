@@ -121,6 +121,9 @@ def train_identity_projections(
     validate=None,
 ) -> dict:
     """Per-view supervised contrastive training of the two shared projections."""
+    from rcr.common.protocol import require_training
+
+    require_training()
     settings = identity_training_settings(settings)
     if not all(tables):
         raise ValueError("identity training needs two crops of one ID in both views")

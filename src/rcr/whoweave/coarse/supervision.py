@@ -265,11 +265,16 @@ def identity_codes(data: RCRData) -> dict[str, int]:
 
 def prepare_train_supervision(cfg: dict) -> Path:
     """Align TRAIN head IDs to detection slots without loading encoders."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     data_cfg = cfg["data"]
     cache_file = cfg["supervision"]["cache_path"]
     if cache_file is None:
         raise ValueError("build-identity-supervision requires supervision.cache_path")
-    data = load_rcr_data(data_cfg["final_dir"], data_cfg["image_root"])
+    data = load_rcr_data(
+        data_cfg["final_dir"], data_cfg["image_root"], splits=("train",)
+    )
     detections = DetectionCache(data_cfg["detection_cache"])
     detections.check_config(cfg["detector"])
     detections.validate_gallery(data.gallery_ids)

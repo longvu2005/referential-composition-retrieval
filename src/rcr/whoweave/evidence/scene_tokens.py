@@ -114,9 +114,18 @@ def detection_patch_boxes(common: dict, size: int, patch_size: int) -> Tensor:
 
 
 def fit_scene_basis(
-    units: np.ndarray, slot: Tensor, common: dict, train: dict, cfg: dict
+    units: np.ndarray,
+    slot: Tensor,
+    common: dict,
+    train: dict,
+    cfg: dict,
+    *,
+    diagnostics=None,
 ) -> tuple[Tensor, float]:
     """Fit a seeded joint basis from uncentred, trace-normalized TRAIN Grams."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     ev, p = cfg["evidence"], cfg["evidence"]["scene_tokens"]
     g = torch.Generator().manual_seed(pipeline_seed(cfg))
     train_images = torch.unique(train["candidate_image_indices"].long().flatten())
@@ -166,6 +175,27 @@ def fit_scene_basis(
     rank = p["basis_rank"]
     if not 0 < rank <= 768:
         raise ValueError("APSI basis_rank must be in [1, 768]")
+    if diagnostics is not None:
+        from rcr.common.torch_io import tensor_digest
+
+        diagnostics.update(
+            train_query_ids=list(train["sample_ids"]),
+            train_query_ids_sha256=tensor_digest(sorted(train["sample_ids"])),
+            train_candidate_image_ids=[
+                common["image_ids"][i] for i in train_images.tolist()
+            ],
+            crop_prefix_image_ids=[
+                common["image_ids"][i]
+                for i in train_images[: p["max_crop_images"]].tolist()
+            ],
+            source_rows={"patch": len(patch), "crop": len(crop), "text": len(text)},
+            gram_traces={
+                name: float(torch.trace(value)) for name, value in grams.items()
+            },
+            sampling_policy=(
+                "seed-local image draws; crop image prefix retained (audit risk)"
+            ),
+        )
     return vectors[:, -rank:].flip(1).float().contiguous(), float(
         energy[-rank:].sum() / energy.sum()
     )
@@ -249,6 +279,9 @@ def extend_scene_tokens_for_test(
 @torch.inference_mode()
 def fit_scene_projection(cfg: dict) -> None:
     """Explicit TRAIN-only basis phase; inference builders have no fitting branch."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     from time import perf_counter
 
     from rcr.common.data import load_rcr_data
@@ -260,22 +293,52 @@ def fit_scene_projection(cfg: dict) -> None:
         load_phase(cfg, "scene-basis")
         return
     started = perf_counter()
-    data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
+    data = load_rcr_data(
+        cfg["data"]["final_dir"], cfg["data"]["image_root"], splits=("train",)
+    )
     common, banks, chosen = candidate_inventory(cfg, ["train"], retain_built=False)
     images = sorted(chosen, key=lambda i: str(data.image_path(common["image_ids"][i])))
     slot = torch.full((len(common["image_ids"]),), -1, dtype=torch.long)
     slot[images] = torch.arange(len(images))
+    diagnostics = {}
     with native_scene_units(cfg, data, common, images, resolve_device(cfg)) as units:
-        basis, energy = fit_scene_basis(units, slot, common, banks[0]["train"], cfg)
+        basis, energy = fit_scene_basis(
+            units, slot, common, banks[0]["train"], cfg, diagnostics=diagnostics
+        )
     train_path = (
         Path(cfg["evidence"]["candidate_bank_dir"])
         / f"candidate-bank-seed-{pipeline_seed(cfg)}-train.pt"
+    )
+    # The live view table later appends VAL. Freeze only the TRAIN rows actually
+    # consumed by the basis, so extension cannot invalidate fitted provenance.
+    train = banks[0]["train"]
+    index = load_condition_index(cfg["evidence"]["condition_view_index_path"])[
+        "sample_to_encoding_row"
+    ]
+    vectors = load_evidence_artifact(cfg["evidence"]["condition_views_path"])["vectors"]
+    train_text_path = phase_path(cfg, "scene-basis").with_name(
+        "scene-basis-text-train.pt"
+    )
+    save_evidence_artifact(
+        {
+            "sample_ids": train["sample_ids"],
+            "vectors": {
+                sid: vectors[index[sid]] if sid in index else None
+                for sid in train["sample_ids"]
+            },
+        },
+        train_text_path,
     )
     publish_phase(
         cfg,
         "scene-basis",
         {"basis": basis, "retained_energy_fraction": energy},
-        [phase_path(cfg, "ownership"), phase_path(cfg, "pretrained"), train_path],
+        [
+            phase_path(cfg, "ownership"),
+            phase_path(cfg, "pretrained"),
+            train_path,
+            train_text_path,
+        ],
         tracking_metrics={
             "scene-basis/fit_seconds": perf_counter() - started,
             "scene-basis/images": len(images),
@@ -284,6 +347,7 @@ def fit_scene_projection(cfg: dict) -> None:
         details={
             "basis_source": cfg["evidence"]["scene_tokens"]["basis_source"],
             "sampling_seed": pipeline_seed(cfg),
+            **diagnostics,
         },
     )
 
@@ -345,12 +409,19 @@ def build_scene_token_cache(cfg, data, splits, device):
     splits = validate_splits(cfg, splits)
     ev, p = cfg["evidence"], cfg["evidence"]["scene_tokens"]
     common, _, chosen = candidate_inventory(cfg, splits, retain_built=True)
-    if common["image_ids"] != data.gallery_ids:
+    if common["image_ids"] != [
+        i for i in data.gallery_ids if i in set(common["image_ids"])
+    ]:
         raise ValueError("bank gallery differs from finalized data")
     output = Path(ev["scene_tokens_path"])
     basis = fitted["basis"]
     if list(splits) == ["test"] and not output.is_file():
-        raise FileNotFoundError("TEST requires the fitted TRAIN/VAL patch cache")
+        # A separate TEST-only source cache has its own geometry/indices; apply
+        # the already verified TRAIN basis directly, without fitting.
+        from rcr.whoweave.features.test_inputs import InferenceConfig
+
+        if not isinstance(cfg, InferenceConfig):
+            raise FileNotFoundError("TEST requires the fitted TRAIN/VAL patch cache")
     if output.exists():
         previous = load_evidence_artifact(output)
         if previous.get("seed") != pipeline_seed(cfg) or not torch.equal(

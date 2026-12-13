@@ -23,6 +23,8 @@ from rcr.common.tracking import Tracker, gpu_metrics, optimizer_metrics
 from rcr.whoweave.evidence import load_candidate_bank_split, load_evidence_artifact
 from rcr.whoweave.evidence.condition_views import (
     condition_encoding_plan,
+    encode_condition_vectors,
+    initial_ownership_weights,
     load_condition_text_encoder,
     token_ownership_features,
     tokenize,
@@ -65,11 +67,12 @@ def fit_ownership_tensors(
     cfg, tower, ids, mention, content, rows, *, device, tracker=None, output=None
 ):
     """Fit nine weights plus nuisance scoring head, with a seed-local sampler."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     seed_everything(pipeline_seed(cfg))
     p = cfg["evidence"]["ownership_fit"]
-    w = nn.Parameter(torch.zeros(9, device=device))
-    with torch.no_grad():
-        w[-1] = p["initial_visibility_bias"]
+    w = nn.Parameter(initial_ownership_weights(cfg, device))
     head = nn.Parameter(torch.full((8,), p["initial_head_weight"], device=device))
     scale = nn.Parameter(torch.tensor(p["initial_score_scale"], device=device))
     optimizer = torch.optim.Adam(
@@ -80,7 +83,18 @@ def fit_ownership_tensors(
     ids, mention, content = ids.to(device), mention.to(device), content.to(device)
     # Keep frozen visual rows on CPU; gather only this step's groups onto the GPU.
     groups = torch.unique(rows["group"], sorted=True)
+    if not len(groups) or not mention.any(-1).all():
+        raise ValueError("ownership fitting requires two complete tokenized roles")
+    for group in groups:
+        labels = rows["label"][rows["group"] == group]
+        if not (labels > 0).any() or not (labels == 0).any():
+            raise ValueError("ownership groups require both positive and negative rows")
     history, first = [], 0
+    last_diagnostics = {
+        "ownership_gradient_norm": None,
+        "logit_min": None,
+        "logit_max": None,
+    }
     signature = (
         tensor_digest(
             {
@@ -110,6 +124,7 @@ def fit_ownership_tensors(
         optimizer.load_state_dict(saved["optimizer"])
         restore_rng_state(saved["rng"], generator)
         first, history = saved["steps"], saved["loss"]
+        last_diagnostics = saved.get("diagnostics", last_diagnostics)
         if tracker is not None:
             tracker.check_resume(saved["tracking"])
     started = perf_counter()
@@ -121,18 +136,13 @@ def fit_ownership_tensors(
         take = torch.isin(rows["group"], picks.cpu())
         batch = {k: v[take].to(device) for k, v in rows.items()}
         texts, inverse = batch["text"].unique(return_inverse=True)
-        vis = torch.sigmoid(features[texts] @ w)
-        vis = torch.where(mention[texts], 1.0, vis)
-        vis = torch.where(mention[texts].flip(1), 0.0, vis)
-        vis = torch.where(content[texts, None], vis, 1.0)
-        with torch.autocast(
-            "cuda", dtype=torch.bfloat16, enabled=str(device).startswith("cuda")
-        ):
-            views = tower(ids[texts].repeat_interleave(2, 0), vis.flatten(0, 1))
-            with torch.no_grad():
-                full = tower(ids[texts])
-        vectors = torch.cat(
-            (views.float().reshape(len(texts), 2, -1), full.float()[:, None]), 1
+        vectors = encode_condition_vectors(
+            tower,
+            ids[texts],
+            mention[texts],
+            content[texts],
+            w,
+            features=features[texts],
         )[inverse]
         args = (
             vectors,
@@ -154,6 +164,17 @@ def fit_ownership_tensors(
             binding_value = float(binding.detach())
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        if (
+            w.grad is None
+            or not torch.isfinite(w.grad).all()
+            or not torch.isfinite(loss)
+        ):
+            raise FloatingPointError("ownership loss/gradient is not finite")
+        last_diagnostics = {
+            "ownership_gradient_norm": float(w.grad.norm()),
+            "logit_min": float(h.detach().min()),
+            "logit_max": float(h.detach().max()),
+        }
         optimizer.step()
         history.append(float(loss.detach()))
         if tracker is not None:
@@ -186,6 +207,7 @@ def fit_ownership_tensors(
                     "score_scale": scale.detach().cpu(),
                     "optimizer": optimizer.state_dict(),
                     "loss": history,
+                    "diagnostics": last_diagnostics,
                     "rng": rng_state(generator),
                     "tracking": tracker.state_dict() if tracker is not None else None,
                 },
@@ -210,6 +232,12 @@ def fit_ownership_tensors(
         "optimizer": optimizer.state_dict(),
         "sampler_state": generator.get_state(),
         "loss": history,
+        "diagnostics": {
+            "groups": len(groups),
+            "rows": len(rows["group"]),
+            "updates": len(history),
+            **last_diagnostics,
+        },
     }
 
 
@@ -239,6 +267,13 @@ def prepare_ownership_train(cfg, data, device):
     vision.requires_grad_(False)
     items, groups, texts, targets, people, scenes, pairs = [], [], [], [], [], [], []
     cached = {}
+    coverage = {
+        "train_queries": len(bank["sample_ids"]),
+        "two_subject_singleton_id_queries": 0,
+        "missing_public_roles": 0,
+        "aligned_distinct_candidate_rows": 0,
+        "groups_without_both_labels": 0,
+    }
 
     def encode(image_id, boxes):
         key = (image_id, tuple(tuple(b) for b in boxes))
@@ -270,8 +305,10 @@ def prepare_ownership_train(cfg, data, device):
             len(s["identity_ids"]) != 1 for s in sample["subjects"]
         ):
             continue
-        item = condition_encoding_plan(sample, [[0], [1]])
+        coverage["two_subject_singleton_id_queries"] += 1
+        item = condition_encoding_plan(sample)
         if item is None or {span[2] for span in item["spans"]} != {0, 1}:
+            coverage["missing_public_roles"] += 1
             continue
         entries = []
         for image in bank["candidate_image_indices"][q].tolist():
@@ -287,10 +324,12 @@ def prepare_ownership_train(cfg, data, device):
             ]
             if any(len(s) != 1 for s in slots) or slots[0] == slots[1]:
                 continue
+            coverage["aligned_distinct_candidate_rows"] += 1
             entries.append(
                 (image, [s[0] for s in slots], image_id in sample["positive_image_ids"])
             )
         if not any(e[2] for e in entries) or all(e[2] for e in entries):
+            coverage["groups_without_both_labels"] += 1
             continue
         t = len(items)
         items.append(item)
@@ -318,18 +357,51 @@ def prepare_ownership_train(cfg, data, device):
             "ownership needs two-Subject TRAIN groups with positives and negatives"
         )
     tokenizer, tower = load_condition_text_encoder(cfg, device)
-    ids, mention, content = tokenize(
-        items, tokenizer, cfg["architecture"]["token_length"], tokenizer.eos_token_id
+    ids, mention, content, diagnostics = tokenize(
+        items,
+        tokenizer,
+        cfg["architecture"]["token_length"],
+        tokenizer.eos_token_id,
+        return_diagnostics=True,
     )
+    eligible = mention.any(-1).all(-1)
+    text_index = torch.tensor(texts)
+    keep = eligible[text_index]
+    if not keep.any():
+        raise ValueError(
+            "ownership has no complete two-role TRAIN groups after tokenization"
+        )
+    ids, mention, content = ids[eligible], mention[eligible], content[eligible]
+    remap = torch.full((len(eligible),), -1, dtype=torch.long)
+    remap[eligible] = torch.arange(int(eligible.sum()))
+    text_index = remap[text_index[keep]]
     with torch.no_grad():
         full = tower(ids.to(device)).float().cpu()
-    group = torch.tensor(groups)
-    cosine = (torch.stack(scenes) * full[torch.tensor(texts)]).sum(-1)
+    group = remap[torch.tensor(groups)[keep]]
+    people, scenes, pairs = [torch.stack(v)[keep] for v in (people, scenes, pairs)]
+    targets = torch.tensor(targets)[keep]
+    cosine = (scenes * full[text_index]).sum(-1)
     offset = torch.empty_like(cosine)
     for g in group.unique():
         use = group == g
         v = cosine[use]
         offset[use] = (v - v.mean()) / v.std(correction=0).clamp_min(1e-3)
+    from rcr.common.io import write_json
+
+    write_json(
+        phase_path(cfg, "ownership").with_name("ownership-coverage.json"),
+        {
+            **coverage,
+            "usable_fraction_of_train_queries": int(eligible.sum())
+            / max(1, coverage["train_queries"]),
+            "planned_groups": len(items),
+            "usable_groups": int(eligible.sum()),
+            "usable_rows": len(group),
+            "token_diagnostics": diagnostics,
+            "positive_rows": int(targets.sum()),
+            "negative_rows": int((targets == 0).sum()),
+        },
+    )
     return (
         tower,
         ids,
@@ -337,17 +409,20 @@ def prepare_ownership_train(cfg, data, device):
         content,
         {
             "group": group,
-            "text": torch.tensor(texts),
-            "label": torch.tensor(targets),
-            "people": torch.stack(people),
-            "scene": torch.stack(scenes),
-            "pairs": torch.stack(pairs),
+            "text": text_index,
+            "label": targets,
+            "people": people,
+            "scene": scenes,
+            "pairs": pairs,
             "offset": offset,
         },
     )
 
 
 def fit_token_ownership(cfg):
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     with Tracker(
         cfg, Path(cfg["evidence"]["scene_tokens_path"]).parent, "evidence"
     ) as tracker:
@@ -355,18 +430,21 @@ def fit_token_ownership(cfg):
 
 
 def _fit_token_ownership(cfg, tracker):
-    load_phase(cfg, "calibration")
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
+    load_phase(cfg, "identity")
     if phase_path(cfg, "ownership").exists():
         return load_phase(cfg, "ownership")
     device = resolve_device(cfg)
     # TRAIN loader only: no VAL/TEST prediction or feature plan can enter fitting.
-    data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
+    data = load_rcr_data(
+        cfg["data"]["final_dir"], cfg["data"]["image_root"], splits=("train",)
+    )
     started = perf_counter()
     prepared = prepare_ownership_train(cfg, data, device)
     tracker.summary({"ownership/preparation_seconds": perf_counter() - started})
-    tracker.provenance(
-        {"calibration_sha256": sha256_file(phase_path(cfg, "calibration"))}
-    )
+    tracker.provenance({"identity_sha256": sha256_file(phase_path(cfg, "identity"))})
     values = fit_ownership_tensors(
         cfg,
         *prepared,
@@ -375,7 +453,7 @@ def _fit_token_ownership(cfg, tracker):
         output=phase_path(cfg, "ownership").with_name("ownership-progress.pt"),
     )
     inputs = [
-        phase_path(cfg, "calibration"),
+        phase_path(cfg, "identity"),
         Path(cfg["evidence"]["candidate_bank_dir"])
         / f"candidate-bank-seed-{pipeline_seed(cfg)}-train.pt",
     ]

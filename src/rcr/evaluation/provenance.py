@@ -17,7 +17,7 @@ from subprocess import DEVNULL, PIPE, Popen
 from rcr.common.data import split_fingerprint
 from rcr.dataset.cases import CASE_TYPES
 
-PROTOCOL = "rcr-id-full-v1"
+PROTOCOL = "rcr-id-full-v2"
 BENCHMARK_FIELDS = (
     "dataset_version",
     "dataset_sha256",
@@ -94,7 +94,6 @@ def retrieval_metadata(
         "score_schema_version": output["score_schema_version"],
         "score_config": output["score_config"],
         "scoring": checkpoint["scoring"],
-        "calibration": checkpoint["calibration"],
         "checkpoint": str(cfg["coarse"]["checkpoint"]),
         "checkpoint_sha256": checkpoint_sha256,
         "checkpoint_fingerprint": checkpoint["fingerprint"],

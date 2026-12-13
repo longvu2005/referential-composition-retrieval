@@ -3,7 +3,7 @@
 # Score coefficients retain prior canonical values; selection provenance is unresolved.
 # Ownership fit uses recovered SGTS loss; deviations require owner review before locking.
 # Encoder batches remain scientific because bitwise numerical neutrality is unproven.
-schema: whoweave-config-3
+schema: whoweave-config-4
 pipeline:
   seeds:
   - 0
@@ -29,7 +29,6 @@ cache:
   splits:
   - train
   - val
-  - test
   crop_batch_size: 48
   image_batch_size: 16
   text_batch_size: 48
@@ -48,8 +47,6 @@ coarse:  # Fixed recipe: ba488e9/ca89b63; prior selection provenance unresolved.
     - 1.0
     - 0.5
     assignment_threshold: 0.3
-    confidence_weight: 0.5
-    context_weight: 1.0
   train:
     identity:  # Original AdamW/SupCon settings; complete-epoch SIGIR schedule.
       epochs: 10
@@ -62,14 +59,7 @@ coarse:  # Fixed recipe: ba488e9/ca89b63; prior selection provenance unresolved.
       weight_decay: 0.02
       max_identities_per_step: 32
       crops_per_identity: 4
-    calibration:
-      confidence_l2: 0.03
-      diagnostic_album_modulus: 5
-      fallback_margin_floor: 0.02
-      context_scale_floor: 0.2
-      min_context_candidates: 4
   retrieve:
-    query_batch_size: 16
     candidate_batch_size: 500
   validation:
     enabled: true
@@ -85,7 +75,7 @@ grounding:  # SIGIR 15-epoch TRAIN fit and VAL selection protocol.
   - 10
   - 15
   selection:
-  - membership_macro_f1
+  - aligned_subject_mean_f1
   - earliest_epoch
   batch_size: 32
   lr: 0.001
@@ -147,7 +137,6 @@ rerank:
     lr: 0.003
     condition_reader_lr: 3.0e-05
     weight_decay: 0.001
-    normalization_query_limit: 1536
     normalization_batch_size: 64
   evaluate:
     batch_size: 48

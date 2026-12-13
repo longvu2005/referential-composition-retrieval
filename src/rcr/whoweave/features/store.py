@@ -73,7 +73,7 @@ class GalleryCache:
 
     def validate_gallery(self, image_ids: list[str]) -> None:
         """Require the exact cached gallery image order."""
-        self.detections.validate_gallery(image_ids)
+        self.detections.validate_gallery([i for i in image_ids if i in self.by_id])
 
     def require(self, gallery: list, references: list[int]) -> None:
         """Gallery and reference images need crops and image globals."""

@@ -40,6 +40,10 @@ jobs:
     env:
       OMP_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
+      WANDB_MODE: disabled
+      WANDB_DISABLED: 'true'
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,5 +64,7 @@ jobs:
           for workflow in scripts/data/*.bash scripts/whoweave.bash; do
             bash -n "$workflow"
           done
-      - name: Test without downloaded model weights
+      # Linux tests portable historical checks and production determinism/resume.
+      # Trained-byte goldens apply only to the runtime in the recording sidecar.
+      - name: Portable CPU contracts without downloaded weights
         run: python -m pytest -q

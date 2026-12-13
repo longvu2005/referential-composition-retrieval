@@ -8,7 +8,7 @@ from rcr.dataset.audit import positive_conflicts
 from rcr.dataset.positives import validate_positive_set
 
 
-def audit_full_positives(data, catalog=None, decisions=None):
+def audit_full_positives(data, catalog=None, decisions=None, *, splits=None):
     """Audit labels against all ID-compatible images in each query's gallery.
 
     A matching catalog plus submitted decision establishes candidate *scope*,
@@ -26,8 +26,12 @@ def audit_full_positives(data, catalog=None, decisions=None):
     for image_id, ids in identities.items():
         for identity in ids:
             by_identity[identity].add(image_id)
+    requested = tuple(data.splits) if splits is None else tuple(splits)
+    permitted_images = {i for split in requested for i in split_image_ids(data, split)}
     splits = {}
     for split, sample_ids in data.splits.items():
+        if split not in requested:
+            continue
         gallery = split_image_ids(data, split)
         positions = {image_id: i for i, image_id in enumerate(gallery)}
         gallery_set = set(gallery)
@@ -83,7 +87,11 @@ def audit_full_positives(data, catalog=None, decisions=None):
                 issues.append("self_positive")
             if positive_ids - registered_images:
                 issues.append("unregistered_positive_ids")
-            invalid = {i for i in raw if not required <= identities.get(i, set())}
+            invalid = {
+                i
+                for i in raw
+                if i in permitted_images and not required <= identities.get(i, set())
+            }
             if invalid:
                 issues.append("positive_missing_required_identities")
 
@@ -142,6 +150,9 @@ def audit_full_positives(data, catalog=None, decisions=None):
                         positive_ids - gallery_set
                     ),
                     "invalid_identity_positive_image_ids": sorted(invalid),
+                    "unexamined_out_of_scope_positive_image_ids": sorted(
+                        positive_ids - permitted_images
+                    ),
                     "missing_catalog_image_ids": ordered(eligible - scope),
                     "unconfirmed_negative_image_ids": ordered(unconfirmed),
                     "catalog_negative_image_ids": ordered(scope - full),

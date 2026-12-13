@@ -30,11 +30,16 @@ def save_evaluation(cfg, result, *, metadata=None):
 def evaluate_run(cfg):
     """Evaluate in-memory or saved rankings through the same official protocol."""
     if cfg["split"] == "test":
-        from rcr.common.protocol import test_gate_record
+        from rcr.common.protocol import require_test_access
 
-        test_gate_record()
+        require_test_access(cfg)
     directory = coarse_output_directory(cfg)
-    data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
+    data = load_rcr_data(
+        cfg["data"]["final_dir"],
+        cfg["data"]["image_root"],
+        splits=(cfg["split"],),
+        cfg=cfg,
+    )
     samples = split_samples(data, cfg["split"])
     metadata_path = directory / "run.json"
     metadata = None

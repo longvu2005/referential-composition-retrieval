@@ -5,7 +5,8 @@ from pathlib import Path
 
 from rcr.common.config import load_config
 from rcr.common.data import load_rcr_data
-from rcr.common.io import load_jsonl, sha256_file, write_json, write_jsonl
+from rcr.common.io import sha256_file, write_json, write_jsonl
+from rcr.common.json_views import selected_jsonl
 from rcr.dataset.audit import audit_data, audit_detection
 from rcr.dataset.positive_audit import (
     audit_full_positives,
@@ -13,10 +14,17 @@ from rcr.dataset.positive_audit import (
 )
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--final-dir", default="dataset/data/final")
     parser.add_argument("--image-root", default="dataset/data/raw/images")
+    parser.add_argument(
+        "--splits",
+        nargs="+",
+        choices=("train", "val"),
+        default=["train", "val"],
+        help="Permitted labels only; this audit never opens TEST labels",
+    )
     parser.add_argument("--positive-catalog", help="Original positive_set_input.jsonl")
     parser.add_argument("--positive-decisions", help="Original positive_sets.jsonl")
     parser.add_argument(
@@ -33,12 +41,18 @@ def main():
     )
     parser.add_argument("--config", help="YAML settings for detection coverage")
     parser.add_argument("--output", default="runs/data_audit.json")
-    args = parser.parse_args()
-    data = load_rcr_data(args.final_dir, args.image_root)
+    args = parser.parse_args(argv)
+    data = load_rcr_data(args.final_dir, args.image_root, splits=tuple(args.splits))
+    wanted = set(data.samples_by_id)
     full = audit_full_positives(
         data,
-        load_jsonl(args.positive_catalog) if args.positive_catalog else None,
-        load_jsonl(args.positive_decisions) if args.positive_decisions else None,
+        selected_jsonl(args.positive_catalog, "sample_id", wanted)
+        if args.positive_catalog
+        else None,
+        selected_jsonl(args.positive_decisions, "sample_id", wanted)
+        if args.positive_decisions
+        else None,
+        splits=args.splits,
     )
     report = {
         "full_positives": full,
@@ -51,10 +65,12 @@ def main():
                 "gallery.jsonl",
                 "head_boxes.jsonl",
                 "manifest.json",
-                "splits/train.txt",
-                "splits/val.txt",
-                "splits/test.txt",
             )
+        },
+        "scope": {
+            "decoded_splits": args.splits,
+            "test_labels": "not opened",
+            "coverage": "catalog scope does not prove semantic correctness",
         },
         "review_source_sha256": {
             "catalog": sha256_file(args.positive_catalog)
@@ -66,7 +82,7 @@ def main():
         },
     }
     try:
-        report.update(audit_data(data))
+        report.update(audit_data(data, splits=args.splits))
     except ValueError as error:
         report["structural_error"] = str(error)
     report["detection"] = None
@@ -80,6 +96,7 @@ def main():
             data,
             DetectionCache(args.detection_cache),
             settings=settings,
+            splits=args.splits,
         )
     write_json(args.output, report)
     if args.review_queue:

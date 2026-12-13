@@ -11,11 +11,11 @@ from PIL import Image
 from torch import Tensor
 
 from rcr.common.geometry import letterbox_geometry
-from rcr.common.io import load_jsonl
+from rcr.common.json_views import project_object, selected_jsonl
 from rcr.common.protocol import active_seeds
 from rcr.whoweave.evidence import (
+    load_candidate_bank_split,
     load_evidence_artifact,
-    permitted_splits,
     requested_splits,
     validate_splits,
 )
@@ -30,19 +30,36 @@ def candidate_inventory(
     """Read Top-K indices only; retained splits match a patch cache rebuild."""
     if splits:
         validate_splits(cfg, splits)
+    if "test" in splits:
+        if list(splits) != ["test"]:
+            raise ValueError("export/build TEST inventory separately")
+        from rcr.whoweave.features.test_inputs import (
+            test_input_config,
+            verify_test_features,
+        )
+
+        cfg = test_input_config(cfg)
+        verify_test_features(cfg)
     folder = Path(cfg["evidence"]["candidate_bank_dir"])
     common = load_evidence_artifact(folder / "gallery-geometry.pt")
-    banks = [
-        load_evidence_artifact(folder / f"candidate-bank-seed-{s}.pt")
-        for s in active_seeds(cfg)
-    ]
-    if not banks:
-        raise ValueError("APSI requires configured coarse bank seeds")
-    if any(s not in b for s in splits for b in banks):
-        raise ValueError(
-            "build the requested bank splits before patches or export_scene_inputs"
-        )
-    selected = permitted_splits(cfg) if retain_built else splits
+    selected = (
+        (["test"] if list(splits) == ["test"] else ["train", "val"])
+        if retain_built
+        else splits
+    )
+    banks = []
+    for seed in active_seeds(cfg):
+        bank = {}
+        for split in selected:
+            path = folder / f"candidate-bank-seed-{seed}-{split}.pt"
+            if path.exists():
+                bank[split] = load_candidate_bank_split(cfg, seed, split)
+            elif split in splits:
+                raise ValueError(
+                    "build the requested bank splits before patches "
+                    "or export_scene_inputs"
+                )
+        banks.append(bank)
     chosen = set()
     for bank in banks:
         for split in selected:
@@ -163,7 +180,12 @@ def export_scene_inputs(
     if type(threads) is not int or threads < 1:
         raise ValueError("evidence.threads must be a positive integer")
     if ids:
-        rows = load_jsonl(Path(cfg["data"]["final_dir"]) / "images.jsonl")
+        rows = selected_jsonl(
+            Path(cfg["data"]["final_dir"]) / "images.jsonl",
+            "image_id",
+            set(ids),
+            project=lambda line: project_object(line, ("image_id", "path")),
+        )
         paths = {
             r["image_id"]: Path(cfg["data"]["image_root"]) / r["path"] for r in rows
         }

@@ -45,9 +45,7 @@
         "correspondence_weights": [
           "number"
         ],
-        "assignment_threshold": "number",
-        "confidence_weight": "number",
-        "context_weight": "number"
+        "assignment_threshold": "number"
       },
       "train": {
         "identity": {
@@ -60,17 +58,9 @@
           "weight_decay": "number",
           "max_identities_per_step": "int",
           "crops_per_identity": "int"
-        },
-        "calibration": {
-          "confidence_l2": "number",
-          "diagnostic_album_modulus": "int",
-          "fallback_margin_floor": "number",
-          "context_scale_floor": "number",
-          "min_context_candidates": "int"
         }
       },
       "retrieve": {
-        "query_batch_size": "int",
         "candidate_batch_size": "int"
       },
       "validation": {
@@ -155,7 +145,6 @@
         "lr": "number",
         "condition_reader_lr": "number",
         "weight_decay": "number",
-        "normalization_query_limit": "int",
         "normalization_batch_size": "int"
       },
       "evaluate": {

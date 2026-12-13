@@ -1,8 +1,8 @@
 # Machine/runtime defaults; override with --runtime or RUNTIME_CONFIG, then --set/EXTRA.
 pipeline:
   seed: null
-  output_root: runs/whoweave
-  results_root: results/whoweave
+  output_root: runs/official/whoweave-v2
+  results_root: results/official/whoweave-v2
 split: val
 data:
   final_dir: dataset/data/final
@@ -17,10 +17,10 @@ coarse:
   checkpointing:
     interval_steps: 50
 wandb:
-  enabled: true
+  enabled: false
   project: referential-composition-retrieval
   group: whoweave-main
-  mode: auto
+  mode: disabled
   log_every_steps: 20
 runtime:
   environment_lock: requirements/whoweave-environment.json

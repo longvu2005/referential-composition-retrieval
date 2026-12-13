@@ -153,6 +153,33 @@ def per_query_gallery_metrics(
     # Diagnostics use this same ranking; no additional model/evaluation pass.
     complete_full = torch.cat((full, tail_full_positive_mask), 1)
     complete_id = torch.cat((same, tail_id_positive_mask), 1)
+    initial_full = torch.cat(
+        (labels["full_positive_mask"].cpu(), tail_full_positive_mask), 1
+    )
+    result["candidate_recall_500"] = (
+        initial_full[:, :500].sum(1).double() / total.double()
+    ).numpy()
+    result["candidate_success_at_500"] = initial_full[:, :500].any(1).double().numpy()
+    result["has_id_negative"] = (complete_id & ~complete_full).any(1).numpy()
+    # Candidate rows retain S_init order. Zero equal scores preserve that order.
+    result["initial_full_ap"] = masked_average_precision(
+        ones,
+        labels["full_positive_mask"].cpu(),
+        tail_ones,
+        tail_full_positive_mask,
+        total,
+    ).numpy()
+    result["initial_id_filtered_full_ap"] = masked_average_precision(
+        labels["id_positive_mask"].cpu(),
+        labels["full_positive_mask"].cpu(),
+        tail_id_positive_mask,
+        tail_full_positive_mask,
+        total,
+    ).numpy()
+    result["initial_id_r1"] = labels["id_positive_mask"][:, 0].cpu().double().numpy()
+    result["initial_full_r1"] = (
+        labels["full_positive_mask"][:, 0].cpu().double().numpy()
+    )
     result["id_ap"] = masked_average_precision(
         ones, same, tail_ones, tail_id_positive_mask, complete_id.sum(1)
     ).numpy()

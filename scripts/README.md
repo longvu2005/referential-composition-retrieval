@@ -38,18 +38,21 @@ Complete the manual annotation stage between preparation steps. See the
 ```bash
 bash scripts/whoweave.bash train
 bash scripts/whoweave.bash val
-ALLOW_TEST=1 bash scripts/whoweave.bash test
 bash scripts/whoweave.bash ablation without-apsi
 bash scripts/whoweave.bash ablation all
+bash scripts/whoweave.bash lock
+# Requires later owner authorization:
+ALLOW_TEST=1 bash scripts/whoweave.bash test
 ```
 
-These are the four driver commands. `train` prepares shared frozen caches, then
+The driver separates TRAIN/VAL ablations, locking and final TEST. `train` prepares shared frozen caches, then
 completes each independent pipeline in `pipeline.seeds: [0,7,21]`. Grounding,
 coarse, scene basis and reranker all use the same seed and separate directories
-under `runs/whoweave/seed-<s>/`. `val` evaluates selected models. Gated `test`
-checks all locks, predicts public TEST membership, extends evidence without
-fitting and evaluates. All 11 ablations retrain only stage 2 with the same
-20-epoch selection protocol on matching upstream pipelines.
+under `runs/official/whoweave-v2/seed-<s>/`. `val` evaluates selected models. Gated `test`
+verifies the all-seed/all-method manifest, extracts public TEST features,
+predicts membership, builds label-free evidence and evaluates all locked methods. All 19 reranker arms use the same
+20-epoch selection protocol; ownership evidence dependencies are prepared first.
+The end-to-end ownership arm and grounding registry have separate upstream chains.
 
 `PYTHON` defaults to `.venv-whoweave/bin/python`, `CONFIG` to
 `configs/whoweave.yaml`, and `EXTRA` accepts dotted overrides such as
@@ -57,8 +60,8 @@ fitting and evaluates. All 11 ablations retrain only stage 2 with the same
 environment lock must be populated before official execution. See the
 [run guide](../docs/whoweave_runs.md) for resume and evidence reuse.
 
-Immutable results are published to `results/whoweave/<split>/seed-<s>/` and
-`results/whoweave/ablations/<name>/<split>/seed-<s>/`. Reports contain all three
+Immutable results are published to `results/official/whoweave-v2/<split>/seed-<s>/` and
+`results/official/whoweave-v2/ablations/<name>/<split>/seed-<s>/`. Reports contain all three
 independent pipelines, Mean ± sample Std (ddof=1), selected checkpoint hashes,
 full selection tables and paired per-seed ablation deltas.
 
@@ -67,11 +70,10 @@ full selection tables and paired per-seed ablation deltas.
 | `prepare-assets` | Fetch BPJDet-S and the pinned SigLIP 2 towers |
 | `build-features` | Build or reuse detections, crops, scene and text caches; `--part text` builds text independently |
 | `build-identity-supervision` | Align TRAIN head identities to detection slots |
-| `train-coarse` | Fit identity correspondence and calibration on TRAIN using the `train-grounding` membership. `--resume` continues from `last.pt`. |
+| `train-coarse` | Fit identity correspondence on TRAIN using the `train-grounding` membership. `--resume` continues from `last.pt`. |
 | `retrieve-coarse` | Generate rankings |
 | `evaluate-coarse` | Evaluate saved rankings |
 | `run-coarse-evaluation` | Retrieve and evaluate a split |
-| `calibrate-coarse` | Refit TRAIN calibration for `checkpoint` into `coarse.output_dir` |
 | `train-grounding` | TRAIN full/fold fits, VAL epoch selection and aligned OOF prediction |
 | `predict-grounding` | Public TEST predictions from the locked selected model; no fitting |
 | `build-evidence` | Build frozen banks, Subject views and APSI scene-tokenes; `--part`, `--split` and `--compare-with` control the build |
@@ -95,3 +97,6 @@ the [run guide](../docs/whoweave_runs.md) for examples and outputs.
 Set `RUN_DIR` to an existing coarse run. Reports export saved coarse evaluator
 metrics to CSV, Markdown and LaTeX; stage-2 JSON/NPZ comes from the driver. See the
 [reporting guide](../docs/experiments.md) for input paths and options.
+
+Offline synthetic reproduction, table rebuild and prediction re-evaluation:
+[reproduction guide](../docs/whoweave_reproduction.md). These do not include real TEST.

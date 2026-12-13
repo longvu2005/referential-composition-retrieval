@@ -43,7 +43,7 @@ def gap(a: Tensor, b: Tensor) -> float | None:
 def compare_candidate_banks(
     cfg: dict, root: str | Path, splits: tuple[str, ...] | list[str]
 ) -> dict:
-    """Compare frozen identity correspondence + Bound Hybrid Context banks by sample
+    """Compare frozen identity correspondence banks by sample
     and gallery identity.
     """
     ev = cfg["evidence"]

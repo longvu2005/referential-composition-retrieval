@@ -15,7 +15,7 @@ import pytest
 import torch
 from PIL import Image
 
-from rcr.common.config import load_config, save_config
+from rcr.common.config import load_config, override_config, save_config
 from rcr.common.data import load_rcr_data, split_image_ids, split_inputs
 from rcr.common.io import load_jsonl, sha256_file
 from rcr.common.torch_io import tensor_digest
@@ -122,9 +122,8 @@ def test_cache_build_train_retrieve_evaluate(cached_workflow, tmp_path, monkeypa
         # Only fixture directories under tmp_path are replaced.
         shutil.rmtree(cfg["data"][key])
     cfg["cache"].update(splits=["train", "val"], image_batch_size=2, crop_batch_size=4)
-    cfg["coarse"]["scoring"]["shortlist_size"] = (
-        5  # Exercise a nonempty, frozen coarse tail.
-    )
+    # Declare capacity once; the official resolver synchronizes the bank.
+    cfg = override_config(cfg, {"coarse.scoring.shortlist_size": 5})
     path = tmp_path / "flow.yaml"
     save_config(path, cfg)
     main(["build-features", "--config", str(path)])
@@ -173,16 +172,11 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
     assert checkpoint["architecture_version"] == "whoweave-reference-grounded-coarse"
     assert checkpoint["training"]["mode"] == "trained"
     assert checkpoint["training"]["initialization"] == "random"
-    assert checkpoint["training"]["calibration_report"]["queries"] == 4
+    assert "calibration" not in checkpoint
     membership = sha256_file(cfg["grounding"]["predictions_path"])
     assert checkpoint["training"]["membership_sha256"] == membership
     assert checkpoint["provenance"]["membership_sha256"] == membership
     assert "selector" not in checkpoint and "grounding" not in checkpoint
-    calibration = checkpoint["calibration"]
-    assert (
-        calibration["hybrid_context_scale"] >= 0.2
-        and calibration["fallback_identity_margin"] >= 0.02
-    )
     selected = load_config(path.parent / "selected.yaml")
     assert selected["selected_checkpoint_sha256"] == digest
     assert Path(selected["coarse"]["output_dir"]) == path.parent / "selected"
@@ -191,8 +185,6 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
         "initial_weights",
         "correspondence_weights",
         "assignment_threshold",
-        "confidence_weight",
-        "context_weight",
     }
     assert (path.parent / "selected/val/metrics.json").is_file()
     history = load_jsonl(path.parent / "history.jsonl")
@@ -224,7 +216,7 @@ def test_training_writes_bound_checkpoint_and_resumes_stages(cached_workflow):
         again["identity_projections"]["body"],
         checkpoint["identity_projections"]["body"],
     )
-    assert again["calibration"] == checkpoint["calibration"]
+    assert again["fingerprint"] == checkpoint["fingerprint"]
     selected_path = path.parent / "selected.yaml"
     output = main(["retrieve-coarse", "--config", str(selected_path), "--split", "val"])
     metrics = main(
@@ -285,7 +277,7 @@ def test_cli_resumes_mid_epoch_in_the_same_wandb_run(
         "wandb",
         SimpleNamespace(init=start_tracker, Table=lambda **kwargs: kwargs),
     )
-    cfg["wandb"].update(enabled=True, log_every_steps=1)
+    cfg["wandb"].update(enabled=True, mode="offline", log_every_steps=1)
     path = tmp_path / "whoweave.yaml"
     save_config(path, cfg)
     command = ["train-coarse", "--config", str(path)]
@@ -305,7 +297,7 @@ def test_cli_resumes_mid_epoch_in_the_same_wandb_run(
 
     result = main([*command, "--resume", str(last)])
     actual, _ = load_checkpoint(result)
-    for key in ("identity_projections", "calibration"):
+    for key in ("identity_projections", "scoring"):
         assert tensor_digest(actual[key]) == tensor_digest(expected[key])
     assert [tracker.settings["id"] for tracker in trackers] == [
         trackers[0].settings["id"],
@@ -320,22 +312,9 @@ def test_cli_resumes_mid_epoch_in_the_same_wandb_run(
     assert any("val/candidate_recall_500" in row for row in trackers[1].logs)
 
 
-def test_recalibration_keeps_weights_and_records_the_source(saved_pipeline, tmp_path):
-    selected, _, checkpoint_path = saved_pipeline
-    cfg = deepcopy(selected)
-    for key in list(cfg):
-        if key.startswith("selected_"):
-            del cfg[key]
-    cfg["coarse"]["output_dir"] = str(tmp_path / "recalibrated")
-    path = training.recalibrate(cfg)
-    source, digest = load_checkpoint(checkpoint_path)
-    result, _ = load_checkpoint(path)
-    assert result["training"]["mode"] == "recalibrated"
-    assert result["training"]["calibrated_from"] == digest
-    assert torch.equal(
-        result["identity_projections"]["head"], source["identity_projections"]["head"]
-    )
-    assert result["calibration"] == source["calibration"]  # Same TRAIN inputs.
+def test_retired_calibration_cli_rejected(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["calibrate-coarse", "--config", str(tmp_path / "unused.yaml")])
 
 
 @pytest.mark.parametrize(
@@ -350,6 +329,7 @@ def test_recalibration_keeps_weights_and_records_the_source(saved_pipeline, tmp_
 )
 def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
     from rcr.common.config import parse_overrides
+    from rcr.common.official import official_methods
     from rcr.whoweave.ablation import ABLATION_REGISTRY
 
     root = Path(__file__).resolve().parents[1]
@@ -419,14 +399,16 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
     elif arguments == ["val"]:
         assert names == ["evaluate-reranker"]
     elif arguments == ["test"]:
-        assert names == ["predict-grounding", "build-evidence"] * 3 + [
-            "evaluate-reranker"
-        ]
+        assert names == ["verify-official", "extend-test-features"] + [
+            "predict-grounding",
+            "build-evidence",
+        ] * 3 + ["evaluate-reranker"] + (
+            ["build-evidence"] * 3 + ["evaluate-reranker"]
+        ) * (len(official_methods()) - 1)
     else:
         chosen = list(ABLATION_REGISTRY) if arguments[1] == "all" else [arguments[1]]
-        expected = ["predict-grounding", "build-evidence"] * 3 if allow_test else []
-        expected += (
-            ["train-reranker"] * 3 + ["evaluate-reranker"] * (2 if allow_test else 1)
+        expected = (
+            ["prepare-ablation", "train-reranker"] * 3 + ["evaluate-reranker"]
         ) * len(chosen)
         assert names == expected
     for command in commands:
@@ -505,8 +487,8 @@ def test_ground_queries_reads_decoded_sets(cached_workflow, tmp_path):
     assert memberships.sha256 == sha256_file(cfg["grounding"]["predictions_path"])
     (owner,) = load_reference_membership(samples, cache, memberships)
     assert torch.equal(owner.membership, torch.eye(2))
-    assert owner.status == "reference_membership" and owner.confidence_eligible
-    assert owner.membership_posterior == pytest.approx(0.9 * 0.8)
+    assert owner.status == "reference_membership"
+    assert not hasattr(owner, "confidence_eligible")
     sid = samples[0]["sample_id"]
     for row, message in (
         (
@@ -545,7 +527,7 @@ def test_ground_queries_reads_decoded_sets(cached_workflow, tmp_path):
         memberships.rows[sid] = row
         if message is None:
             (owner,) = load_reference_membership(samples, cache, memberships)
-            assert not owner.confidence_eligible and owner.membership_posterior is None
+            assert not hasattr(owner, "membership_posterior")
         else:
             with pytest.raises(ValueError, match=message):
                 load_reference_membership(samples, cache, memberships)

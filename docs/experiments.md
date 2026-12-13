@@ -9,12 +9,13 @@ Use the single driver after fitting with `bash scripts/whoweave.bash train`:
 
 ```bash
 bash scripts/whoweave.bash val
-ALLOW_TEST=1 bash scripts/whoweave.bash test
 bash scripts/whoweave.bash ablation all
+# After separate final TEST permission and all-method lock only:
+# ALLOW_TEST=1 bash scripts/whoweave.bash test
 ```
 
 Stage-2 aggregation and manifests are specified in the
-[results guide](../results/whoweave/README.md). Historical measurements remain
+[results guide](whoweave_results.md). Historical measurements remain
 in [experiments](../results/experiments/README.md).
 
 ## Saved coarse ranking reports

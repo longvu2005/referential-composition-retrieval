@@ -114,9 +114,10 @@ class Tracker:
         root = Path(output)
         resume_files = [root / "last.pt", root / "full/last.pt"]
         if phase == "evidence":
+            from rcr.whoweave.fitted import phase_path
+
             resume_files.append(
-                Path(cfg["grounding"]["predictions_path"]).parent.parent
-                / "fitted/ownership-progress.pt"
+                phase_path(cfg, "ownership").with_name("ownership-progress.pt")
             )
         if not self.path.exists():
             for checkpoint in resume_files:

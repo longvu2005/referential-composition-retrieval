@@ -1,5 +1,6 @@
 """Shared CPU fixtures with the production coarse cache contracts."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -11,7 +12,6 @@ import pytest
 import torch
 
 from rcr.common import detection
-from rcr.common.albums import album_bucket
 from rcr.common.config import load_config
 from rcr.common.torch_io import tensor_digest
 from rcr.whoweave.coarse.conditions import query_prompts
@@ -47,6 +47,18 @@ def _stub_wandb(monkeypatch, tmp_path):
         ),
     )
     from rcr.common.tracking import Tracker
+    from rcr.whoweave.rerank import evaluate, results
+
+    write_bundle = results.write_bundle
+
+    def scratch_bundle(directory, *args, **kwargs):
+        assert Path(directory).resolve().is_relative_to(tmp_path.resolve()), (
+            f"synthetic results must stay in test scratch: {directory}"
+        )
+        return write_bundle(directory, *args, **kwargs)
+
+    monkeypatch.setattr(results, "write_bundle", scratch_bundle)
+    monkeypatch.setattr(evaluate, "write_bundle", scratch_bundle)
 
     original = Tracker.__init__
 
@@ -57,6 +69,11 @@ def _stub_wandb(monkeypatch, tmp_path):
         original(self, cfg, output, *args, **kwargs)
 
     monkeypatch.setattr(Tracker, "__init__", local_only)
+
+
+def album_bucket(component, modulus):
+    """Historical fixture names only; no production calibration bucket."""
+    return int(hashlib.sha256(component.encode()).hexdigest(), 16) % modulus == 0
 
 
 SELECT = (
@@ -322,6 +339,8 @@ def prepared_workflow(root: Path, *, train_queries=4):
     )
     cfg["supervision"]["cache_path"] = str(root / "supervision.json")
     cfg["pipeline"]["seed"] = 0
+    cfg["pipeline"]["results_root"] = str(root / "results/whoweave")
+    cfg["pipeline"]["output_root"] = str(root / "pipelines")
     cfg["runtime"]["environment_lock"] = None
     cfg["runtime"]["device"] = "cpu"
     cfg["wandb"]["enabled"] = False
@@ -332,7 +351,6 @@ def prepared_workflow(root: Path, *, train_queries=4):
         max_identities_per_step=4,
         crops_per_identity=2,
     )
-    cfg["coarse"]["retrieve"].update(query_batch_size=2)
     cfg["grounding"]["predictions_path"] = str(
         root / "grounding" / "reference-memberships.pt"
     )
@@ -418,9 +436,10 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
     values = {
         "grounding": {},
         "identity": {},
-        "calibration": {},
         "pretrained": {"scene_logit_scale": 112.9, "eos_token_id": 1},
         "ownership": {
+            "diagnostics": {"updates": cfg["evidence"]["ownership_fit"]["steps"]},
+            "loss": [0.0] * cfg["evidence"]["ownership_fit"]["steps"],
             "weights": torch.tensor(
                 [
                     1.8791476488113403,
@@ -433,7 +452,7 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
                     -4.4225664138793945,
                     -1.920123815536499,
                 ]
-            )
+            ),
         },
         "scene-basis": {
             "basis": torch.eye(768)[:, : cfg["evidence"]["scene_tokens"]["basis_rank"]]
@@ -452,3 +471,103 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
                 details={"origin": "synthetic test fixture, no benchmark fitting"},
             )
         ]
+
+
+def protected_tree_snapshot(roots):
+    """Metadata only: never deserialize artifacts, including held-out results."""
+    return {
+        str(path): (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        for root in roots
+        if root.exists()
+        for path in root.rglob("*")
+        if path.is_file()
+        for stat in [path.stat()]
+    }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _research_artifact_session_snapshot():
+    """Catch subprocess writes too, with one full metadata scan per suite."""
+    repo = Path(__file__).resolve().parents[1]
+    roots = [repo / name for name in ("results", "runs", "cache", "checkpoints")]
+    before = protected_tree_snapshot(roots)
+    yield
+    after = protected_tree_snapshot(roots)
+    changed = sorted(
+        key for key in before.keys() | after.keys() if before.get(key) != after.get(key)
+    )
+    assert not changed, f"suite changed protected research artifacts: {changed}"
+
+
+@pytest.fixture(autouse=True)
+def _protect_research_artifacts(monkeypatch, tmp_path_factory):
+    import artifact_guard
+
+    repo = Path(__file__).resolve().parents[1]
+    roots = tuple(repo / name for name in ("results", "runs", "cache", "checkpoints"))
+    monkeypatch.setattr(artifact_guard, "ACTIVE_ROOTS", roots)
+    # Inherited by ordinary Python subprocesses. Isolated (-I) children and shell
+    # commands are also checked by the session metadata snapshot.
+    child = tmp_path_factory.mktemp("child-guard")
+    (child / "sitecustomize.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        + f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        + "import artifact_guard\n"
+        + "artifact_guard.ACTIVE_ROOTS = tuple(map(Path, "
+        + repr(tuple(map(str, roots)))
+        + "))\n"
+    )
+    monkeypatch.setenv(
+        "PYTHONPATH", str(child) + os.pathsep + os.environ.get("PYTHONPATH", "")
+    )
+
+
+def synthetic_completed_upstream(cfg):
+    """Signed synthetic completion records, with no RNG draws or model fitting.
+
+    Used by isolated historical-adapter/reranker fixtures, which intentionally
+    have no real grounder/identity optimizer. The three-seed flow fits both.
+    """
+    from rcr.common.io import write_json
+
+    seed = cfg["pipeline"]["seed"]
+    ground = Path(cfg["grounding"]["predictions_path"]).parent
+    settings = cfg["grounding"]
+    rows = [
+        {"epoch": e, "aligned_subject_mean_f1": 0.5}
+        for e in settings["validation_epochs"]
+    ]
+    torch.save(
+        {"seed": seed, "epoch": rows[0]["epoch"]}, ground / "reference-grounder.pt"
+    )
+    write_json(
+        ground / "selection.json", {"table": rows, "selected_epoch": rows[0]["epoch"]}
+    )
+    for name in ["full", *[f"fold-{k}" for k in range(settings["num_folds"])]]:
+        root = ground / name
+        root.mkdir()
+        torch.save({"seed": seed, "epoch": settings["epochs"]}, root / "last.pt")
+        torch.save(
+            {"seed": seed, "epoch": rows[0]["epoch"]},
+            root / f"epoch-{rows[0]['epoch']}.pt",
+        )
+    coarse = Path(cfg["coarse"]["checkpoint"]).parent
+    settings = cfg["coarse"]["train"]["identity"]
+    write_json(
+        coarse / "selection.json",
+        [
+            {"epoch": e, "candidate_recall_500": 0.9, "full_map": 0.5}
+            for e in settings["validation_epochs"]
+        ],
+    )
+    write_json(coarse / "validation.json", {"epoch": settings["validation_epochs"][0]})
+    torch.save(
+        {
+            "seed": seed,
+            "training_state": {
+                "reason": "completed",
+                "progress": {"history": [{}] * settings["epochs"]},
+            },
+        },
+        coarse / "last.pt",
+    )

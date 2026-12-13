@@ -17,7 +17,12 @@ from torch.nn import Module
 
 from rcr.common.albums import album_components
 from rcr.common.io import sha256_file, write_json
-from rcr.common.protocol import pipeline_seed, selection_key, validation_epochs
+from rcr.common.protocol import (
+    pipeline_seed,
+    selection_key,
+    test_access_scope,
+    validation_epochs,
+)
 from rcr.common.provenance import (
     artifact_provenance,
     config_digest,
@@ -58,10 +63,29 @@ def load_grounding_inputs(cfg: dict) -> tuple[dict, RCRData, GalleryCache]:
     return cfg, data, GalleryCache(**gallery_cache_options(cfg))
 
 
-def annotated_membership(
-    sample: dict, cache: GalleryCache, data: RCRData, settings: dict
-) -> Tensor:
-    """Annotated Subject x reference-detection membership (TRAIN supervision)."""
+def alignment_supervision(sample, slot_labels):
+    """Detection-count targets and identity coverage are distinct quantities."""
+    wanted = [set(map(str, subject["identity_ids"])) for subject in sample["subjects"]]
+    labels = [None if label is None else str(label) for label in slot_labels]
+    gold = torch.tensor(
+        [[label in group for label in labels] for group in wanted], dtype=torch.bool
+    )
+    gold = gold.reshape(len(wanted), len(labels))
+    detected = [group & set(labels) for group in wanted]
+    return gold, {
+        "wanted_ids": [sorted(g) for g in wanted],
+        "slot_labels": labels,
+        "detected_ids": [sorted(g) for g in detected],
+        "each_subject_has_aligned_detection": bool(gold.any(1).all()),
+        "all_identities_aligned": all(
+            g == d for g, d in zip(wanted, detected, strict=True)
+        ),
+        "gt_identity_count": sum(map(len, wanted)),
+        "aligned_identity_count": sum(map(len, detected)),
+    }
+
+
+def annotated_supervision(sample, cache, data, settings):
     from rcr.whoweave.coarse.supervision import align_identities
 
     reference = cache.by_id[sample["query_image_id"]]
@@ -70,12 +94,12 @@ def annotated_membership(
         data.gt_head_boxes_by_image.get(sample["query_image_id"], []),
         settings=settings,
     )
-    membership = torch.zeros(len(sample["subjects"]), len(labels))
-    for s, subject in enumerate(sample["subjects"]):
-        wanted = set(subject["identity_ids"])
-        for k, label in enumerate(labels):
-            membership[s, k] = float(label in wanted)
-    return membership
+    return alignment_supervision(sample, labels)
+
+
+def annotated_membership(sample, cache, data, settings):
+    """Aligned detection membership, never the annotated identity count."""
+    return annotated_supervision(sample, cache, data, settings)[0].float()
 
 
 def cache_description_token_states(
@@ -194,10 +218,18 @@ def fit_grounder(
     checkpoint_metadata: dict | None = None,
     tracker: Tracker | None = None,
     namespace: str = "full",
+    arm: str | None = None,
 ) -> ReferenceSetGrounder:
     """Fit ReferenceSetGrounder on the provided TRAIN queries only."""
+    from rcr.common.protocol import require_training
+
+    require_training()
+    if arm is not None:
+        signature = tensor_digest({"caller_signature": signature, "grounding_arm": arm})
     seed_everything(seed)
-    model = ReferenceSetGrounder(settings).to(device)
+    from rcr.whoweave.grounding.ablation import build_grounder
+
+    model = build_grounder(settings, arm).to(device)
     match = [
         p
         for n, p in model.named_parameters()
@@ -296,8 +328,8 @@ def fit_grounder(
                     **{f"val/{k}": v for k, v in metrics.items()},
                     **(
                         {
-                            "selection/membership_macro_f1": metrics[
-                                "membership_macro_f1"
+                            "selection/aligned_subject_mean_f1": metrics[
+                                "aligned_subject_mean_f1"
                             ]
                         }
                         if metrics
@@ -318,6 +350,7 @@ def fit_grounder(
                 selection_table=table,
                 steps=(epoch + 1) * n,
                 settings=settings,
+                grounding_arm=arm,
                 provenance=checkpoint_metadata or {},
                 tracking=tracker.state_dict() if tracker is not None else None,
             )
@@ -352,7 +385,12 @@ def predict_member_sets(
         for b, it in enumerate(chunk):
             S, K = it["text"].shape[0], it["body"].shape[0]
             w = (s[b, :S, :K] - model.background_logit).cpu().double().numpy()
-            sets = decode_member_sets(w, prior[b, :S].cpu().double().numpy())
+            if model.use_count:
+                sets = decode_member_sets(w, prior[b, :S].cpu().double().numpy())
+            else:
+                from rcr.whoweave.grounding.model import decode_without_count
+
+                sets = decode_without_count(w)
             out.append(
                 {
                     "member_detection_indices": sets,
@@ -364,53 +402,78 @@ def predict_member_sets(
     return out
 
 
-def _report(result, items, train_ids, cases):
-    stats = defaultdict(list)
-    for sid in train_ids:
-        it = items[sid]
-        if "gold" not in it:
+def _report(result, items, query_ids, cases):
+    """Detector coverage and model errors with explicit all-query denominators."""
+    buckets = defaultdict(list)
+    for sid in query_ids:
+        item = items[sid]
+        if "alignment" not in item:
             continue
-        gold = it["gold"]
-        gold_sets = [
-            set(torch.nonzero(gold[k]).flatten().tolist()) for k in range(gold.shape[0])
-        ]
-        for k, (g, p) in enumerate(
-            zip(
-                gold_sets,
-                map(set, result[sid]["member_detection_indices"]),
-                strict=True,
-            )
-        ):
-            other = set().union(
-                *[gold_sets[j] for j in range(len(gold_sets)) if j != k]
-            )
-            row = (
-                float(p == g),
-                len(p & g) / len(p) if p else 0.0,
-                len(p & g) / len(g),
-                float(len(p & other) > 0),
-            )
-            size = "1" if len(g) == 1 else "2-3" if len(g) <= 3 else "4+"
-            for key in ("ALL", f"{cases[sid]} | size {size}"):
-                stats[key].append(row)
-    return {
-        key: dict(
-            zip(
-                ("exact", "precision", "recall", "cross_subject_assignment_rate"),
-                [round(float(np.mean(v)), 4) for v in zip(*rows, strict=True)],
-                strict=True,
+        alignment = item["alignment"]
+        gold = item["report_gold"]
+        predictions = list(map(set, result[sid]["member_detection_indices"]))
+        wanted = alignment["wanted_ids"]
+        labels = alignment["slot_labels"]
+        truth = [set(row.nonzero().flatten().tolist()) for row in gold]
+        for k, (g, p) in enumerate(zip(truth, predictions, strict=True)):
+            other = set().union(*(truth[j] for j in range(len(truth)) if j != k))
+            recovered = {labels[i] for i in p} & set(wanted[k])
+            f1 = 2 * len(p & g) / max(1, len(p) + len(g))
+            row = {
+                "f1": f1,
+                "exact": float(p == g),
+                "eligible": alignment["each_subject_has_aligned_detection"],
+                "full": alignment["all_identities_aligned"],
+                "has_alignment": bool(g),
+                "aligned_ids": len(alignment["detected_ids"][k]),
+                "gt_ids": len(wanted[k]),
+                "recovered_ids": len(recovered),
+                "cross": bool(p & other),
+                "few_detections": len(labels) < len(wanted),
+            }
+            size = str(len(wanted[k])) if len(wanted[k]) <= 3 else "4+"
+            for key in ("ALL", f"{cases[sid]} | GT size {size}"):
+                buckets[key].append((sid, row))
+    out = {}
+    for key, values in sorted(buckets.items()):
+        rows = [row for _, row in values]
+        query = {sid: row for sid, row in values}
+        eligible = [r for r in rows if r["eligible"]]
+        full = [r for r in rows if r["full"]]
+
+        def mean(rs, field):
+            return sum(float(r[field]) for r in rs) / len(rs) if rs else None
+
+        out[key] = {
+            "queries": len(query),
+            "subjects": len(rows),
+            "each_subject_has_alignment_query_rate": mean(
+                list(query.values()), "eligible"
             ),
-            n=len(rows),
-        )
-        for key, rows in sorted(stats.items())
-    }
+            "all_identities_aligned_query_rate": mean(list(query.values()), "full"),
+            "subject_has_alignment_rate": mean(rows, "has_alignment"),
+            "aligned_subject_mean_f1": mean(eligible, "f1"),
+            "selection_subjects": len(eligible),
+            "full_identity_f1": mean(full, "f1"),
+            "full_identity_exact": mean(full, "exact"),
+            "full_identity_subjects": len(full),
+            "aligned_identity_coverage": sum(r["aligned_ids"] for r in rows)
+            / max(1, sum(r["gt_ids"] for r in rows)),
+            "identity_recall_all_queries": sum(r["recovered_ids"] for r in rows)
+            / max(1, sum(r["gt_ids"] for r in rows)),
+            "cross_subject_assignment_rate": mean(rows, "cross"),
+            "fewer_detections_than_subjects_query_rate": mean(
+                list(query.values()), "few_detections"
+            ),
+        }
+    return out
 
 
-def membership_macro_f1(predictions: list[dict], items: list[dict]) -> float:
-    """Mean Subject-set F1 over annotated, fully alignable VAL queries.
+def aligned_subject_mean_f1(predictions: list[dict], items: list[dict]) -> float:
+    """Mean F1 over Subjects in queries with at least one aligned detection per Subject.
 
     For each Subject, 2|pred ∩ gold|/(|pred|+|gold|); each Subject has equal
-    weight, independent of query case and member count. No background class.
+    weight. This does not require every GT identity to have aligned. No background.
     """
     scores = []
     for row, item in zip(predictions, items, strict=True):
@@ -475,7 +538,12 @@ def _grounding_items(cfg: dict, *, test_only=False):
         from rcr.common.data import load_rcr_inputs
         from rcr.whoweave.features.store import GalleryCache, gallery_cache_options
 
-        data = load_rcr_inputs(cfg["data"]["final_dir"], cfg["data"]["image_root"])
+        data = load_rcr_inputs(
+            cfg["data"]["final_dir"],
+            cfg["data"]["image_root"],
+            splits=("test",),
+            cfg=cfg,
+        )
         cache = GalleryCache(**gallery_cache_options(cfg))
     else:
         _, data, cache = load_grounding_inputs(cfg)
@@ -522,16 +590,12 @@ def _grounding_items(cfg: dict, *, test_only=False):
                 else torch.zeros(0, GEOMETRY),
             }
             texts.extend(parts)
-            if sample["sample_id"] in labels and last > first:
-                gold = annotated_membership(
-                    labels[sample["sample_id"]],
-                    cache,
-                    data,
-                    cfg["supervision"],
-                ).bool()
-                if bool(
-                    gold.any(1).all()
-                ):  # every annotated identity matched to a detection
+            if sample["sample_id"] in labels:
+                gold, alignment = annotated_supervision(
+                    labels[sample["sample_id"]], cache, data, cfg["supervision"]
+                )
+                item["report_gold"], item["alignment"] = gold, alignment
+                if alignment["each_subject_has_aligned_detection"]:
                     item["gold"] = gold
             items[sample["sample_id"]] = item
     prefix = "test-" if test_only else ""
@@ -559,15 +623,27 @@ def _grounding_items(cfg: dict, *, test_only=False):
     return data, items, public, labels, token_bank, device
 
 
-def train_grounding(cfg: dict) -> dict:
+def train_grounding(cfg: dict, arm=None) -> dict:
     """Full-TRAIN VAL selection first, then OOF predictions at exactly that epoch."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
+    if arm is not None:
+        from rcr.whoweave.grounding.ablation import grounding_variant_config
+
+        root = Path(cfg["pipeline"]["output_root"])
+        if root.name != arm or root.parent.name != "grounding-ablations":
+            cfg = grounding_variant_config(cfg, arm)
     with Tracker(
         cfg, Path(cfg["grounding"]["predictions_path"]).parent, "grounding"
     ) as tracker:
-        return _train_grounding(cfg, tracker)
+        return _train_grounding(cfg, tracker, arm=arm)
 
 
-def _train_grounding(cfg, tracker):
+def _train_grounding(cfg, tracker, arm=None):
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     settings, seed = cfg["grounding"], pipeline_seed(cfg)
     validation_epochs(settings)
     seed_everything(seed)
@@ -587,6 +663,7 @@ def _train_grounding(cfg, tracker):
             "val": [labels[s] for s in val_ids],
             "items": items,
             "tokens": token_bank,
+            "grounding_arm": arm,
             "fold_sha256": fold_sha,
             "runtime": numerical_runtime(device),
             "seed": seed,
@@ -595,6 +672,7 @@ def _train_grounding(cfg, tracker):
     from rcr.common.data import split_fingerprint
 
     checkpoint_metadata = {
+        "grounding_arm": arm,
         "config_digest": config_digest(cfg),
         "source_digest": source_digest(),
         "upstream_sha256": {
@@ -637,7 +715,7 @@ def _train_grounding(cfg, tracker):
 
     def evaluate(model):
         return {
-            "membership_macro_f1": membership_macro_f1(
+            "aligned_subject_mean_f1": aligned_subject_mean_f1(
                 predict_member_sets(model, val_items, settings, token_bank, device),
                 val_items,
             ),
@@ -654,6 +732,7 @@ def _train_grounding(cfg, tracker):
         seed=seed,
         output=full_dir,
         signature=signature,
+        arm=arm,
         validate=evaluate,
         checkpoint_metadata=checkpoint_metadata,
         tracker=tracker,
@@ -695,6 +774,7 @@ def _train_grounding(cfg, tracker):
             checkpoint_metadata=checkpoint_metadata,
             tracker=tracker,
             namespace=f"fold-{k}",
+            arm=arm,
         )
         saved = torch.load(
             folder / f"epoch-{epoch}.pt", map_location="cpu", weights_only=True
@@ -724,6 +804,7 @@ def _train_grounding(cfg, tracker):
             "format": "whoweave-reference-memberships-2",
             "seed": seed,
             "signature": signature,
+            "grounding_arm": arm,
             "selected_epoch": epoch,
             "fold_sha256": fold_sha,
             "checkpoint_sha256": selected_sha,
@@ -734,6 +815,14 @@ def _train_grounding(cfg, tracker):
     report = {
         "out_of_fold_train": _report(
             result, items, train_ids, {s: labels[s]["case_type"] for s in train_ids}
+        ),
+        "validation": _report(
+            result, items, val_ids, {sid: labels[sid]["case_type"] for sid in val_ids}
+        ),
+        "count_target": "aligned detection count: bins 1..5,6+; eligible queries only",
+        "decode_fallback": (
+            "when detections < Subjects, some Subjects may be empty; "
+            "no strangers forced to match GT count"
         ),
         "selection": selected,
         "table": table,
@@ -762,15 +851,12 @@ def _train_grounding(cfg, tracker):
     return result
 
 
+@test_access_scope
 def predict_test_grounding(cfg: dict):
     """No fitting or held-out labels; extend the immutable membership SHA chain."""
-    from rcr.common.protocol import pipeline_lock, test_gate_record
+    from rcr.common.protocol import require_test_access, test_gate_record
 
-    test_gate_record()
-    from rcr.common.protocol import pipeline_seeds, seed_config
-
-    for seed in pipeline_seeds(cfg):
-        pipeline_lock(seed_config(cfg, seed))
+    require_test_access(cfg)
     seed_everything(pipeline_seed(cfg))
     output = Path(cfg["grounding"]["predictions_path"])
     base = ReferenceMembershipPredictions.from_config(cfg)
@@ -782,7 +868,14 @@ def predict_test_grounding(cfg: dict):
     if extension.exists():
         base.test_extension(cfg)
         return
-    _, items, public, _, tokens, device = _grounding_items(cfg, test_only=True)
+    from rcr.whoweave.features.test_inputs import (
+        test_input_config,
+        verify_test_features,
+    )
+
+    inputs_cfg = test_input_config(cfg)
+    verify_test_features(inputs_cfg)
+    _, items, public, _, tokens, device = _grounding_items(inputs_cfg, test_only=True)
     saved = torch.load(selected_path, weights_only=True, map_location="cpu")
     model = ReferenceSetGrounder(cfg["grounding"]).to(device)
     model.load_state_dict(saved["model_state_dict"])

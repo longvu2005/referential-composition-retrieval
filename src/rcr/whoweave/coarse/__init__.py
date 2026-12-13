@@ -1,4 +1,4 @@
-"""Train identity correspondence + Bound Hybrid Context on frozen features and produce
+"""Train identity correspondence on frozen features and produce
 full-gallery coarse rankings.
 """
 

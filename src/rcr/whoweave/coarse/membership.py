@@ -18,12 +18,10 @@ if TYPE_CHECKING:
 
 @dataclass
 class ReferenceMembership:
-    """Decoded binary membership [S, K] and evidence for pair confidence."""
+    """Decoded binary membership [S, K] and public detection status."""
 
     membership: torch.Tensor
     status: str
-    confidence_eligible: bool
-    membership_posterior: float | None = None
 
 
 @dataclass
@@ -77,9 +75,9 @@ class ReferenceMembershipPredictions:
 
     def test_extension(self, cfg):
         from rcr.common.io import sha256_file
-        from rcr.common.protocol import test_gate_record
+        from rcr.common.protocol import require_test_access
 
-        test_gate_record()
+        require_test_access(cfg)
         root = Path(cfg["grounding"]["predictions_path"]).parent
         path = root / "reference-memberships-test.pt"
         if not path.exists():
@@ -177,7 +175,7 @@ class ReferenceMembershipPredictions:
 
     def check_evidence(self, record: dict, label: str) -> None:
         """Refuse banks/views built from a different or unrecorded membership."""
-        if record.get("format") != "whoweave-frozen-evidence-2":
+        if record.get("format") != "whoweave-frozen-evidence-4":
             raise ValueError(
                 f"{label}: unsupported evidence format; rebuild with the current code"
             )
@@ -207,18 +205,10 @@ def load_reference_membership(
         matrix = torch.zeros(S, K, dtype=torch.float32)
         for subject, slots in enumerate(chosen):
             matrix[subject, slots] = 1.0
-        confidence_eligible = (
-            S == 2 and K > 0 and all(len(slots) == 1 for slots in chosen)
-        )
-        confidence = (
-            math.prod(p[0] for p in probabilities) if confidence_eligible else None
-        )
         result.append(
             ReferenceMembership(
                 matrix,
                 "reference_membership" if K else "no-detections",
-                confidence_eligible,
-                confidence,
             )
         )
     return result

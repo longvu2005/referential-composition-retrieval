@@ -71,14 +71,14 @@ def _negative_exclusions(conflicts):
     return excluded
 
 
-def audit_data(data) -> dict:
+def audit_data(data, *, splits=("train", "val", "test")) -> dict:
     """Check structural labels, disjoint image/identity splits, and conflicts."""
     identities = {
         image_id: {str(b["identity_id"]) for b in boxes}
         for image_id, boxes in data.gt_head_boxes_by_image.items()
     }
     report, split_identities = {}, {}
-    for split in ("train", "val", "test"):
+    for split in splits:
         samples = split_samples(data, split)
         gallery = split_image_ids(data, split)
         split_identities[split] = set().union(
@@ -125,12 +125,15 @@ def audit_data(data) -> dict:
         }
     overlap = {
         f"{a}/{b}": sorted(split_identities[a] & split_identities[b])
-        for a, b in (("train", "val"), ("train", "test"), ("val", "test"))
+        for i, a in enumerate(splits)
+        for b in splits[i + 1 :]
     }
     return {"splits": report, "identity_overlap": overlap}
 
 
-def audit_detection(data, cache, *, settings=None) -> dict:
+def audit_detection(
+    data, cache, *, settings=None, splits=("train", "val", "test")
+) -> dict:
     """Read query/positive cache entries once; report ALL required ID coverage.
 
     Coverage measures diagnostic GT alignment, not detector localization accuracy.
@@ -156,7 +159,7 @@ def audit_detection(data, cache, *, settings=None) -> dict:
         return detected[image_id]
 
     report = {}
-    for split in ("train", "val", "test"):
+    for split in splits:
         counts = defaultdict(lambda: defaultdict(int))
         for sample in split_samples(data, split):
             query_ids = identities(sample["query_image_id"])

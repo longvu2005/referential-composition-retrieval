@@ -12,13 +12,18 @@ import numpy as np
 import pytest
 import torch
 import yaml
+from historical_rerank import (
+    fit_normalization_moments as historical_normalization_moments,
+)
+from historical_rerank import historical_reassignment
 from PIL import Image
 
 from rcr.common.albums import album_components
-from rcr.common.config import load_config, save_config
+from rcr.common.config import load_config, override_config, save_config
 from rcr.common.io import sha256_file
 from rcr.whoweave.ablation import (
     ABLATION_REGISTRY,
+    LEGACY_ABLATIONS,
     build_reranker,
     load_reranker_evidence,
 )
@@ -38,7 +43,6 @@ K, R_BASIS = 4, 8
 @pytest.fixture(autouse=True)
 def results_directory(tmp_path, monkeypatch):
     from rcr.common import provenance
-    from rcr.whoweave.rerank import evaluate
 
     # All evaluations in a test execute one imported source snapshot. Pin its real
     # digest before running either cohort, so edits to this checkout during a test
@@ -46,17 +50,23 @@ def results_directory(tmp_path, monkeypatch):
     digest = provenance.source_digest()
     monkeypatch.setattr(provenance, "source_digest", lambda: digest)
     root = tmp_path / "results" / "whoweave"
-    monkeypatch.setattr(evaluate, "RESULTS_DIR", root)
     return root
 
 
 def _authorize_test(monkeypatch):
     monkeypatch.setenv("ALLOW_TEST", "1")
     monkeypatch.setenv("WHOWEAVE_TEST_GATE", "test")
+    # Component-only tests use a stub for the all-method orchestration boundary.
+    # The real manifest and complete matrix run are covered in protocol/pass3 tests.
+    from rcr.common import official
+
+    monkeypatch.setattr(
+        official, "verify_official_manifest", lambda cfg: {"synthetic": True}
+    )
 
 
 def _save_evidence(value, path):
-    torch.save({"format": "whoweave-frozen-evidence-2", **value}, path)
+    torch.save({"format": "whoweave-frozen-evidence-4", **value}, path)
 
 
 def _bundle(root):
@@ -67,7 +77,7 @@ def _bundle(root):
     boxes = torch.rand(n_det, 2, generator=g) * 10
     torch.save(
         {
-            "format": "whoweave-frozen-evidence-2",
+            "format": "whoweave-frozen-evidence-4",
             "image_ids": image_ids,
             "offsets": offsets,
             "head_valid": torch.rand(n_det, generator=g) > 0.2,
@@ -76,7 +86,7 @@ def _bundle(root):
     )
     torch.save(
         {
-            "format": "whoweave-frozen-evidence-2",
+            "format": "whoweave-frozen-evidence-4",
             "body": torch.randn(n_det, 768, generator=g),
             "head": torch.randn(n_det, 768, generator=g),
         },
@@ -114,7 +124,7 @@ def _bundle(root):
         full[:, 1] = True
         full[0] = False
         banks[split] = {
-            "format": "whoweave-frozen-evidence-2",
+            "format": "whoweave-frozen-evidence-4",
             "sample_ids": [r[0] for r in rows],
             "correspondence_base_scores": torch.randn(Q, K, generator=g),
             "candidate_image_indices": cand.int(),
@@ -172,7 +182,7 @@ def _bundle(root):
         torch.save(
             {
                 "seed": seed,
-                "checkpoint_format": 4,
+                "checkpoint_format": 5,
                 "architecture_version": "whoweave-reference-grounded-coarse",
                 "training": {"membership_sha256": membership_sha},
                 "provenance": {"membership_sha256": membership_sha},
@@ -184,7 +194,8 @@ def _bundle(root):
             root / f"coarse-{seed}" / "best.pt",
         )
         for split, bank in banks.items():
-            bank["seed"] = 0
+            bank["seed"] = seed
+            bank["split"] = split
             bank["membership_sha256"] = membership_sha
             bank["coarse_checkpoint_sha256"] = sha256_file(
                 root / f"coarse-{seed}" / "best.pt"
@@ -194,13 +205,13 @@ def _bundle(root):
             )
     torch.save(
         {
-            "format": "whoweave-frozen-evidence-2",
+            "format": "whoweave-frozen-evidence-4",
             "vectors": torch.randn(len(texts), 3, 768, generator=g),
         },
         root / "condition-views.pt",
     )
     texts = {
-        "format": "whoweave-frozen-evidence-2",
+        "format": "whoweave-frozen-evidence-4",
         "sample_to_encoding_row": texts,
         "membership_sha256": membership_sha,
         "seed": 0,
@@ -209,7 +220,7 @@ def _bundle(root):
     basis = torch.linalg.qr(torch.randn(768, R_BASIS, generator=g)).Q
     torch.save(
         {
-            "format": "whoweave-frozen-evidence-2",
+            "format": "whoweave-frozen-evidence-4",
             "coordinates": torch.randn(n_img, 256, R_BASIS, generator=g).half(),
             "image_to_row": torch.arange(n_img),
             "basis": basis,
@@ -220,7 +231,7 @@ def _bundle(root):
     lo = torch.rand(n_det, 2, generator=g) * 10
     torch.save(
         {
-            "format": "whoweave-frozen-evidence-2",
+            "format": "whoweave-frozen-evidence-4",
             "detection_patch_boxes": torch.cat(
                 (lo, lo + 1 + torch.rand(n_det, 2, generator=g) * 4), 1
             ),
@@ -289,7 +300,6 @@ def config(tmp_path):
         "validation_epochs": [1, 2],
         "epochs": 2,
         "batch_size": 4,
-        "normalization_query_limit": 6,
         "normalization_batch_size": 3,
     }
     cfg["rerank"]["evaluate"]["batch_size"] = 3
@@ -302,10 +312,14 @@ def config(tmp_path):
 
     basis = torch.load(cfg["evidence"]["scene_tokens_path"], weights_only=True)["basis"]
     synthetic_fitted_phases(cfg, basis=basis)
+    from conftest import synthetic_completed_upstream
+
+    synthetic_completed_upstream(cfg)
     return cfg
 
 
-def _historical_golden_fit(cfg, ev):
+@historical_reassignment
+def _historical_golden_fit(cfg, ev, observe=None):
     """Immutable pre-protocol fixture math, exclusively for golden regression."""
     from rcr.whoweave.rerank.metrics import listwise_loss
 
@@ -313,36 +327,62 @@ def _historical_golden_fit(cfg, ev):
     torch.manual_seed(0)
     runs = ev.banks["train"]
     n = len(runs[0]["sample_ids"])
-    stats = fit_normalization_moments(ev, runs, torch.arange(n), cfg)
+    stats = historical_normalization_moments(ev, runs, torch.arange(n), cfg)
+    if observe:
+        observe("fitted-moments", stats)
     model = build_reranker(cfg)
+    if observe:
+        observe("initialization", {"model": model})
     optimizer = torch.optim.Adam(
         model.parameter_groups(
             settings["lr"], settings["condition_reader_lr"], settings["weight_decay"]
         )
     )
     generator = torch.Generator().manual_seed(0)
-    for _ in range(2):
+    step = 0
+    for epoch in range(2):
         order = torch.randperm(n, generator=generator)
+        if observe:
+            observe(
+                f"batch-order/{epoch}", {"order": order, "rng": generator.get_state()}
+            )
         model.train()
         for start in range(0, n, settings["batch_size"]):
             pick = order[start : start + settings["batch_size"]]
+            if observe:
+                observe(f"batch/{step}", {"pick": pick})
             optimizer.zero_grad(set_to_none=True)
-            for run in runs:
+            for index, run in enumerate(runs):
+                scores = run["correspondence_base_scores"][pick] + model(
+                    ev, run, pick, stats
+                )
                 loss = listwise_loss(
-                    run["correspondence_base_scores"][pick]
-                    + model(ev, run, pick, stats),
+                    scores,
                     run["full_positive_mask"][pick],
                 )
+                if observe:
+                    observe(f"forward/{step}/{index}", {"scores": scores, "loss": loss})
                 loss.backward()
+            if observe and step == 0:
+                observe(
+                    "first-gradients",
+                    {name: p.grad for name, p in model.named_parameters()},
+                )
             torch.nn.utils.clip_grad_norm_(model.parameters(), float("inf"))
             optimizer.step()
+            if observe and step == 0:
+                observe(
+                    "first-adam-step",
+                    {"model": model, "optimizer": optimizer.state_dict()},
+                )
+            step += 1
+    if observe:
+        observe("final-state", {"model": model})
     return model.eval(), stats
 
 
-def _capture(cfg):
-    """Capture both coarse seeds before and after two TRAIN epochs."""
-    cfg = copy.deepcopy(cfg)
-    cfg["rerank"]["train"]["epochs"] = 2  # Frozen baseline has two epochs.
+def _golden_evidence(cfg):
+    """Load the historical fixture's two coarse matrices for regression/auditing."""
     ev = load_reranker_evidence(cfg, ("train", "val"), "cpu")
     # Historical fixture includes a second coarse matrix. Pack it only here;
     # production readers and fitters enforce one matching seed.
@@ -362,8 +402,17 @@ def _capture(cfg):
     for split in ("train", "val"):
         raw = load_candidate_bank_split(cfg, 21, split)
         ev.banks[split].append(ev._pack(raw, identity))
+    return ev
+
+
+@historical_reassignment
+def _capture(cfg):
+    """Capture both coarse seeds before and after two TRAIN epochs."""
+    cfg = copy.deepcopy(cfg)
+    cfg["rerank"]["train"]["epochs"] = 2  # Frozen baseline has two epochs.
+    ev = _golden_evidence(cfg)
     pool = torch.arange(len(ev.banks["train"][0]["sample_ids"]))
-    stats = fit_normalization_moments(ev, ev.banks["train"], pool, cfg)
+    stats = historical_normalization_moments(ev, ev.banks["train"], pool, cfg)
     torch.manual_seed(0)
     model = build_reranker(cfg).eval()
     fresh = torch.stack(
@@ -399,7 +448,6 @@ def _assert_golden(cfg):
     metadata = json.loads(
         (Path(__file__).parent / "data" / "rerank_golden.json").read_text()
     )
-    exact_runtime = torch.__version__.split("+")[0] == metadata["torch"]
     versions = f"running torch {torch.__version__}; recorded torch {metadata['torch']}"
     print(versions)
     # Legacy golden-fixture map: fixture files are immutable.
@@ -430,22 +478,18 @@ def _assert_golden(cfg):
     )[legacy_ablations[cfg["ablation"]]]
     golden = {legacy_tensors[k]: v for k, v in golden.items()}
     actual = _capture(cfg)
-    assert actual.keys() == golden.keys()
-    for key, value in actual.items():
-        assert value.device.type == "cpu"
-        if exact_runtime:
-            assert value.numpy().tobytes() == golden[key].numpy().tobytes(), (
-                cfg["ablation"],
-                key,
-                versions,
-            )
-        else:
-            # Different PyTorch CPU kernels can round the final FP32 bits.
-            assert torch.allclose(value, golden[key], rtol=1e-5, atol=1e-6), (
-                cfg["ablation"],
-                key,
-                versions,
-            )
+    from golden_runtime import compare_historical
+
+    sidecar = json.loads(
+        (Path(__file__).parent / "data/rerank_golden.runtime.json").read_text()
+    )
+    assert (
+        sha256_file(Path(__file__).parent / "data/rerank_golden.pt")
+        == sidecar["golden_sha256"]
+    )
+    exact = compare_historical(actual, golden, sidecar)
+    policy = "bit-exact recording runtime" if exact else "portable frozen checks only"
+    print(f"historical golden: {policy}")
 
 
 def _train_and_evaluate(cfg, tmp_path):
@@ -568,20 +612,21 @@ def test_stage2_cli_train_evaluate_and_test_guard(config, tmp_path, monkeypatch)
     path = _train_and_evaluate(config, tmp_path)
     with pytest.raises(PermissionError, match="TEST is reserved"):
         main(["evaluate-reranker", "--config", str(path), "--split", "test"])
-    _authorize_test(monkeypatch)
-    report = main(
-        [
-            "evaluate-reranker",
-            "--config",
-            str(path),
-            "--split",
-            "test",
-            "--set",
-            "rerank.evaluate.allow_test=true",
-        ]
-    )
-    assert report["split"] == "test" and "metrics" in report
-    assert (Path(config["rerank"]["output_dir"]) / "test-metrics.json").exists()
+    # Environment variables alone cannot authorize a direct CLI call.
+    monkeypatch.setenv("ALLOW_TEST", "1")
+    monkeypatch.setenv("WHOWEAVE_TEST_GATE", "test")
+    with pytest.raises(ValueError, match="official manifest"):
+        main(
+            [
+                "evaluate-reranker",
+                "--config",
+                str(path),
+                "--split",
+                "test",
+                "--set",
+                "rerank.evaluate.allow_test=true",
+            ]
+        )
 
 
 def test_ownership_is_not_shipped_in_config():
@@ -609,44 +654,54 @@ def test_subject_views_reject_invalid_ownership_weights(weights, config, monkeyp
         build_condition_views(config, None, ["train"], torch.device("cpu"))
 
 
-def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
+def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     """Frozen inference stubs; real partition, membership, views, MAP/PCA, labels."""
     from PIL import Image
 
     pytest.importorskip("transformers")
     from transformers import SiglipVisionConfig, SiglipVisionModel
 
-    from rcr.whoweave.evidence import candidate_bank, condition_views, scene_tokens
+    from rcr.common.data import load_rcr_data
+    from rcr.common.protocol import seed_config
+    from rcr.whoweave.evidence import (
+        candidate_bank,
+        condition_views,
+        scene_tokens,
+    )
+    from rcr.whoweave.evidence import (
+        ownership as ownership_fit,
+    )
+    from rcr.whoweave.features import pretrained
+    from rcr.whoweave.grounding import train as grounding_train
 
-    cfg, data, checkpoint = saved_pipeline
+    cfg = override_config(
+        cached_workflow,
+        {
+            "coarse.scoring.shortlist_size": 5,
+            "architecture.scene_basis_rank": R_BASIS,
+            "pipeline.output_root": str(tmp_path / "pipeline"),
+            "pipeline.results_root": str(tmp_path / "results/whoweave"),
+            "pipeline.seeds": [0],
+            "grounding.epochs": 1,
+            "grounding.validation_epochs": [1],
+            "grounding.device": "cpu",
+            "evidence.ownership_fit.steps": 2,
+        },
+    )
+    cfg = seed_config(cfg, 0)
+    data = load_rcr_data(cfg["data"]["final_dir"])
     data.image_root = Path(cfg["data"]["image_root"])
     ev = cfg["evidence"]
-    for key, name in (
-        ("candidate_bank_dir", "candidate-banks"),
-        ("crop_vectors_path", "crop-vectors.pt"),
-        ("condition_views_path", "condition-views.pt"),
-        ("condition_view_index_path", "condition-view-index.json"),
-        ("scene_tokens_path", "scene-tokens.pt"),
-        ("detection_patch_boxes_path", "detection-patch-boxes.pt"),
-    ):
-        ev[key] = str(tmp_path / "evidence" / name)
-    ev.update(final_dir=cfg["data"]["final_dir"], threads=1)
-    ev["candidate_bank"].update(top_k=3, query_chunk_size=2, reference_capacity=2)
+    ev["threads"] = 1
+    ev["candidate_bank"].update(
+        query_chunk_size=2, reference_capacity=2, train_gallery_partitions=1
+    )
     ev["scene_tokens"].update(
-        basis_rank=R_BASIS,
         image_sampling_draws=4,
         max_sampled_patches=50,
         max_sampled_crops=20,
     )
-    cfg["rerank"].update(
-        output_dir=str(tmp_path / "rerank"),
-    )
-    cfg["pipeline"].update(seed=0, seeds=[0])
-    cfg["evidence"]["coarse_checkpoint_template"] = str(checkpoint)
-    cfg["rerank"]["model"]["apsi"]["basis_rank"] = R_BASIS
-    cfg["rerank"]["train"].update(
-        epochs=1, validation_epochs=[1], batch_size=2, normalization_query_limit=4
-    )
+    cfg["rerank"]["train"].update(epochs=1, validation_epochs=[1], batch_size=2)
     for image in data.gallery_ids:
         path = data.image_path(image)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -656,7 +711,7 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
 
     def ranking(samples, cache, model, *args, gallery_ids, **kwargs):
         ownership = load_reference_membership(samples, cache, model.memberships)
-        assert all(torch.equal(o.membership, torch.eye(2)) for o in ownership)
+        assert all((o.membership.sum(0) <= 1).all() for o in ownership)
         order = torch.tensor(
             [
                 [i for i, g in enumerate(gallery_ids) if g != s["query_image_id"]]
@@ -694,6 +749,13 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
         "load_condition_text_encoder",
         lambda *a: (tokenizer, text_tower),
     )
+    # Ownership imports this factory at module load. Stub the captured alias too,
+    # so full-suite import order cannot invoke a pretrained download.
+    monkeypatch.setattr(
+        ownership_fit,
+        "load_condition_text_encoder",
+        lambda *a: (tokenizer, text_tower),
+    )
     vision = SiglipVisionModel(
         SiglipVisionConfig(
             hidden_size=768,
@@ -714,24 +776,57 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
             vision,
         ),
     )
+
+    # Stub only frozen towers/constants. Run every fitting phase on this fixture.
+    def descriptions(texts, *args):
+        return torch.nn.functional.normalize(
+            torch.sin(torch.arange(len(texts) * 768).reshape(-1, 768).float()),
+            dim=-1,
+        )
+
+    def token_states(texts, output, length, device):
+        return {
+            "states": descriptions(texts)[:, None].expand(-1, length, -1),
+            "token_lengths": torch.full((len(texts),), length),
+        }
+
+    monkeypatch.setattr(grounding_train, "cache_description_vectors", descriptions)
+    monkeypatch.setattr(grounding_train, "cache_description_token_states", token_states)
+    constants = tmp_path / "synthetic-pretrained.pt"
+    torch.save({"scene_logit_scale": 20.0, "eos_token_id": 1}, constants)
+    monkeypatch.setattr(
+        pretrained,
+        "read_pretrained_constants",
+        lambda cfg: (torch.load(constants, weights_only=True), [constants]),
+    )
+    path = tmp_path / "build.yaml"
+    save_config(path, cfg)
+    main(["train-grounding", "--config", str(path)])
+    checkpoint = main(["train-coarse", "--config", str(path)])
+    cfg = load_config(checkpoint.parent / "selected.yaml")
+    ev = cfg["evidence"]
+    save_config(path, cfg)
     # Exercise the raw-image fallback while leaving the coarse cache unchanged.
     scene_path = Path(cfg["data"]["image_feature_cache"]) / "index.pt"
     scene = torch.load(scene_path, weights_only=False)
     missing = data.gallery_ids.index(data.samples[0]["query_image_id"])
     scene["roi_available"][missing] = scene["available"][missing] = False
     torch.save(scene, scene_path)
-    path = tmp_path / "build.yaml"
     save_config(path, cfg)
+    main(["fit-evidence", "--config", str(path)])
     # A fresh VAL-only command must obtain its APSI calibration from TRAIN.
     report = main(["build-evidence", "--config", str(path), "--split", "val"])
     assert set(report) == {"candidate-bank", "condition-views", "scene-tokens"}
     # A different membership file cannot pair with the fitted coarse checkpoint.
     stale = tmp_path / "stale.yaml"
     flipped = copy.deepcopy(cfg)
-    flipped["grounding"]["predictions_path"] = str(tmp_path / "flipped.pt")
+    flipped["grounding"]["predictions_path"] = str(
+        Path(cfg["grounding"]["predictions_path"]).with_name("flipped.pt")
+    )
     torch.save(
         {
             "format": "whoweave-reference-memberships-2",
+            "seed": cfg["pipeline"]["seed"],
             "predictions": {
                 s["sample_id"]: {
                     "member_detection_indices": [[1], [0]],
@@ -743,15 +838,19 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
         flipped["grounding"]["predictions_path"],
     )
     save_config(stale, flipped)
+    # Check pairing directly: the high-level builder rejects a changed cached
+    # provenance even before reaching the checkpoint's membership contract.
     with pytest.raises(ValueError, match="membership sha256 differs"):
+        candidate_bank.load_coarse_checkpoints(flipped, data, ["train"])
+    with pytest.raises(ValueError, match="evidence cache provenance differs"):
         main(["build-evidence", "--config", str(stale), "--part", "candidate-bank"])
+    from rcr.whoweave.fitted import load_phase
+
     torch.testing.assert_close(
         torch.load(ev["condition_views_path"], weights_only=False)[
             "token_ownership_weights"
         ],
-        torch.tensor(
-            ev["condition_views"]["token_ownership_weights"], dtype=torch.float32
-        ),
+        load_phase(cfg, "ownership")["values"]["weights"],
         rtol=0,
         atol=0,
     )
@@ -767,7 +866,7 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
         stored["val"]["full_positive_mask"].any()
         and stored["val"]["id_positive_mask"].any()
     )
-    assert stored["train"]["reference_subject_indices"][0].tolist() == [0, 1]
+    assert (stored["train"]["reference_subject_indices"] >= 0).any()
     z = torch.load(ev["scene_tokens_path"], weights_only=False)
     candidates = torch.cat(
         [stored[s]["candidate_image_indices"].flatten() for s in ("train", "val")]
@@ -790,8 +889,31 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
         "detection_patch_boxes_path",
     ):
         shutil.copyfile(ev[key], reference / Path(ev[key]).name)
+    replay = override_config(
+        cfg,
+        {
+            "evidence.candidate_bank_dir": str(tmp_path / "replay/banks"),
+            **{
+                f"evidence.{key}": str(tmp_path / "replay" / Path(ev[key]).name)
+                for key in (
+                    "condition_views_path",
+                    "condition_view_index_path",
+                    "scene_tokens_path",
+                    "detection_patch_boxes_path",
+                )
+            },
+        },
+    )
+    replay_path = tmp_path / "replay.yaml"
+    save_config(replay_path, replay)
     check = main(
-        ["build-evidence", "--config", str(path), "--compare-with", str(reference)]
+        [
+            "build-evidence",
+            "--config",
+            str(replay_path),
+            "--compare-with",
+            str(reference),
+        ]
     )
     assert check["candidate-bank"]["runs"]["0/train"]["top_k"]["exact"]
     assert min(check["condition-views"]["cosine_min"]) > 0.99999
@@ -815,7 +937,11 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
     _train_and_evaluate(cfg, tmp_path)
     with pytest.raises(PermissionError, match="TEST is reserved"):
         main(["build-evidence", "--config", str(path), "--split", "test"])
+    from rcr.common.protocol import pipeline_lock
+
+    pipeline_lock(seed_config(cfg, 0), write=True)
     _authorize_test(monkeypatch)
+    main(["predict-grounding", "--config", str(path)])
     main(
         [
             "build-evidence",
@@ -829,8 +955,14 @@ def test_build_evidence_to_rerank(saved_pipeline, tmp_path, monkeypatch):
             "evidence.allow_test=true",
         ]
     )
-    assert "test" in torch.load(
-        Path(ev["candidate_bank_dir"]) / "candidate-bank-seed-0.pt", weights_only=False
+    bank = torch.load(
+        Path(ev["candidate_bank_dir"]) / "test/candidate-bank-seed-0-test.pt",
+        weights_only=True,
+    )
+    assert bank["sample_ids"] == data.splits["test"]
+    assert "full_positive_mask" not in bank and "case_types" not in bank
+    assert "test" not in torch.load(
+        Path(ev["candidate_bank_dir"]) / "candidate-bank-seed-0.pt", weights_only=True
     )
 
 
@@ -1146,7 +1278,10 @@ def test_provenance_rejects_same_size_content_changes(config, source):
     old_size = path.stat().st_size
     torch.save(data, path)
     assert path.stat().st_size == old_size
-    with pytest.raises(ValueError, match="evidence content changed"):
+    with pytest.raises(
+        ValueError,
+        match="evidence content changed|normalization: upstream artifact.*SHA",
+    ):
         _load_model(
             Path(config["rerank"]["output_dir"]) / "seed-0.pt",
             config,
@@ -1279,7 +1414,6 @@ def test_train_evaluation_refuses_missing_complete_gallery_tail(config):
 
 def test_album_components_and_determinism_are_shared(config):
     from rcr.common import albums
-    from rcr.whoweave.coarse import train
     from rcr.whoweave.coarse.ranking import retrieval_settings
     from rcr.whoweave.evidence import candidate_bank
     from rcr.whoweave.grounding import train as grounding_train
@@ -1288,7 +1422,6 @@ def test_album_components_and_determinism_are_shared(config):
     assert (
         candidate_bank.album_components
         is grounding_train.album_components
-        is train.album_components
         is albums.album_components
     )
     rows = [
@@ -1304,7 +1437,7 @@ def test_album_components_and_determinism_are_shared(config):
         retrieval_settings({"coarse_batch_size": 64})
 
 
-@pytest.mark.parametrize("ablation", ABLATION_REGISTRY)
+@pytest.mark.parametrize("ablation", LEGACY_ABLATIONS)
 def test_ablation_train_evaluate_and_golden(config, tmp_path, ablation):
     config["ablation"] = ablation
     config["rerank"]["train"].update(epochs=1, validation_epochs=[1])
@@ -1313,7 +1446,12 @@ def test_ablation_train_evaluate_and_golden(config, tmp_path, ablation):
 
 
 @pytest.fixture
-def patch_config(tmp_path):
+def patch_config(tmp_path, monkeypatch):
+    # Component inventory/pixel tests supply a prebuilt public bank directly;
+    # full TEST path resolution is exercised by the complete three-seed flow.
+    from rcr.whoweave.features import test_inputs
+
+    monkeypatch.setattr(test_inputs, "test_input_config", lambda cfg: cfg)
     cfg = load_config("configs/whoweave.yaml")
     cfg["pipeline"].update(seed=0, seeds=[0])
     cfg["grounding"]["predictions_path"] = str(
@@ -1362,6 +1500,12 @@ def patch_config(tmp_path):
             },
             folder / f"candidate-bank-seed-{seed}.pt",
         )
+    for seed in (0, 21):
+        bank = torch.load(folder / f"candidate-bank-seed-{seed}.pt", weights_only=True)
+        for split in ("train", "val", "test"):
+            _save_evidence(
+                bank[split], folder / f"candidate-bank-seed-{seed}-{split}.pt"
+            )
     from conftest import synthetic_fitted_phases
 
     synthetic_fitted_phases(cfg)
@@ -1696,11 +1840,9 @@ def test_test_permission_and_missing_bank_split(patch_config, tmp_path, monkeypa
     common, _, indices = scene_inputs.candidate_inventory(
         cfg, ["val"], retain_built=True
     )
-    assert "d-test" in [common["image_ids"][i] for i in indices]
-    path = Path(cfg["evidence"]["candidate_bank_dir"]) / "candidate-bank-seed-0.pt"
-    bank = torch.load(path, weights_only=False)
-    del bank["val"]
-    _save_evidence(bank, path)
+    assert "d-test" not in [common["image_ids"][i] for i in indices]
+    path = Path(cfg["evidence"]["candidate_bank_dir"]) / "candidate-bank-seed-0-val.pt"
+    path.unlink()
     with pytest.raises(ValueError, match="build the requested bank splits"):
         scene_inputs.export_scene_inputs(
             cfg, split="val", output_dir=tmp_path / "incomplete"

@@ -7,16 +7,10 @@ Tracking overrides never change the scientific config digest. The resolved
 config/digest, seed, phase, source digest and upstream provenance are recorded
 separately. The pinned W&B package version is unchanged.
 
-`auto` checks credential presence in the environment or netrc for the configured
-W&B host, without displaying, storing or returning credentials. It uses online
-when credentials are present, offline otherwise. This check runs on the machine
-that executes a phase; it does not log in or contact another machine. No server
-authentication was inspected during this local implementation. The local ops
-template `/Volumes/T9/whoweave-gpu5-setup/server.env` should use `wandb.mode=auto`.
-Its external edit was blocked by the sandbox approval system (`approval request
-failed`); the template still contains `offline`. The exact one-line patch is
-`/private/tmp/claude-501/s/225354281020/scratchpad/whoweave-server-env-auto.patch`.
-Deployment and training remain separate approval steps.
+Defaults are `enabled: false`, `mode: disabled`, even with credentials.
+Only an explicit runtime override may enable `auto` or `online`; `auto` then
+chooses online when credentials are present and offline otherwise. Scientific
+and review-bundle defaults never send. Local journals remain available.
 
 ## Runs and metrics
 
@@ -26,15 +20,14 @@ seed straightforward. They have their own reranker output and tracking journal.
 
 | Name | job_type / phase | Recorded values |
 | --- | --- | --- |
-| `seed-S/grounding` | `grounding` | `full/*` and `fold-K/*`: actual total loss, membership CE, count NLL, within-set contrast; full-model VAL membership macro-F1 and eligible/total query counts; full-model selection only; OOF report, fold and input hashes |
-| `seed-S/coarse` | `coarse` | Identity loss and body/head contrastive terms; TRAIN calibration time, sample sizes and fitted statistic summaries; all existing milestone VAL overall/case metrics and ID-filtered Full-mAP; CandidateRecall@500 and Full-mAP selection values |
+| `seed-S/grounding` | `grounding` | `full/*` and `fold-K/*`: actual total loss, membership CE, count NLL, within-set contrast; full-model VAL aligned-Subject mean F1 and eligible/total query counts; full-model selection only; OOF report, fold and input hashes |
+| `seed-S/coarse` | `coarse` | Identity loss and body/head contrastive terms; all existing milestone VAL overall/case metrics and ID-filtered Full-mAP; CandidateRecall@500 and Full-mAP selection values |
 | `seed-S/evidence` | `evidence` | Ownership updates: actual total, listwise, binding and weighted binding loss; preparation/fit/update time, group/row/text counts; fitted ownership/head/scale summaries; scene-basis time, image count, rank and retained energy; pretrained constants and artifact sizes/SHAs |
 | `seed-S/rerank[/ABLATION]` | `rerank` | Listwise/total loss; APSI crop and scene shares, kappa/text scale; TRAIN normalization time, counts, moment summaries and SHA; all milestone VAL metrics; unrounded mean of Full/Macro Full-mAP selection value |
 | `evaluation/val`, `evaluation/test` | `evaluation` | Saved aggregator rows: per-seed metrics, Mean and sample Std (`ddof=1`, n=3), base references and ablation rows; summary SHA, manifest hashes and selection records |
 
 The evidence run combines ownership optimization and the associated closed-form
-fits so that sizes, timings and hashes have one useful seed-level home. Calibration
-statistics belong to coarse; normalization belongs to rerank. There are no extra
+fits so that sizes, timings and hashes have one useful seed-level home. Normalization belongs to rerank. BHC calibration has been removed. There are no extra
 runs for each statistic or grounding fold. Fold namespaces keep OOF learning
 curves distinct while retaining the full-TRAIN selection decision in one run.
 

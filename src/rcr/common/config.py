@@ -103,11 +103,35 @@ def _expand(cfg):
     return cfg
 
 
+def _reject_retired(cfg):
+    coarse = cfg.get("coarse", {})
+    if "query_batch_size" in coarse.get("retrieve", {}):
+        raise ValueError(
+            "coarse.retrieve.query_batch_size was never implemented; delete the "
+            "unused key. candidate_batch_size still controls candidate chunks"
+        )
+    retired = set(coarse.get("scoring", {})) & {"confidence_weight", "context_weight"}
+    if "calibration" in coarse.get("train", {}) or retired:
+        raise ValueError(
+            "BHC was removed: delete coarse.train.calibration and "
+            "coarse.scoring.{confidence_weight,context_weight}; migrate to "
+            "whoweave-config-4 and rebuild the seed chain in a new output root"
+        )
+    if "normalization_query_limit" in cfg.get("rerank", {}).get("train", {}):
+        raise ValueError(
+            "normalization_query_limit was removed: full TRAIN streaming "
+            "moments are required; delete the key and rebuild normalization/reranker"
+        )
+
+
 def load_config(path: str | Path, runtime_path: str | Path | None = None) -> dict:
     cfg = _read(path)
-    if cfg.get("schema") != "whoweave-config-3":
+    _reject_retired(cfg)
+    if cfg.get("schema") != "whoweave-config-4":
         raise ValueError(
-            f"{path}: unsupported configuration schema; rebuild with the current code"
+            f"{path}: unsupported configuration schema; migrate to whoweave-config-4, "
+            "remove BHC/calibration and normalization_query_limit, "
+            "and rebuild with the current code in a new output root"
         )
     if cfg.pop("_resolved", False):
         # Effective snapshots are validated after projection.
@@ -244,10 +268,10 @@ def parse_overrides(items: list[str]) -> dict:
 def validate_config(cfg, *, execution=False):
     from rcr.common.protocol import pipeline_seeds, test_gate_record, validation_epochs
     from rcr.whoweave.ablation import ABLATION_REGISTRY
-    from rcr.whoweave.coarse.calibration import calibration_training_settings
     from rcr.whoweave.coarse.contracts import scoring_values
     from rcr.whoweave.coarse.identity import identity_training_settings
 
+    _reject_retired(cfg)
     _structure(scientific_config(cfg), _SCHEMA["science"])
     _validate_resolved_keys(cfg)
     pipeline_seeds(cfg)
@@ -261,7 +285,7 @@ def validate_config(cfg, *, execution=False):
     if cfg["ablation"] is not None and cfg["ablation"] not in ABLATION_REGISTRY:
         raise ValueError("ablation name is not registered")
     for stage, settings, selection in (
-        ("grounding", cfg["grounding"], ["membership_macro_f1", "earliest_epoch"]),
+        ("grounding", cfg["grounding"], ["aligned_subject_mean_f1", "earliest_epoch"]),
         ("coarse", cfg["coarse"]["train"]["identity"], None),
         ("rerank", cfg["rerank"]["train"], ["mean_full_macro_map", "earliest_epoch"]),
     ):
@@ -274,7 +298,6 @@ def validate_config(cfg, *, execution=False):
     }:
         raise ValueError("coarse selection must match the locked protocol")
     identity_training_settings(cfg["coarse"]["train"]["identity"])
-    calibration_training_settings(cfg["coarse"]["train"]["calibration"])
     scoring_values(cfg["coarse"]["scoring"])
     if (
         cfg["coarse"]["scoring"]["shortlist_size"]
@@ -344,7 +367,6 @@ def validate_config(cfg, *, execution=False):
                 if path[-1]
                 in (
                     "weight_decay",
-                    "confidence_l2",
                     "binding_weight",
                     "initial_visibility_bias",
                     "initial_position_decay",

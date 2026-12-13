@@ -1,0 +1,15 @@
+{
+  "format": "whoweave-historical-golden-runtime-1",
+  "golden_sha256": "00ae29ec1381ef5d582e1ad9317358f1899498b112a36b003f1a16f313116cbb",
+  "runtime": {
+    "os": "Darwin",
+    "platform": "macOS-13.7.8-x86_64-i386-64bit",
+    "arch": "x86_64",
+    "torch": "2.5.1",
+    "torch_build_sha256": "1ac08bdb67c53ff5ca4d1c36218ec54be1e7279a52a17e7700a9f41ab8991017",
+    "blas": "open",
+    "threads": 2
+  },
+  "evidence": "Reviewer linux-golden/NOTES.md: identical RNG/order; first divergence BLAS at fixture input, then LAPACK/BLAS at init. Same Mac passes all 12 at 2 threads and fails at 1. See docs/golden_trace.md.",
+  "other_runtimes": "Existing rtol=1e-5, atol=1e-6 for fresh scores and frozen moments; trained golden is recording-runtime only. Production determinism/resume/ranking tests always run."
+}

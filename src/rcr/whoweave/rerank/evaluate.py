@@ -16,8 +16,9 @@ from rcr.common.protocol import (
     active_seeds,
     pipeline_seed,
     pipeline_seeds,
+    require_test_access,
     seed_config,
-    test_gate_record,
+    test_access_scope,
 )
 from rcr.whoweave.ablation import build_reranker, load_reranker_evidence
 from rcr.whoweave.rerank.metrics import (
@@ -40,8 +41,6 @@ from rcr.whoweave.rerank.train import (
 if TYPE_CHECKING:
     from rcr.whoweave.rerank.evidence import RerankerEvidence
 
-RESULTS_DIR = Path("results/whoweave")
-
 
 @torch.no_grad()
 def score_shortlist(
@@ -54,18 +53,21 @@ def score_shortlist(
     reassignment_seed: int | None = None,
 ) -> Tensor:
     """coarse plus learned scores for every query and Top-K candidate."""
+    from rcr.whoweave.rerank.evidence import public_evidence, scoring_run
+
+    run = scoring_run(run)
+    ev = public_evidence(ev)
+    previous = model.diagnostic
     model.diagnostic = diagnostic
     out = torch.zeros_like(run["correspondence_base_scores"])
-    for start in range(0, len(out), batch_size):
-        pick = torch.arange(start, min(start + batch_size, len(out)), device=out.device)
-        out[pick] = model(
-            ev,
-            run,
-            pick,
-            stats,
-            None if reassignment_seed is None else reassignment_seed + start,
-        )
-    model.diagnostic = None
+    try:
+        for start in range(0, len(out), batch_size):
+            pick = torch.arange(
+                start, min(start + batch_size, len(out)), device=out.device
+            )
+            out[pick] = model(ev, run, pick, stats, reassignment_seed)
+    finally:
+        model.diagnostic = previous
     return run["correspondence_base_scores"] + out
 
 
@@ -124,9 +126,12 @@ def _load_model(path, cfg, ev):
     return model.eval(), stats
 
 
+@test_access_scope
 def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
     """Evaluate each independent selected pipeline without upstream averaging."""
     split = split or cfg["rerank"]["evaluate"]["split"]
+    if split == "test":
+        require_test_access(cfg)
     if cfg["pipeline"]["seed"] is None:
         reports = [
             evaluate_reranker(seed_config(cfg, s), split) for s in pipeline_seeds(cfg)
@@ -145,7 +150,7 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
             "(rerank.evaluate.allow_test)"
         )
     if split == "test":
-        test_gate_record()
+        require_test_access(cfg)
     expected = active_seeds(cfg)
     paths = _checkpoints(cfg)
     seeds = [
@@ -166,6 +171,23 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
     runs = ev.banks[split]
     if len(runs) != 1:
         raise ValueError("evaluation requires exactly one matching upstream seed")
+    # Scoring precedes evaluator-label decoding. Each diagnostic also receives
+    # only the public model interface.
+    from rcr.whoweave.rerank.evidence import evaluator_run
+
+    predictions = []
+    for path in paths:
+        model, stats = _load_model(path, cfg, ev)
+        predictions.append(
+            (
+                model,
+                stats,
+                score_shortlist(
+                    ev, model, stats, runs[0], cfg["rerank"]["evaluate"]["batch_size"]
+                ),
+            )
+        )
+    runs = [evaluator_run(cfg, ev, runs[0], split)]
     cases, albums = runs[0]["case_types"], runs[0]["album_components"]
     sample_ids = np.array(runs[0]["sample_ids"])
     batch = cfg["rerank"]["evaluate"]["batch_size"]
@@ -183,16 +205,20 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
     manifest = evaluation_manifest(
         cfg, split, torch.device(device), evidence_fingerprint(cfg, (split,))
     )
+    from rcr.evaluation.provenance import digest_json
+
+    manifest["gallery_ids_sha256"] = digest_json(
+        [ev.image_ids[i] for i in runs[0]["gallery_image_indices"].tolist()]
+    )
     identity = dict(
         split=split, sample_ids=sample_ids, case_types=cases, album_components=albums
     )
     checkpoint_shas = {}
-    for path, seed in zip(paths, seeds, strict=True):
-        model, stats = _load_model(path, cfg, ev)
+    for path, seed, (model, stats, scores) in zip(
+        paths, seeds, predictions, strict=True
+    ):
         report["checkpoints"].append(str(path))
-        bound = per_query_gallery_metrics(
-            runs[0], score_shortlist(ev, model, stats, runs[0], batch), diagnostics=True
-        )
+        bound = per_query_gallery_metrics(runs[0], scores, diagnostics=True)
         per_fit["main"].append(bound)
         report["by_checkpoint"].append(summarize(bound, cases))
         if (

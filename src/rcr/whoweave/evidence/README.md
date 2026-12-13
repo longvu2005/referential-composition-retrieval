@@ -16,25 +16,26 @@ reference-member and coarse-seed order.
 ## Candidate banks
 
 `candidate-bank` uses the coarse model and frozen reference membership. It stores
-the initial shortlist and correspondence base scores, before confidence and
-Bound Hybrid Context are added. TRAIN retains the greedy three-way album-component
+the original S_init shortlist and its four-component S_base scores. TRAIN retains the greedy three-way album-component
 partition and its group/chunk query order. VAL/TEST retain the complete coarse tail;
 TRAIN omits it, so `evaluate-reranker --split train` refuses complete-gallery metrics.
 
 `gallery-geometry.pt` stores the shared gallery geometry. The packed body/head
-table is `crop-vectors.pt`. Each `candidate-bank-seed-<seed>.pt` contains the built
-splits; `candidate-bank-seed-<seed>-<split>.pt` stores one split for loading without
-opening held-out labels. Banks record `membership_sha256` and
+table is `crop-vectors.pt`. Each `candidate-bank-seed-<seed>.pt` contains only built
+TRAIN/VAL splits; `candidate-bank-seed-<seed>-<split>.pt` stores one split for loading
+without opening held-out labels. TEST uses a separate label-free extension and
+never enters the combined TRAIN/VAL bank. Banks record `membership_sha256` and
 `coarse_checkpoint_sha256`. Rebuilding one split preserves the others.
 
 ## Condition views
 
 `condition-views` encodes anonymized pair sentences using mention spans, nine
 learned token ownership features, and log visibility in every text attention layer.
-It uses 64 tokens including end-of-sequence (EOS) and visible padding. When both
-Subjects are not mentioned, all slots receive the sentence view. Single prompts
-choose person/group from the predicted reference member count. Plans use only
-public query text and predicted membership. Only requested queries are encoded.
+It uses 64 tokens including end-of-sequence (EOS) and visible padding. Eligibility is determined after tokenization: both roles need a complete mention.
+Missing or partial mentions use the same sentence view for both roles and do not
+fit ownership. Single Subjects always use the sentence. Plural nouns follow public
+text, independent of predicted member count. Plans use only public text/slots.
+The index records truncation and fallback reasons per query/split. Only requested queries are encoded.
 
 `condition-views.pt` stores vectors and `token_ownership_weights`.
 `condition-view-index.json` is a versioned record with `sample_to_encoding_row`
@@ -67,7 +68,7 @@ absent inputs and writes `DIR/image-inventory.txt`, without models or originals.
 `export-scene-inputs --split train|val|test|all --output-dir DIR` exports originals;
 `--exclude-present-in DIR` filters by existing filenames. Export writes its
 inventory before images and requires non-null JPEG quality. See the
-[host transfer workflow](../../../../docs/whoweave_runs.md#building-scene-tokens-from-prepared-images).
+[host transfer workflow](../../../../docs/whoweave_runs.md).
 
 TEST-only builds require the fitted TRAIN/VAL scene-token cache. They reuse the
 basis and retained coordinates exactly and encode only missing TEST candidates.
@@ -77,15 +78,16 @@ scene-token construction.
 
 ## Contracts and comparisons
 
-All records use `whoweave-frozen-evidence-2`. Readers refuse other formats with
+All records use `whoweave-frozen-evidence-4`. Readers refuse other formats with
 “rebuild with the current code”; there is no schema adapter. Stage 2 validates
 membership and coarse checkpoint bindings before scoring. Builders write
 `.provenance.json` sidecars recording snapshot/config/source digests, seeds,
 numerical runtime and artifact SHA. Frozen source feature caches keep their
 original layout, keys and identities.
 
-TEST requires the driver gate record plus `evidence.allow_test` or
-`rerank.evaluate.allow_test`. TEST bank construction also verifies each coarse
+TEST requires the complete official seed × method manifest, the driver gate record
+and the relevant `evidence.allow_test` / `rerank.evaluate.allow_test` flag.
+TEST bank construction also verifies each coarse
 checkpoint against the adjacent `selected.yaml`: checkpoint hash, scoring
 configuration and VAL fingerprint must match the selected coarse model.
 Run builders serially; shared tensor outputs are replaced atomically.

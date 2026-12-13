@@ -27,6 +27,27 @@ def _load(path, **options):
     return torch.load(str(path), map_location="cpu", weights_only=False, **options)
 
 
+def validate_condition_view_rows(views: Tensor, rows: Tensor) -> None:
+    """Reject malformed caches/indices without allocating query view copies."""
+    if views.ndim != 3 or views.shape[1:] != (3, 768):
+        raise ValueError("corrupt condition view cache: expected [Q, 3, 768]")
+    if rows.dtype not in (torch.int32, torch.int64):
+        raise ValueError("corrupt condition view index: expected integer rows")
+    if ((rows < -1) | (rows >= len(views))).any():
+        raise ValueError("corrupt condition view index: row outside cache")
+
+
+def gather_condition_views(views: Tensor, rows: Tensor) -> Tensor:
+    """Read query-local views; only -1 denotes an absent public text encoding."""
+    validate_condition_view_rows(views, rows)
+    valid = rows >= 0
+    if valid.all():
+        return views[rows]
+    selected = views.new_zeros((*rows.shape, *views.shape[1:]))
+    selected[valid] = views[rows[valid]]
+    return selected
+
+
 class SceneTokenCache:
     """APSI patch cache on a pooled grid token lattice.
 
@@ -109,14 +130,24 @@ class RerankerEvidence:
     def __init__(self, cfg: dict, splits, device: str):
         from rcr.whoweave.fitted import load_phase, verify_evidence_phases
 
+        splits = validate_splits(cfg, splits)
         verify_evidence_phases(cfg)
         self.scene_logit_scale = load_phase(cfg, "pretrained")["values"][
             "scene_logit_scale"
         ]
         splits = validate_splits(cfg, splits)
+        if splits == ["test"]:
+            from rcr.whoweave.features.test_inputs import (
+                test_input_config,
+                verify_test_features,
+            )
+
+            cfg = test_input_config(cfg)
+            verify_test_features(cfg)
         ev = cfg["evidence"]
         memberships = ReferenceMembershipPredictions.from_config(cfg)
         self.membership_sha256 = memberships.sha256
+        self.cfg = cfg
         self.device = device
         # GPU tables use fp16 autocast; CPU tables and matmuls use fp32.
         self.dtype = dtype = (
@@ -148,6 +179,16 @@ class RerankerEvidence:
         )
         memberships.check_evidence(self.condition_view_index, "Subject views index")
         self.condition_view_index = self.condition_view_index["sample_to_encoding_row"]
+        if any(type(row) is not int for row in self.condition_view_index.values()):
+            raise ValueError("corrupt condition view index: expected integer rows")
+        validate_condition_view_rows(
+            self.condition_views,
+            torch.tensor(
+                list(self.condition_view_index.values()),
+                dtype=torch.long,
+                device=device,
+            ),
+        )
         self.load_context(cfg, det_image)
 
         self.banks = {split: [] for split in splits}
@@ -180,10 +221,11 @@ class RerankerEvidence:
 
     def load_views(self, ev: dict) -> Tensor:
         """Subject views and sentence; subclasses can replace the view table."""
-        return F.normalize(
-            load_evidence_artifact(ev["condition_views_path"])["vectors"].float(),
-            dim=-1,
-        )
+        views = load_evidence_artifact(ev["condition_views_path"])["vectors"].float()
+        validate_condition_view_rows(views, torch.empty(0, dtype=torch.long))
+        if not torch.isfinite(views).all():
+            raise ValueError("corrupt condition view cache: non-finite vectors")
+        return F.normalize(views, dim=-1)
 
     def load_context(self, cfg: dict, det_image: Tensor) -> None:
         """Load APSI patches and geometry; alternative contexts replace this hook."""
@@ -216,11 +258,16 @@ class RerankerEvidence:
 
     def _pack(self, raw: dict, ident) -> dict:
         device = self.device
-        run = {"identity_vectors": ident, "sample_ids": list(raw["sample_ids"])}
+        run = {
+            "identity_vectors": ident,
+            "sample_ids": list(raw["sample_ids"]),
+            "split": raw.get("split", "train"),
+        }
         if len(set(run["sample_ids"])) != len(run["sample_ids"]):
             raise ValueError("bank sample_ids must be unique")
-        run["case_types"] = np.array(raw["case_types"])
-        run["album_components"] = np.array(raw["album_components"])
+        for key in ("case_types", "album_components"):
+            if key in raw:
+                run[key] = np.array(raw[key])
         for key in (
             "gallery_image_indices",
             "reference_image_indices",
@@ -243,14 +290,17 @@ class RerankerEvidence:
             -1,
         ).to(device)
         for key in ("full_positive_mask", "id_positive_mask", "num_full_positives"):
-            run[key] = raw[key].to(device)
+            if key in raw:
+                run[key] = raw[key].to(device)
         for key in ("tail_full_positive_mask", "tail_id_positive_mask"):
             if key in raw:
                 run[key] = raw[key]
         run["condition_view_rows"] = torch.tensor(
             [self.condition_view_index.get(s, -1) for s in run["sample_ids"]],
             device=device,
+            dtype=torch.long,
         )
+        validate_condition_view_rows(self.condition_views, run["condition_view_rows"])
         refs = raw[
             "reference_detection_rows"
         ].long()  # every grounded reference person (no cap)
@@ -261,9 +311,20 @@ class RerankerEvidence:
             .to(device)
             .masked_fill(run["reference_detection_rows"] < 0, -1)
         )
-        run["has_two_subjects"] = (run["reference_subject_indices"] == 0).any(1) & (
-            run["reference_subject_indices"] == 1
-        ).any(1)
+        # New banks record public S, including empty predicted roles. The fallback
+        # is solely for legacy synthetic regression fixtures.
+        inferred = 1 + (run["reference_subject_indices"] == 1).any(1).long()
+        run["public_subject_counts"] = (
+            raw.get("public_subject_counts", inferred).long().to(device)
+        )
+        run["has_two_subjects"] = run["public_subject_counts"] == 2
+        run["candidate_keys"] = [
+            (sid, self.image_ids[i])
+            for sid, images in zip(
+                run["sample_ids"], run["candidate_image_indices"].tolist(), strict=True
+            )
+            for i in images
+        ]
         queries, m = count.shape
         flat = count.flatten()
         seg = torch.repeat_interleave(
@@ -285,3 +346,94 @@ class RerankerEvidence:
             (torch.zeros(1, dtype=torch.long), torch.cumsum(count.sum(1), 0))
         ).to(device)
         return run
+
+
+SCORING_FIELDS = frozenset(
+    {
+        "identity_vectors",
+        "sample_ids",
+        "gallery_image_indices",
+        "reference_image_indices",
+        "tail_image_indices",
+        "correspondence_base_scores",
+        "candidate_image_indices",
+        "image_features",
+        "condition_view_rows",
+        "reference_detection_rows",
+        "reference_subject_indices",
+        "has_two_subjects",
+        "public_subject_counts",
+        "candidate_keys",
+        "candidate_detection_rows",
+        "candidate_segments",
+        "within_candidate_position",
+        "flat_detection_counts",
+        "query_detection_offsets",
+    }
+)
+
+
+def scoring_run(run):
+    """The model interface: only public IDs, predicted membership and tensors."""
+    return {k: v for k, v in run.items() if k in SCORING_FIELDS}
+
+
+def evaluator_run(cfg, ev, run, split):
+    """Join labels to predictions by sample_id and canonical gallery image ID.
+
+    TEST banks contain no labels. Only the evaluator calls this, after scoring;
+    fitting and normalization consume TRAIN/VAL and never invoke this for TEST.
+    """
+    if split != "test":
+        return run
+    from rcr.common.albums import album_components
+    from rcr.common.data import load_rcr_data, split_image_ids, split_samples
+    from rcr.whoweave.evidence.candidate_bank import candidate_labels
+
+    data = load_rcr_data(
+        cfg["data"]["final_dir"], cfg["data"]["image_root"], splits=(split,), cfg=cfg
+    )
+    samples = {s["sample_id"]: s for s in split_samples(data, split)}
+    rows = [samples[sid] for sid in run["sample_ids"]]
+    gallery = split_image_ids(data, split)
+    positions = {image: i for i, image in enumerate(gallery)}
+
+    def local(indices):
+        return torch.tensor(
+            [
+                [positions[ev.image_ids[i]] for i in row]
+                for row in indices.cpu().tolist()
+            ],
+            dtype=torch.long,
+        )
+
+    top = local(run["candidate_image_indices"])
+    ranking = torch.cat((top, local(run["tail_image_indices"])), 1)
+    labels = candidate_labels(data, rows, gallery, top, ranking)
+    return {
+        **scoring_run(run),
+        **{k: v.to(ev.device) for k, v in labels.items()},
+        "case_types": np.array([s["case_type"] for s in rows]),
+        "album_components": album_components(rows),
+    }
+
+
+def public_evidence(ev):
+    """Give prediction only frozen public tensors, never the label-bank container."""
+    from types import SimpleNamespace
+
+    fields = (
+        "body",
+        "head",
+        "head_valid",
+        "condition_views",
+        "scene_tokens",
+        "image_vectors",
+        "scene_logit_scale",
+        "device",
+        "dtype",
+        "image_ids",
+    )
+    return SimpleNamespace(
+        **{key: getattr(ev, key) for key in fields if hasattr(ev, key)}
+    )

@@ -7,7 +7,7 @@ import pytest
 import torch
 import yaml
 
-from rcr.common.config import load_config, override_config, validate_config
+from rcr.common.config import load_config, override_config, save_config, validate_config
 from rcr.common.provenance import config_digest
 
 
@@ -49,6 +49,48 @@ def test_unknown_missing_and_duplicate_yaml(tmp_path):
     path.write_text(Path("configs/whoweave.yaml").read_text() + "method: whoweave\n")
     with pytest.raises(ValueError, match="duplicate"):
         load_config(path)
+
+
+@pytest.mark.parametrize(
+    "section,key,value,match",
+    [
+        ("evidence", "final_dir", "unused", "unknown keys.*final_dir"),
+        ("candidate_bank", "top_k", 3, "shortlist_size"),
+        ("scene_tokens", "basis_rank", 8, "dimensions|one source"),
+    ],
+)
+def test_resolved_snapshot_rejects_fixture_config_errors(
+    tmp_path, section, key, value, match
+):
+    cfg = load_config("configs/whoweave.yaml")
+    target = cfg["evidence"]
+    if section != "evidence":
+        target = target[section]
+    target[key] = value
+    path = tmp_path / "invalid.yaml"
+    save_config(path, cfg)
+    with pytest.raises(ValueError, match=match):
+        load_config(path)
+
+
+def test_fixture_sources_resolve_capacity_rank_and_paths(tmp_path):
+    from rcr.common.protocol import seed_config
+
+    cfg = override_config(
+        load_config("configs/whoweave.yaml"),
+        {
+            "coarse.scoring.shortlist_size": 3,
+            "architecture.scene_basis_rank": 8,
+            "pipeline.output_root": str(tmp_path),
+        },
+    )
+    cfg = seed_config(cfg, 0)
+    validate_config(cfg)
+    assert cfg["evidence"]["candidate_bank"]["top_k"] == 3
+    assert cfg["evidence"]["scene_tokens"]["basis_rank"] == 8
+    assert cfg["rerank"]["model"]["apsi"]["basis_rank"] == 8
+    assert cfg["coarse"]["checkpoint"] == cfg["evidence"]["coarse_checkpoint_template"]
+    assert Path(cfg["evidence"]["candidate_bank_dir"]).is_relative_to(tmp_path)
 
 
 def test_runtime_precedence_and_scientific_digest(tmp_path):
@@ -128,56 +170,120 @@ def test_lock_is_populated_and_sourced():
     assert len(lock["source"]["files"]) == 2
 
 
-def test_pretrained_constants_read_exact_pinned_tensors(tmp_path, monkeypatch):
+@pytest.fixture
+def pinned_pretrained(tmp_path, monkeypatch):
     import sys
     from types import SimpleNamespace
 
-    from rcr.whoweave.features.pretrained import read_pretrained_constants
+    from safetensors.torch import save_file
 
-    cfg = load_config("configs/whoweave.yaml")
-    configuration = tmp_path / "config.json"
-    configuration.write_text(
-        json.dumps(
-            {
-                "vision_config": {
-                    "hidden_size": 768,
-                    "patch_size": 16,
-                    "image_size": 256,
-                },
-                "text_config": {"eos_token_id": 1},
-            }
-        )
-    )
-    model = tmp_path / "model.safetensors"
-    model.write_bytes(b"synthetic pinned tensors")
+    # Exact config layout of the pinned snapshot: no hidden/patch/EOS defaults.
+    config = {
+        "initializer_factor": 1.0,
+        "model_type": "siglip",
+        "text_config": {"model_type": "siglip_text_model", "vocab_size": 256000},
+        "transformers_version": "4.49.0.dev0",
+        "vision_config": {"image_size": 256, "model_type": "siglip_vision_model"},
+    }
+    tokenizer = {
+        "model": {"type": "BPE", "vocab": {"<pad>": 0, "<eos>": 1}},
+        "added_tokens": [{"id": 1, "content": "<eos>", "special": True}],
+    }
+    for name, data in (
+        ("config.json", config),
+        ("tokenizer.json", tokenizer),
+        (
+            "tokenizer_config.json",
+            {"eos_token": "<eos>", "tokenizer_class": "GemmaTokenizer"},
+        ),
+    ):
+        (tmp_path / name).write_text(json.dumps(data))
+    tensors = {
+        "vision_model.embeddings.patch_embedding.weight": torch.zeros(768, 3, 16, 16),
+        "vision_model.embeddings.position_embedding.weight": torch.zeros(256, 768),
+        "logit_scale": torch.tensor([1.3]),
+        "logit_bias": torch.tensor([-2.0]),
+    }
+    save_file(tensors, tmp_path / "model.safetensors")
     calls = []
 
     def download(**kwargs):
         calls.append(kwargs)
-        return configuration if kwargs["filename"] == "config.json" else model
-
-    class Weights:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def get_tensor(self, name):
-            return {"logit_scale": torch.tensor(1.3), "logit_bias": torch.tensor(-2.0)}[
-                name
-            ]
+        return tmp_path / kwargs["filename"]
 
     monkeypatch.setitem(
         sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=download)
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "safetensors",
-        SimpleNamespace(safe_open=lambda *a, **kw: Weights()),
-    )
+    return tmp_path, config, tokenizer, tensors, calls
+
+
+def test_pretrained_constants_read_exact_pinned_tensors(pinned_pretrained):
+    from rcr.whoweave.features.encoders import SIGLIP_EOS_ID
+    from rcr.whoweave.features.pretrained import read_pretrained_constants
+
+    root, _, _, _, calls = pinned_pretrained
+    cfg = load_config("configs/whoweave.yaml")
     values, files = read_pretrained_constants(cfg)
     assert values["scene_logit_scale"] == float(torch.tensor(1.3).exp())
     assert values["logit_bias"].item() == -2.0
-    assert files == [configuration, model]
+    assert values["hidden_size"] == 768 and values["patch_size"] == 16
+    assert values["eos_token_id"] == SIGLIP_EOS_ID == 1
+    assert files == [
+        root / name
+        for name in (
+            "config.json",
+            "model.safetensors",
+            "tokenizer_config.json",
+            "tokenizer.json",
+        )
+    ]
     assert all(call["revision"] == cfg["image_encoder"]["revision"] for call in calls)
+    assert all(call["repo_id"] == cfg["image_encoder"]["model"] for call in calls)
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["hidden", "patch", "positions", "image", "explicit"]
+)
+def test_pretrained_geometry_mismatch_rejected(pinned_pretrained, mismatch):
+    from safetensors.torch import save_file
+
+    from rcr.whoweave.features.pretrained import read_pretrained_constants
+
+    root, config, _, tensors, _ = pinned_pretrained
+    if mismatch in ("hidden", "patch"):
+        shape = (512, 3, 16, 16) if mismatch == "hidden" else (768, 3, 32, 32)
+        tensors["vision_model.embeddings.patch_embedding.weight"] = torch.zeros(shape)
+    elif mismatch == "positions":
+        tensors["vision_model.embeddings.position_embedding.weight"] = torch.zeros(
+            64, 768
+        )
+    elif mismatch == "image":
+        config["vision_config"]["image_size"] = 224
+    else:
+        config["vision_config"]["hidden_size"] = 512
+    save_file(tensors, root / "model.safetensors")
+    (root / "config.json").write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="geometry differs"):
+        read_pretrained_constants(load_config("configs/whoweave.yaml"))
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["clip-default", "added-token", "vocab", "explicit"]
+)
+def test_pretrained_eos_mismatch_rejected(pinned_pretrained, mismatch):
+    from rcr.whoweave.features.pretrained import read_pretrained_constants
+
+    root, config, tokenizer, _, _ = pinned_pretrained
+    if mismatch == "clip-default":
+        tokenizer["model"]["vocab"]["<eos>"] = 49407
+        tokenizer["added_tokens"][0]["id"] = 49407
+    elif mismatch == "added-token":
+        tokenizer["added_tokens"][0]["id"] = 2
+    elif mismatch == "vocab":
+        tokenizer["model"]["vocab"].pop("<eos>")
+    else:
+        config["text_config"]["eos_token_id"] = 49407
+    (root / "config.json").write_text(json.dumps(config))
+    (root / "tokenizer.json").write_text(json.dumps(tokenizer))
+    with pytest.raises(ValueError, match="EOS"):
+        read_pretrained_constants(load_config("configs/whoweave.yaml"))

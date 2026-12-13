@@ -59,16 +59,18 @@ bank and the complete-gallery coarse tail.
 
 ### TEST
 
-| Model | Full | Macro | IND | GROUP | DUAL | REL | Same-ID AP | ID-R@1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| S_D, mean of coarse seeds 0/21 | 56.311 | 54.398 | 58.758 | 56.596 | 46.902 | 55.338 | 73.917 | 69.961 |
-| APSI, fit seed 0 | **70.557** | **66.508** | 75.914 | 64.259 | 62.029 | 63.830 | 84.043 | 80.039 |
+TEST was evaluated once for this previous architecture (2026-12-12 07:19 UTC).
+At the owner's decision (2026-12-13), its metrics and per-query outputs were
+removed from the repository and from `runs/`; a path/size/SHA-256 record of the
+deleted files is kept outside the repository. The exposure itself is recorded
+in `docs/whoweave_test_history.md` and must be disclosed; no TEST number from
+this run may be used for any decision or reported as a result.
 
-| Diagnostic, Full AP points | VAL | TEST |
-| --- | ---: | ---: |
-| APSI minus S_D | +10.050 [7.529, 11.673] | +14.246 [11.986, 16.043] |
-| Bound minus moved | +4.114 [3.109, 5.318] | +3.058 [2.569, 3.577] |
-| Bound minus swapped | +0.223 [−0.068, 0.605] | +0.112 [−0.130, 0.312] |
+| Diagnostic, Full AP points | VAL |
+| --- | ---: |
+| APSI minus S_D | +10.050 [7.529, 11.673] |
+| Bound minus moved | +4.114 [3.109, 5.318] |
+| Bound minus swapped | +0.223 [−0.068, 0.605] |
 
 Learned grounding used out-of-fold TRAIN predictions. Exact-set accuracy is
 shown beside the old-data research reference (which is not a target for this
@@ -117,8 +119,8 @@ The first patch build and fit used the default TRAIN/VAL evidence split; the
 full patch build added TEST candidates before the single TEST evaluation.
 `rerank.train.seeds=[0]` was used only for the reranker commands, and the
 coarse seed list stayed `[0,21]`. The copied local artifacts are under
-`runs/proposed/stage2/apsi/` (`val-metrics.json`, `test-metrics.json` and both
-`*-per-query.npz` files), `checkpoints/coarse/seed-{0,21}/selected.yaml` and
+`runs/proposed/stage2/apsi/` (`val-metrics.json` and `val-per-query.npz`; the
+TEST outputs were deleted, see above), `checkpoints/coarse/seed-{0,21}/selected.yaml` and
 `runs/proposed/stage2/grounding/membership-report.json`.
 
 ## Coarse grounding unified with SetMembership (2026-12-12)

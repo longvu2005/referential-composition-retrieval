@@ -5,23 +5,25 @@ Use the canonical [config](../configs/whoweave.yaml) and one driver:
 ```bash
 bash scripts/whoweave.bash train
 bash scripts/whoweave.bash val
+bash scripts/whoweave.bash ablation <name|all|priority>
+bash scripts/whoweave.bash grounding-ablation <name|all>
+bash scripts/whoweave.bash lock
+# Only after explicit authorization for the locked final evaluation:
 ALLOW_TEST=1 bash scripts/whoweave.bash test
-bash scripts/whoweave.bash ablation <name|all>
 ```
 
 `PYTHON` defaults to `.venv-whoweave/bin/python`; `CONFIG` defaults to
 `configs/whoweave.yaml`. `RUNTIME_CONFIG` defaults to `configs/runtime/local.yaml`. It may point to an
 external host override YAML; no server-specific config belongs in this repo.
 `EXTRA` supplies whitespace-separated dotted overrides,
-for example `EXTRA="wandb.mode=auto"`. [Tracking](whoweave_tracking.md) defaults to
-online when credential presence is detected, offline otherwise, in group
-`whoweave-main`. Local JSONL/CSV remain active in either mode or when disabled.
+for example `EXTRA="wandb.enabled=true wandb.mode=online"` only after an explicit
+runtime opt-in. [Tracking](whoweave_tracking.md) defaults to disabled even with credentials. Local JSONL/CSV remain active in either mode or when disabled.
 `pipeline.seeds: [0,7,21]` is the only
 seed list. `pipeline.seed` is the execution selector, set through CLI `--seed s`.
 The driver resolves all learned paths together under `pipeline.output_root`:
 
 ```text
-runs/whoweave/seed-<s>/
+runs/official/whoweave-v2/seed-<s>/
   grounding/{full,fold-0,...,fold-4}/
   grounding/{reference-grounder.pt,reference-memberships.pt,selection.json,folds.json}
   coarse/{last.pt,best.pt,epoch-*.pt,selected.yaml,selection.json}
@@ -38,7 +40,7 @@ been approved.** This implementation task only ran synthetic CPU checks.
 
 Grounding trains all five folds and full TRAIN for 15 epochs. Full-TRAIN VAL
 selection at epochs 5/10/15 chooses the OOF epoch. Coarse trains 10 nominal
-sampling epochs (440 updates), calibrates on TRAIN and validates at 3/7/10.
+sampling epochs (440 updates at the audited identity counts) and validates base ranking at 3/7/10.
 Reranker trains 20 epochs and selects on VAL at 5/10/15/20. See the
 [method](whoweave_method.md) for exact metrics, tie rules and conversion.
 No stage uses early stopping. No optimizer has a scheduler or warmup.
@@ -63,17 +65,22 @@ $PY tools/run.py train-reranker --config "$CONFIG" --seed 0
 ```
 
 `val` evaluates each selected checkpoint with its own seed evidence and publishes
-immutable results. `test` first checks that all three pipeline locks still match,
-then predicts public TEST memberships without labels, extends TEST evidence with
-the locked TRAIN basis, and evaluates selected models. No training or selection
-happens in this flow. TEST labels enter only bank/evaluation metadata.
-`ablation` retrains each of the 11 replacements for all three seeds using the
-locked same-seed upstream evidence and the same 20-epoch selection protocol.
-All 11 require training. Evaluate the main split first for paired deltas.
+immutable results. After all required ablations complete TRAIN/VAL, `lock` binds
+main and every registered non-exploratory variant for all three seeds. `test`
+checks the complete official manifest, extends public frozen features, predicts
+TEST membership, builds separate label-free TEST evidence and evaluates every
+locked method. TEST labels are decoded only by the evaluator after scoring and
+a fresh manifest check. No training, normalization or selection occurs here.
+See [Python guards and data boundaries](whoweave_test_boundary.md) and
+[prior TEST exposure](whoweave_test_history.md).
+`ablation` retrains each of the 19 registered replacements for all three seeds
+with the same 20-epoch selection protocol. Reranker-only arms share same-seed
+upstream inputs; ownership controls prepare views first, and the end-to-end
+ownership arm also fits its own joint basis. Evaluate the main split first for paired deltas.
 
 Evidence builders verify provenance and hashes before reuse and skip completed
 parts/splits. Per-seed evidence is built serially; only one large scene-unit
-memmap exists at a time. TEST does not replace retained TRAIN values. Keep
+memmap exists at a time. TEST evidence uses separate paths and does not rewrite TRAIN/VAL files. Keep
 selection records, selected checkpoints, pipeline locks and last.pt for resume.
 No snapshots are automatically pruned; see the static audit for safe archival
 choices and disk estimates.
@@ -117,5 +124,11 @@ execution. Git provenance uses posix_spawn-compatible read-only subprocesses on
 macOS/Linux and does not need an Objective-C fork-safety environment override.
 
 See the [config audit](whoweave_pipeline_audit.md#canonical-config-and-fitted-phase-audit-2026-12-12)
-and [163-row inventory](whoweave_config_inventory.md). Resolve its Owner decisions
+and [configuration inventory](whoweave_config_inventory.md). Resolve its Owner decisions
 needed before declaring the experiments locked. No official training was run.
+
+B/C scopes, pre-registration, ownership preparation and VAL-only probes are documented in [B/C controls](whoweave_bc_controls.md). Every real command there is CHƯA CHẠY.
+
+For synthetic reproduction, offline installation, saved table rebuilding and
+prediction re-evaluation, see [reproduction](whoweave_reproduction.md).
+These write separate reproduction outputs and never start a real TEST run.

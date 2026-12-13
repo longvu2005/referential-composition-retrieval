@@ -1,4 +1,4 @@
-"""Restore frozen identity correspondence + Bound Hybrid Context inference components
+"""Restore frozen identity correspondence inference components
 and construct validated coarse
 checkpoints.
 """
@@ -12,7 +12,6 @@ import torch
 from rcr.whoweave.coarse.contracts import (
     COARSE_ARCHITECTURE_ID,
     COARSE_CHECKPOINT_FORMAT,
-    calibration_values,
     checkpoint_fingerprint,
     scoring_values,
     validate_checkpoint_contract,
@@ -27,7 +26,6 @@ class CoarseRetrievalModel:
     identity_weights: tuple[torch.Tensor, torch.Tensor]
     memberships: ReferenceMembershipPredictions
     scoring: dict
-    calibration: dict
 
     @classmethod
     def from_checkpoint(
@@ -35,7 +33,7 @@ class CoarseRetrievalModel:
         checkpoint: dict,
         memberships: ReferenceMembershipPredictions,
     ) -> CoarseRetrievalModel:
-        """Restore validated identity correspondence + Bound Hybrid Context parameters
+        """Restore validated identity correspondence parameters
         bound to the membership SHA.
         """
         validate_checkpoint_contract(checkpoint)
@@ -48,7 +46,6 @@ class CoarseRetrievalModel:
             ),
             memberships=memberships,
             scoring=scoring_values(checkpoint["scoring"]),
-            calibration=calibration_values(checkpoint["calibration"]),
         )
 
 
@@ -60,11 +57,10 @@ def build_checkpoint(
     contracts: dict,
     identity_projections: dict,
     scoring: dict,
-    calibration: dict,
     training: dict,
     provenance: dict,
 ) -> dict:
-    """Assemble and fingerprint a identity correspondence + Bound Hybrid Context
+    """Assemble and fingerprint a identity correspondence
     checkpoint.
     """
     checkpoint = {
@@ -79,7 +75,6 @@ def build_checkpoint(
             "head": identity_projections["head"].detach().cpu().float().contiguous(),
         },
         "scoring": scoring_values(scoring),
-        "calibration": calibration_values(calibration),
         "training": training,
         "provenance": provenance,
     }

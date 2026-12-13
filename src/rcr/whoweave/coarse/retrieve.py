@@ -1,5 +1,5 @@
 """Stage 1: rank complete galleries with frozen identity correspondence +
-Bound Hybrid Context checkpoints.
+base checkpoints.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import torch
 from rcr.common.config import save_config
 from rcr.common.data import (
     load_rcr_data,
+    load_rcr_inputs,
     split_fingerprint,
     split_image_ids,
     split_inputs,
@@ -26,7 +27,7 @@ from rcr.common.io import (
     save_coarse_rankings,
     write_coarse_summary,
 )
-from rcr.common.protocol import test_gate_record
+from rcr.common.protocol import require_test_access, test_gate_record
 from rcr.common.provenance import artifact_provenance, record_artifact
 from rcr.common.runtime import configure_determinism, resolve_device
 from rcr.evaluation.provenance import retrieval_metadata
@@ -83,24 +84,22 @@ def check_checkpoint_inputs(
 def check_validation_selection(
     cfg: dict, checkpoint_sha256: str, scoring: dict, data: RCRData
 ) -> None:
-    """Bind TEST retrieval and evidence to the same VAL-selected checkpoint."""
+    """Bind retrieval and evidence to the same VAL-selected checkpoint."""
     if (
         cfg.get("selected_checkpoint_sha256") != checkpoint_sha256
         or cfg.get("selected_validation_sha256") != split_fingerprint(data, "val")
         or cfg.get("selected_retrieval") != {key: scoring[key] for key in SCORING_KEYS}
     ):
         raise ValueError(
-            "test retrieval requires the unchanged validation-selected "
+            "retrieval requires the unchanged validation-selected "
             "checkpoint, scoring and validation fingerprint"
         )
 
 
 def retrieve(cfg: dict) -> dict:
-    """Rank the configured complete gallery with a frozen identity correspondence +
-    Bound Hybrid Context checkpoint.
-    """
+    """Rank the full gallery with the VAL-selected identity checkpoint."""
     if cfg["split"] == "test":
-        test_gate_record()
+        require_test_access(cfg)
     started = perf_counter()
     configure_determinism(cfg["runtime"]["deterministic"])
     device = resolve_device(cfg)
@@ -108,23 +107,41 @@ def retrieve(cfg: dict) -> dict:
         torch.cuda.reset_peak_memory_stats(device)
     cache_paths(cfg)
     check_encoder_config(cfg)
+    if cfg["split"] == "test":
+        from rcr.whoweave.features.test_inputs import (
+            test_input_config,
+            verify_test_features,
+        )
+
+        cfg = test_input_config(cfg)
+        verify_test_features(cfg)
     checkpoint, checkpoint_sha256 = load_checkpoint(cfg["coarse"]["checkpoint"])
     memberships = ReferenceMembershipPredictions.from_config(cfg)
     model = CoarseRetrievalModel.from_checkpoint(checkpoint, memberships)
     data_cfg = cfg["data"]
     data = load_rcr_data(data_cfg["final_dir"], data_cfg["image_root"])
+    if cfg["split"] == "test":
+        public = load_rcr_inputs(
+            data_cfg["final_dir"], data_cfg["image_root"], splits=("test",), cfg=cfg
+        )
+        data.samples_by_id.update(public.samples_by_id)
     split = cfg["split"]
     if split == "test":
         from rcr.whoweave.evidence import validate_splits
 
         validate_splits(cfg, [split])
-    if split == "test" or "selected_checkpoint_sha256" in cfg:
+    if split:
         check_validation_selection(cfg, checkpoint_sha256, model.scoring, data)
     samples = split_inputs(data, split)
     cache = GalleryCache(**gallery_cache_options(cfg))
     cache.validate_gallery(data.gallery_ids)
     cache.detections.check_config(cfg["detector"])
-    prompts = PooledTextCache(data_cfg["pooled_text_cache"])
+    if split == "test":
+        from rcr.whoweave.evidence.candidate_bank import native_prompts
+
+        prompts = native_prompts(cfg, samples, device)
+    else:
+        prompts = PooledTextCache(data_cfg["pooled_text_cache"])
     check_checkpoint_inputs(checkpoint, cfg, cache, prompts)
     settings = retrieval_settings(cfg["coarse"]["retrieve"])
     output = retrieve_rankings(
@@ -137,6 +154,13 @@ def retrieve(cfg: dict) -> dict:
         description=split,
         settings=settings,
     )
+    if split == "test":
+        data = load_rcr_data(
+            data_cfg["final_dir"],
+            data_cfg["image_root"],
+            splits=("val", "test"),
+            cfg=cfg,
+        )
     metadata = retrieval_metadata(
         data,
         cfg,

@@ -1,4 +1,4 @@
-"""Persist coarse fitting, optimizer/RNG resume state and calibration logs."""
+"""Persist coarse fitting, optimizer/RNG resume state and selection logs."""
 
 from __future__ import annotations
 

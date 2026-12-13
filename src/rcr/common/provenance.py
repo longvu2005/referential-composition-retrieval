@@ -23,6 +23,7 @@ def source_digest() -> str:
     repository = root.parents[1]
     for name in (
         "tools/run.py",
+        "tools/probes.py",
         "scripts/whoweave.bash",
         "configs/whoweave.yaml",
         "pyproject.toml",
@@ -38,7 +39,7 @@ def config_digest(cfg: dict) -> str:
     """SHA-256 of the complete effective configuration, with sorted keys."""
     from rcr.common.config import scientific_config
 
-    if cfg.get("schema") == "whoweave-config-3" and "data" in cfg:
+    if cfg.get("schema") == "whoweave-config-4" and "data" in cfg:
         cfg = scientific_config(cfg)
     return hashlib.sha256(
         json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()

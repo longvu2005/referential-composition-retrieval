@@ -1,4 +1,4 @@
-"""Frozen evidence: build identity correspondence + Bound Hybrid Context banks, Subject
+"""Frozen evidence: build identity correspondence banks, Subject
 views and APSI patch caches.
 """
 
@@ -10,13 +10,13 @@ from typing import Any
 
 import torch
 
-from rcr.common.data import load_rcr_data
-from rcr.common.protocol import active_seeds, test_gate_record
+from rcr.common.data import load_rcr_data, load_rcr_inputs
+from rcr.common.protocol import active_seeds, test_access_scope, test_gate_record
 from rcr.common.provenance import artifact_provenance, record_artifact
 from rcr.common.runtime import configure_determinism, resolve_device
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 
-EVIDENCE_FORMAT = "whoweave-frozen-evidence-2"
+EVIDENCE_FORMAT = "whoweave-frozen-evidence-4"
 
 
 def load_crop_vectors(cfg):
@@ -94,7 +94,9 @@ def validate_splits(cfg: dict, splits: tuple[str, ...] | list[str]) -> list[str]
             "ALLOW_TEST=1 bash scripts/whoweave.bash test"
         )
     if "test" in splits:
-        test_gate_record()
+        from rcr.common.protocol import require_test_access
+
+        require_test_access(cfg)
     return splits
 
 
@@ -111,9 +113,27 @@ def load_candidate_bank_split(cfg: dict, seed: int, split: str) -> dict:
             "build-evidence --part candidate-bank "
             f"--split {split}"
         )
-    return load_evidence_artifact(path)
+    record = load_evidence_artifact(path)
+    if record.get("split", split) != split or record.get("seed", seed) != seed:
+        raise ValueError("candidate bank split/seed differs from the requested source")
+    if split == "test" and any(
+        k in record
+        for k in (
+            "case_types",
+            "full_positive_mask",
+            "id_positive_mask",
+            "num_full_positives",
+            "tail_full_positive_mask",
+            "tail_id_positive_mask",
+        )
+    ):
+        raise ValueError(
+            "TEST bank contains evaluator labels; rebuild label-free TEST evidence"
+        )
+    return record
 
 
+@test_access_scope
 def build_frozen_evidence(
     cfg: dict,
     *,
@@ -145,8 +165,16 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
         scene_tokens,
     )
 
-    ev = cfg["evidence"]
     splits = requested_splits(cfg, split)
+    if splits == ["test"]:
+        from rcr.whoweave.features.test_inputs import (
+            test_input_config,
+            verify_test_features,
+        )
+
+        cfg = test_input_config(cfg)
+        verify_test_features(cfg)
+    ev = cfg["evidence"]
     if part not in ("candidate-bank", "condition-views", "scene-tokens", "all"):
         raise ValueError(f"unknown evidence part: {part}")
     if list_missing_images is not None:
@@ -179,7 +207,7 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
             )
     from rcr.whoweave.fitted import load_phase
 
-    load_phase(cfg, "calibration")
+    load_phase(cfg, "identity")
     if part in ("condition-views", "all"):
         load_phase(cfg, "ownership")
     if part in ("scene-tokens", "all"):
@@ -187,7 +215,15 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
     configure_determinism(cfg["runtime"]["deterministic"])
     torch.set_num_threads(ev["threads"])
     device = resolve_device(cfg)
-    data = load_rcr_data(cfg["data"]["final_dir"], cfg["data"]["image_root"])
+    if "test" in splits and splits != ["test"]:
+        raise ValueError("extend TEST separately from TRAIN/VAL")
+    loader = load_rcr_inputs if splits == ["test"] else load_rcr_data
+    data = loader(
+        cfg["data"]["final_dir"],
+        cfg["data"]["image_root"],
+        splits=tuple(splits if splits == ["test"] else dict.fromkeys([*splits, "val"])),
+        cfg=cfg,
+    )
     work_splits = list(splits)
     reports = {}
     for name, builder in (
@@ -203,6 +239,13 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
         from rcr.common.torch_io import tensor_digest
 
         state_path = Path(ev["candidate_bank_dir"]).parent / "evidence-state.json"
+        from rcr.whoweave.evidence.condition_views import ownership_mode
+
+        if ownership_mode(cfg) != "learned":
+            # TRAIN/VAL and the locked TEST extension share a variant directory,
+            # but consume different views and cache signatures. Bind state to
+            # the view artifact so inference never reuses or rewrites fit state.
+            state_path = Path(ev["condition_views_path"]).with_suffix(".state.json")
         signature = tensor_digest(
             {
                 "seed": active_seeds(cfg)[0],
@@ -273,7 +316,11 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
                     Path(ev["candidate_bank_dir"])
                     / f"candidate-bank-seed-{s}{suffix}.pt"
                     for s in active_seeds(cfg)
-                    for suffix in ("", *[f"-{x}" for x in work_splits])
+                    for suffix in (
+                        [f"-{x}" for x in work_splits]
+                        if work_splits == ["test"]
+                        else ["", *[f"-{x}" for x in work_splits]]
+                    )
                 ],
             ],
             "condition-views": [
@@ -303,6 +350,9 @@ def _build(cfg, *, split, part, compare_with, list_missing_images):
 
 def fit_evidence(cfg):
     """The TRAIN-only bridge between selected coarse and inference evidence."""
+    from rcr.common.protocol import require_training
+
+    require_training(cfg)
     from rcr.common.protocol import pipeline_seed
     from rcr.common.runtime import seed_everything
     from rcr.whoweave.evidence.ownership import fit_token_ownership
