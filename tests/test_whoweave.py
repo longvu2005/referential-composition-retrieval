@@ -133,6 +133,7 @@ def _bundle(root):
             "sample_ids": [r[0] for r in rows],
             "bank_schema": bank_schema(),
             "candidate_image_indices": cand.int(),
+            "initial_z_id": archived_parts[..., 0].float(),
             "candidate_detection_counts": count.short(),
             "image_features": torch.stack(
                 (archived_parts[..., 1].float(), count.float().log1p()), -1
@@ -767,6 +768,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
             "rankings": order,
             "shortlist_indices": top,
             "z_caption": -top.float(),
+            "initial_z_id": top.float(),
             "reference_membership": torch.stack([o.membership for o in members]),
         }
 

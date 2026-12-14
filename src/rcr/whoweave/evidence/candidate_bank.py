@@ -321,6 +321,8 @@ def build_candidate_banks(
                     row = pack_candidate_bank(
                         out, batch, cache, params["reference_capacity"]
                     )
+                    # Separate public baseline channel. Main d stays two-dimensional.
+                    row["initial_z_id"] = out["initial_z_id"].cpu().float()
                     row["reference_image_indices"] = torch.tensor(
                         [cache.by_id[s["query_image_id"]] for s in batch]
                     )

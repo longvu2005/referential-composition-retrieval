@@ -1,0 +1,26 @@
+{
+  "protocol": "whoweave-sigir-1",
+  "base_commit": "24d06fcc2d79600c1e7f3645b9869a3e2511f9a1",
+  "text_policy": "whoweave-shared-anonymized-v1",
+  "seeds": [0, 7, 21],
+  "initial_reference": "S_init",
+  "trained_retrieval": ["main", "image-level-fusion", "independent-pooling", "unbound-pooling", "without-apsi", "without-position-logits", "global-crop-share", "without-bilinear-reader", "without-image-features"],
+  "grounding_only": ["without-learned-matching", "without-person-context", "without-count-prior"],
+  "grounding": {"folds": 5, "epochs": 15, "val": [5,10,15], "maximize": "aligned_subject_mean_f1"},
+  "coarse": {"epochs": 10, "val": [3,7,10], "maximize": "CandidateRecall@500"},
+  "rerank": {"epochs": 20, "val": [5,10,15,20], "maximize": "(Full+Macro)/2", "normalization": "per arm TRAIN", "K": 500, "tail": "stable S_init"},
+  "selection": "unrounded VAL, earliest tie, complete all budgets",
+  "fixed_probes": {
+    "splits": ["val","test"],
+    "after_apsi": ["main","independent-pooling","unbound-pooling"],
+    "reassignment_seed": 11,
+    "membership_swap": "main, two singleton Subjects",
+    "oracle_val_only": ["fixed-shortlist","recomputed-shortlist"],
+    "prefix_k_main": [100,250,500],
+    "efficiency": "scoring only, synchronized wall time, peak allocated bytes and trained weights",
+    "failure": "no positive in prefix, wrong ID at rank one, ID positive but Full negative at rank one, full success",
+    "metrics": ["Full","Macro","INDIVIDUAL","GROUP","DUAL","RELATIONAL","ID-filtered Full","ID-R@1","CandidateRecall@K"]
+  },
+  "inference": "VAL and locked TEST separately, paired variant minus main, paired probe original minus perturbed, average over fit seeds before resampling connected album components, 8000 draws seed 94, percentile 95%, recompute ratios and Macro per draw, report sample SD separately. Require consistent seed signs and both primary intervals excluding zero for superiority. No equivalence claim. Grounding uses aligned subject F1 only for selection and inference. Oracle restricted to VAL aligned identities, report coverage. No tuning after TEST.",
+  "exposure_history": "docs/whoweave_test_history.md"
+}

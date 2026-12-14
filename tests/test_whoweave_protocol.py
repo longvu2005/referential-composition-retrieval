@@ -354,6 +354,8 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
 
     def call(command, seed=None, split=None, sets=(), part=None):
         args = [command, "--config", str(config_path)]
+        if command == "evaluate-reranker":
+            args.append("--paper")
         if seed is not None:
             args += ["--seed", str(seed)]
         if split is not None:
@@ -393,10 +395,10 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     # Tiny smoke budgets are explicit test doubles only. Production official
     # authorization rejects them; pass3 tests exercise that rejection separately.
     monkeypatch.setattr(official, "validate_official_schedule", lambda cfg: None)
-    from rcr.whoweave.ablation import ABLATION_REGISTRY
+    from rcr.whoweave.ablation import TRAINED_METHODS
 
     call("evaluate-reranker", split="val")
-    for name in ABLATION_REGISTRY:
+    for name in TRAINED_METHODS:
         for seed in (0, 7, 21):
             call("train-reranker", seed, sets=(f"ablation={name}",))
         call("evaluate-reranker", split="val", sets=(f"ablation={name}",))
@@ -431,6 +433,29 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         )
         for row in comparison["per_seed_coverage"]
     )
+    from rcr.whoweave.grounding.paper import ARMS, evaluate_grounders
+
+    for seed in (0, 7, 21):
+        bound = seed_config(cfg, seed)
+        for arm in ARMS:
+            grounding.train_grounding(bound, arm=arm)
+        evaluate_grounders(bound, "val")
+    probes_main(
+        [
+            "--config",
+            str(config_path),
+            "--kind",
+            "oracle-membership",
+            "--output",
+            str(Path(cfg["pipeline"]["results_root"]) / "oracle-val"),
+        ]
+    )
+    from tools.sigir_report import collect
+
+    paper = collect(cfg, "val")
+    assert len(paper["grounding"]) == 4
+    assert "S_init" in paper["retrieval"]
+    assert "main minus fixed_shortlist_full_ap" in paper["probes"]
     lock_official_manifest(cfg)
     control_states = {}
     for seed in (0, 7, 21):
@@ -468,6 +493,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         monkeypatch.setenv("WHOWEAVE_TEST_GATE", "test")
         for seed in (0, 7, 21):
             call("predict-grounding", seed)
+            evaluate_grounders(seed_config(cfg, seed), "test")
             call(
                 "build-evidence",
                 seed,
@@ -485,6 +511,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
                 split="test",
                 sets=(f"ablation={name}", "rerank.evaluate.allow_test=true"),
             )
+    assert len(collect(cfg, "test")["grounding"]) == 4
     monkeypatch.delenv("WHOWEAVE_TEST_GATE")
     monkeypatch.delenv("ALLOW_TEST")
     assert all(

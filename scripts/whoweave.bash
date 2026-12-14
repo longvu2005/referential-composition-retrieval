@@ -77,6 +77,9 @@ case "$stage" in
         run verify-official ablation=null pipeline.seed=null
         run extend-test-features ablation=null pipeline.seed=null
         test_evidence
+        for seed in "${seeds[@]}"; do
+            run evaluate-grounders --seed "$seed" --split test ablation=null evidence.allow_test=true rerank.evaluate.allow_test=true
+        done
         run evaluate-reranker --split test ablation=null pipeline.seed=null evidence.allow_test=true rerank.evaluate.allow_test=true
         read -r -a registered <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.common.official import official_methods; print(" ".join(official_methods()[1:]))')"
         for name in "${registered[@]}"; do

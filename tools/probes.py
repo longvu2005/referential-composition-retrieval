@@ -178,6 +178,19 @@ def main(argv=None):
                     [v[kind][eligibility] for v in cohorts.values()]
                 )
             )
+            if kind == "oracle-membership":
+                summary["paired_oracle_fixed"] = paired_probe_summary(
+                    np.mean(
+                        [
+                            v[kind]["full_ap"] - v[kind]["fixed_shortlist_full_ap"]
+                            for v in cohorts.values()
+                        ],
+                        axis=0,
+                    ),
+                    identities["case_types"],
+                    identities["album_components"],
+                    mask,
+                )
             summary[f"paired_{kind}"] = paired_probe_summary(
                 delta, identities["case_types"], identities["album_components"], mask
             )
@@ -185,7 +198,9 @@ def main(argv=None):
     write_json(args.output / "report.json", summary)
     for seed, arrays in cohorts.items():
         for name, values in arrays.items():
-            np.savez(args.output / f"{name}-seed-{seed}.npz", **identities, **values)
+            np.savez(
+                args.output / f"{name}-seed-{seed}.npz", **{**identities, **values}
+            )
     write_json(
         args.output / "manifest.json",
         {

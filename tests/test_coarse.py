@@ -403,7 +403,9 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
         assert names == ["verify-official", "extend-test-features"] + [
             "predict-grounding",
             "build-evidence",
-        ] * 3 + ["evaluate-reranker"] * len(official_methods())
+        ] * 3 + ["evaluate-grounders"] * 3 + ["evaluate-reranker"] * len(
+            official_methods()
+        )
     else:
         chosen = list(ABLATION_REGISTRY) if arguments[1] == "all" else [arguments[1]]
         expected = (["train-reranker"] * 3 + ["evaluate-reranker"]) * len(chosen)

@@ -93,6 +93,9 @@ def locked_matrix(tmp_path, monkeypatch):
         }
 
     monkeypatch.setattr(official, "pipeline_lock", pipeline)
+    monkeypatch.setattr(
+        official, "paper_inputs", lambda cfg, validate: {"ground": "verified-fixture"}
+    )
 
     def verify_pipeline(cfg, record, checked):
         if pipeline(cfg) != record:
@@ -138,6 +141,7 @@ def test_complete_matrix_is_verified_before_any_test_decoding(
         "wrong-split",
         "wrong-variant",
         "missing-method",
+        "grounding-sha",
         "duplicate",
         "source",
         "runtime",
@@ -156,6 +160,8 @@ def test_matrix_defects_stop_before_labels(locked_matrix, monkeypatch, defect):
         saved["pipelines"][-1]["split"] = "val"
     elif defect == "wrong-variant":
         saved["pipelines"][-1]["method"] = "main"
+    elif defect == "grounding-sha":
+        saved["paper_inputs"]["ground"] = "edited"
     elif defect == "missing-method":
         saved["pipelines"].pop()
     elif defect == "duplicate":

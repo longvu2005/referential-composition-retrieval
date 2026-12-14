@@ -125,6 +125,11 @@ def oracle_membership_probe(cfg, ev, model, stats, *, split="val"):
     oracle = oracle_ev._pack(raw, run["identity_vectors"])
     batch = cfg["rerank"]["evaluate"]["batch_size"]
     predicted_scores = score_shortlist(ev, model, stats, run, batch)
+    fixed = dict(run)
+    for key in ("reference_detection_rows", "reference_subject_indices"):
+        fixed[key] = oracle[key]
+    fixed_scores = score_shortlist(ev, model, stats, fixed, batch)
+    fixed_ap = per_query_gallery_metrics(run, fixed_scores)["full_ap"]
     oracle_scores = score_shortlist(oracle_ev, model, stats, oracle, batch)
     predicted = per_query_gallery_metrics(run, predicted_scores)["full_ap"]
     changed = per_query_gallery_metrics(oracle, oracle_scores)["full_ap"]
@@ -143,6 +148,10 @@ def oracle_membership_probe(cfg, ev, model, stats, *, split="val"):
     }, {
         "full_ap": predicted,
         "oracle_full_ap": changed,
+        "fixed_shortlist_full_ap": fixed_ap,
+        "sample_ids": np.asarray(run["sample_ids"]),
+        "case_types": np.asarray(run["case_types"]),
+        "album_components": np.asarray(run["album_components"]),
         "full_id_eligible": enough,
         "candidate_recall": (
             oracle["full_positive_mask"].sum(1) / oracle["num_full_positives"]

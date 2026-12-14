@@ -18,11 +18,17 @@ def bank_schema():
 def scorer_schema(cfg):
     """The image statistics are sample moments across all TRAIN shortlist rows."""
     person = 2 * cfg["rerank"]["model"]["person_evidence_dim"]
-    extra = int(cfg["ablation"] == "image-sentence-context")
+    baseline = cfg["ablation"] == "image-level-fusion"
+    if baseline:
+        person = 0
+    extra = int(baseline or cfg["ablation"] == "image-sentence-context")
     return {
         "architecture": SCORER_ARCHITECTURE,
         "condition": sentence_schema(cfg),
-        "initialization": "paired-phi-apsi-rho18-reader-v1",
+        "initialization": "paired-rho3-image-only-v1"
+        if baseline
+        else "paired-phi-apsi-rho18-reader-v1",
+        **({"baseline_features": ["z_id", *IMAGE_FEATURE_NAMES]} if baseline else {}),
         "bank": bank_schema(),
         "normalization": {
             "split": "train",

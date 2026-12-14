@@ -586,9 +586,9 @@ def test_preregistration_and_priority_match_registries():
         "sentence-condition",
     }
     assert set(plan["reranker"]) - set(ABLATION_REGISTRY) == retired
-    assert [arm for arm in plan["reranker"] if arm not in retired] == list(
-        ABLATION_REGISTRY
-    )
+    assert [arm for arm in plan["reranker"] if arm not in retired] + [
+        "independent-pooling"
+    ] == list(ABLATION_REGISTRY)
     assert list(plan["grounding"]) == list(GROUNDING_ABLATIONS)
     assert (
         tuple(arm for arm in plan["priority"] if arm not in retired)

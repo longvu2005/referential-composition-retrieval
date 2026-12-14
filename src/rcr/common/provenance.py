@@ -24,8 +24,11 @@ def source_digest() -> str:
     for name in (
         "tools/run.py",
         "tools/probes.py",
+        "tools/sigir.py",
+        "tools/sigir_report.py",
         "scripts/whoweave.bash",
         "configs/whoweave.yaml",
+        "configs/sigir_matrix.json",
         "pyproject.toml",
         "src/rcr/common/config_schema.json",
         "requirements/whoweave-environment.json",

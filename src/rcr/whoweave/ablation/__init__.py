@@ -7,7 +7,9 @@ from torch.nn import Module
 
 from rcr.whoweave.ablation.fixed_crop_share import FixedCropShare
 from rcr.whoweave.ablation.global_crop_share import GlobalCropShare
+from rcr.whoweave.ablation.image_level_fusion import ImageLevelFusion
 from rcr.whoweave.ablation.image_sentence_context import ImageSentenceContext
+from rcr.whoweave.ablation.independent_pooling import IndependentPooling
 from rcr.whoweave.ablation.next_candidate_scene import NextCandidateScene
 from rcr.whoweave.ablation.reassigned_conditions import ReassignedConditions
 from rcr.whoweave.ablation.separate_scene_channel import SeparateSceneChannel
@@ -44,8 +46,11 @@ ABLATION_REGISTRY.update(
         "global-crop-share": GlobalCropShare,
         "fixed-crop-share": FixedCropShare,
         "unbound-pooling": UnboundPooling,
+        "independent-pooling": IndependentPooling,
     }
 )
+TRAINED_METHODS = {**ABLATION_REGISTRY, "image-level-fusion": ImageLevelFusion}
+
 PRIORITY_ABLATIONS = (
     "unbound-pooling",
     "without-apsi",
@@ -101,7 +106,7 @@ def reranker_class(cfg: dict) -> type[Module]:
     if name is None:
         return IdentityBoundReranker
     try:
-        return ABLATION_REGISTRY[name]
+        return TRAINED_METHODS[name]
     except KeyError as exc:
         raise ValueError(f"unknown reranker ablation: {name}") from exc
 

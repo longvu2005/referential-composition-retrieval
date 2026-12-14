@@ -3,6 +3,7 @@
   "files": [
     "README.md",
     "configs/runtime/local.yaml",
+    "configs/sigir_matrix.json",
     "configs/whoweave.yaml",
     "docs/benchmark_protocol.md",
     "docs/detection_cache.md",
@@ -11,6 +12,7 @@
     "docs/golden_trace.md",
     "docs/gpu_performance.md",
     "docs/review_assets.md",
+    "docs/sigir_matrix.md",
     "docs/whoweave_baselines.md",
     "docs/whoweave_bc_controls.md",
     "docs/whoweave_component_inventory.md",
@@ -86,7 +88,9 @@
     "src/rcr/whoweave/ablation/__init__.py",
     "src/rcr/whoweave/ablation/fixed_crop_share.py",
     "src/rcr/whoweave/ablation/global_crop_share.py",
+    "src/rcr/whoweave/ablation/image_level_fusion.py",
     "src/rcr/whoweave/ablation/image_sentence_context.py",
+    "src/rcr/whoweave/ablation/independent_pooling.py",
     "src/rcr/whoweave/ablation/next_candidate_scene.py",
     "src/rcr/whoweave/ablation/reassigned_conditions.py",
     "src/rcr/whoweave/ablation/separate_scene_channel.py",
@@ -135,6 +139,7 @@
     "src/rcr/whoweave/grounding/ablation.py",
     "src/rcr/whoweave/grounding/model.py",
     "src/rcr/whoweave/grounding/oracle.py",
+    "src/rcr/whoweave/grounding/paper.py",
     "src/rcr/whoweave/grounding/train.py",
     "src/rcr/whoweave/rerank/__init__.py",
     "src/rcr/whoweave/rerank/evaluate.py",
@@ -158,6 +163,7 @@
     "tests/test_evaluation_statistics.py",
     "tests/test_golden_trace.py",
     "tests/test_naming_contracts.py",
+    "tests/test_sigir.py",
     "tests/test_tracking.py",
     "tests/test_whoweave.py",
     "tests/test_whoweave_config.py",
@@ -186,6 +192,8 @@
     "tools/probes.py",
     "tools/report.py",
     "tools/reproduce.py",
-    "tools/run.py"
+    "tools/run.py",
+    "tools/sigir.py",
+    "tools/sigir_report.py"
   ]
 }

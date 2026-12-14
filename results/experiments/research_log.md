@@ -3619,3 +3619,24 @@ AP không đổi ở cả 305 truy vấn sau khi hoán đổi hai identity giữ
 GPU7 RTX 4060. Tổng thời gian vòng train 255.7 giây, peak 4163 MiB. Log kappa phát cảnh báo chuyển tensor sang scalar. Các gradient trung bình từng epoch đều hữu hạn. Lệnh train ban đầu dừng khi ghi khóa sau epoch 20 do thiếu bản ghi ngân sách upstream. Đã kiểm tra 17 file gốc theo SHA trong khóa lịch sử, đối chiếu projections và chạy thành công bước ghi khóa seed riêng. Không dùng các file lịch sử để resume dưới policy mới.
 
 Checkout `e07e46b366048fa6317686d68576aa9bcdf300f6`, source digest `6de618a490cffc0ee39a092a341fe81209e4320db6cb14d5e4b9c7b7552d8ec2`. SHA checkpoint `dbacb2e9905c19ef50482d5bf5a5b2b13f98a47cda9ea16fa956988e73acf51c`. Dữ liệu chi tiết nằm tại `/Volumes/T9/whoweave-subject-policy-b2/val-seed0/`, run GPU7 tại `/workspace/ww-refs-val-s0-b2/`.
+
+## 2026-12-14 02:01 +07 — WhoWeave SIGIR, TRAIN/VAL started
+
+- Registered before fitting in `configs/sigir_matrix.json` (SHA-256 `a53a39674fbc5eb66e7650381863c9d797ef24c6b00bb52f10616335c8cc407c`). Base `24d06fcc2d79600c1e7f3645b9869a3e2511f9a1`. Current checkout policy `whoweave-shared-anonymized-v1`. The earlier O-S measurements belong to other runs.
+- GPU7 RTX 4060 was idle before launch. First attempt qa5 stopped before fitting. A redundant standalone identity-label command required a full-gallery detector cache. The standard coarse stage constructs the same TRAIN labels itself. Verified exact TRAIN/VAL order and files for all 22,684 cached images.
+- Frozen qa6 source digest `3be940e3e1c161fd34950b6ec1acd69c65281e4e7e45f6030db372c7be6663be`, package SHA-256 `49d589f7cabb2e913d57c18c88c7a7bd9547789afa789a08e7ee6fe29c018701`. Started 2026-12-13 19:00:10 UTC under `/workspace/sigir-24d06fc/qa6`. Queue at `runs/official/sigir-24d06fc/queue`. Patch and setup records at `/Volumes/T9/whoweave-sigir-24d06fc`.
+- 84 stages for seeds 0, 7, 21. Each seed uses its own full/OOF grounding, coarse, basis and Top-500. S_init plus nine trained retrieval methods and three grounder-only controls. Oracle on VAL only. Official TEST requires the entire locked and verified matrix. No new TEST exposure at this entry. Historical exposures remain documented in `docs/whoweave_test_history.md`.
+
+### 2026-12-14 06:02 +07 — QA6 interim VAL, three complete seeds
+
+Each row uses 1,799 queries per fit. Mean ± sample SD in points. The same candidate bank, order and tail apply within a seed. Additional arms still in progress. No new TEST exposure.
+
+| Method | Full | Macro | IND | GROUP | DUAL | REL | ID-filtered Full | ID-R@1 |
+|---|---|---|---|---|---|---|---|---|
+| S_init | 59.009 ± 0.156 | 48.669 ± 0.207 | 64.645 ± 0.137 | 47.820 ± 0.500 | 40.436 ± 0.317 | 41.774 ± 0.023 | 77.331 ± 0.069 | 69.798 ± 0.116 |
+| main | 71.035 ± 0.349 | 64.952 ± 0.489 | 74.364 ± 0.260 | 62.636 ± 1.666 | 60.479 ± 1.218 | 62.331 ± 0.893 | 80.010 ± 0.127 | 86.363 ± 0.612 |
+| image-level-fusion | 62.925 ± 0.308 | 56.426 ± 0.311 | 66.436 ± 0.346 | 57.560 ± 0.629 | 49.260 ± 0.078 | 52.448 ± 1.539 | 72.469 ± 0.416 | 82.787 ± 0.160 |
+| independent-pooling | 70.277 ± 0.191 | 64.157 ± 0.111 | 73.598 ± 0.230 | 62.417 ± 0.701 | 57.390 ± 0.299 | 63.224 ± 0.292 | 79.538 ± 0.388 | 84.992 ± 0.347 |
+| unbound-pooling | 70.474 ± 0.379 | 64.584 ± 0.519 | 73.693 ± 0.311 | 62.530 ± 0.868 | 59.904 ± 0.812 | 62.208 ± 0.147 | 79.747 ± 0.554 | 85.325 ± 0.389 |
+
+At 8,000 paired draws over 80 album components, independent minus main on DUAL is −3.089 [−4.491, −2.355]. REL moves +0.894 [−0.803, +2.726]. Unbound minus main is −0.561 [−1.299, −0.146] Full, −0.369 [−1.702, +0.209] Macro, −0.576 [−1.480, +0.745] DUAL. This comparison is inconclusive on both primaries jointly. The controls differ in capacity or pooling population and cost. After post-APSI condition reassignment both controls preserve every query AP across 3 × 1,799 evaluations. Main loses 4.151 [1.823, 7.663] DUAL. Sensitivity alone cannot establish role correctness.

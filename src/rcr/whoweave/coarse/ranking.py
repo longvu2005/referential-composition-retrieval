@@ -168,6 +168,7 @@ def retrieve_rankings(
         ),
         "rankings": order.int(),
         "z_caption": top_caption,
+        "initial_z_id": identity_z.gather(1, top),
         "shortlist_indices": top.int(),
         "reference_membership": membership,
         "grounding_statuses": [owner.status for owner in reference_sets],

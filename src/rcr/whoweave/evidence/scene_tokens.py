@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import io
+import os
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -354,12 +355,20 @@ def native_scene_units(cfg, data, common, images, device):
         prepared=p["prepared_image_dir"] is not None,
     )
     grid = p["native_grid_size"]
-    with TemporaryDirectory(prefix="apsi-units-", dir=output.parent) as temporary:
-        units = np.memmap(
-            Path(temporary) / "units.bin",
-            mode="w+",
-            dtype=np.float16,
-            shape=(len(images), grid * grid, 768),
+    shape = (len(images), grid * grid, 768)
+    in_memory = os.environ.get("WHOWEAVE_RAM_SCRATCH") == "1"
+    scratch = (
+        nullcontext()
+        if in_memory
+        else TemporaryDirectory(prefix="apsi-units-", dir=output.parent)
+    )
+    with scratch as temporary:
+        units = (
+            np.empty(shape, dtype=np.float16)
+            if temporary is None
+            else np.memmap(
+                Path(temporary) / "units.bin", mode="w+", dtype=np.float16, shape=shape
+            )
         )
         for start in range(0, len(images), p["batch_size"]):
             batch = images[start : start + p["batch_size"]]
@@ -375,7 +384,8 @@ def native_scene_units(cfg, data, common, images, device):
             units[start : start + len(batch)] = (
                 F.normalize(raw, dim=-1).cpu().half().numpy()
             )
-        units.flush()
+        if isinstance(units, np.memmap):
+            units.flush()
         yield units
         del units
 

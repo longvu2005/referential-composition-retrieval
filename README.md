@@ -120,4 +120,6 @@ No historical measurement is an official result for this protocol.
 
 No LICENSE file is present. Licensing terms have not yet been supplied.
 
+For the official study use the [SIGIR queue](docs/sigir_matrix.md). It fixes the three seeds, method list, VAL diagnostics and complete pre-TEST lock. The generic ablation commands include other research arms.
+
 The [B/C control guide](docs/whoweave_bc_controls.md) defines paired reranker and grounding ablations, VAL-only probes and the pre-registered decision process. `ablation priority` is distinct from `ablation all`; real B/C VAL runs remain CHƯA CHẠY.

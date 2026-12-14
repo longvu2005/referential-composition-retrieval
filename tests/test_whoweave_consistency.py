@@ -230,7 +230,9 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
         with torch.no_grad():
             model.residual_fusion.output_layer.weight.normal_(0, 0.15)
     case.model = model
-    width = model.person_encoder[0].in_features
+    width = (
+        3 if ablation == "independent-pooling" else model.person_encoder[0].in_features
+    )
     case.stats["pair_features"] = (torch.zeros(width), torch.ones(width))
     run, ev = case.run_data, case.ev
     case.residual([0, 1])  # Populate diagnostics before an empty call.
@@ -255,8 +257,8 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
     if empty:
         x, _, member, _ = model.features(ev, run, torch.tensor([0]))
         assert x.shape == (0, member.shape[1], width)
-        assert x.dtype == model.person_encoder[0].weight.dtype
-        assert x.device == model.person_encoder[0].weight.device
+        assert x.dtype == next(model.person_encoder.parameters()).dtype
+        assert x.device == next(model.person_encoder.parameters()).device
         assert model.scene_interaction.mean_crop_share is None
     captured = []
     hook = model.person_pooling.register_forward_hook(

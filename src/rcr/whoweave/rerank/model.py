@@ -589,8 +589,13 @@ class IdentityBoundReranker(nn.Module):
         if rows.numel() == 0 or flat_b.numel() == 0:
             # Match empty people in mixed batches. Retain the image features
             # in direct fusion and the feature width of the active reader.
-            x = self.person_encoder[0].weight.new_zeros(
-                (rows.numel(), member.shape[1], self.person_encoder[0].in_features),
+            width = (
+                3
+                if isinstance(self.person_encoder, nn.ModuleDict)
+                else self.person_encoder[0].in_features
+            )
+            x = next(self.person_encoder.parameters()).new_zeros(
+                (rows.numel(), member.shape[1], width),
                 device=device,
             )
             return x, local, member, owner

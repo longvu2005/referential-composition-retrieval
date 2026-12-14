@@ -43,6 +43,52 @@ if TYPE_CHECKING:
     from rcr.whoweave.rerank.evidence import RerankerEvidence
 
 
+def post_apsi_scores(ev, model, stats, run, pick, seed):
+    """Move the final (mixed-body,head) pair jointly. Keep identity fixed."""
+    import hashlib
+
+    x, local, member, owner = model.features(ev, run, pick)
+    B, m = len(pick), run["candidate_image_indices"].shape[1]
+    if len(local):
+        counts = torch.bincount(local, minlength=B * m)
+        start = counts.cumsum(0) - counts
+        keys = run["candidate_keys"]
+        global_query = pick.tolist()
+        shifts = []
+        for i, n in enumerate(counts.tolist()):
+            if n <= 1:
+                shifts.append(0)
+                continue
+            key = keys[global_query[i // m] * m + i % m]
+            digest = hashlib.sha256(
+                json.dumps([int(seed), key], separators=(",", ":")).encode()
+            ).digest()
+            shifts.append(1 + int.from_bytes(digest[:8], "big") % (n - 1))
+        position = torch.arange(len(local), device=x.device) - start[local]
+        shifted = (
+            start[local] + (position + local.new_tensor(shifts)[local]) % counts[local]
+        )
+        x = torch.cat((x[..., :1], x[shifted, ..., 1:]), -1)
+    x = (x - stats["pair_features"][0]) / stats["pair_features"][1]
+    z = model.pool_person_features(x, local, member, owner, B, m, run, pick)
+    return model.residual_fusion(z, ev, run, pick, stats)
+
+
+def prefix_metrics(run, scores, k):
+    """Replay a shorter prefix and return untouched coarse ranks k..499 to the tail."""
+    if not 0 < k <= scores.shape[1]:
+        raise ValueError("K outside scored prefix")
+    short = dict(run)
+    for head, tail in (
+        ("candidate_image_indices", "tail_image_indices"),
+        ("full_positive_mask", "tail_full_positive_mask"),
+        ("id_positive_mask", "tail_id_positive_mask"),
+    ):
+        short[head] = run[head][:, :k]
+        short[tail] = torch.cat((run[head][:, k:].cpu(), run[tail].cpu()), 1)
+    return per_query_gallery_metrics(short, scores[:, :k], diagnostics=True)
+
+
 @torch.no_grad()
 def score_shortlist(
     ev: RerankerEvidence,
@@ -72,7 +118,10 @@ def score_shortlist(
     out = torch.empty(ids.shape, dtype=torch.float32, device=ids.device)
     for start in range(0, len(out), batch_size):
         pick = torch.arange(start, min(start + batch_size, len(out)), device=out.device)
-        out[pick] = model(ev, run, pick, stats, reassignment_seed)
+        if reassignment_seed is not None:
+            out[pick] = post_apsi_scores(ev, model, stats, run, pick, reassignment_seed)
+        else:
+            out[pick] = model(ev, run, pick, stats, None)
     return out
 
 
@@ -144,6 +193,16 @@ def _load_model(path, cfg, ev):
         )
     ):
         raise ValueError("checkpoint image moments differ from the fitted TRAIN phase")
+    if cfg["ablation"] == "image-level-fusion":
+        mean, std = normalization["moments"]["initial_z_id"]
+        if (
+            any(
+                t.shape != (1,) or not torch.isfinite(t).all() or not torch.equal(t, s)
+                for t, s in zip((mean, std), stored["initial_z_id"], strict=True)
+            )
+            or std.item() <= 0
+        ):
+            raise ValueError("invalid image baseline TRAIN moments")
     current = evidence_fingerprint(cfg, saved["evidence_fingerprint"]["splits"])
     changed = [
         k
@@ -162,14 +221,19 @@ def _load_model(path, cfg, ev):
 
 
 @test_access_scope
-def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
+def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> dict:
     """Evaluate each independent selected pipeline without upstream averaging."""
     split = split or cfg["rerank"]["evaluate"]["split"]
     if split == "test":
+        from rcr.common.official import official_methods
+
         require_test_access(cfg)
+        if (cfg["ablation"] or "main") not in official_methods():
+            raise PermissionError("TEST restricted to registered retrieval methods")
     if cfg["pipeline"]["seed"] is None:
         reports = [
-            evaluate_reranker(seed_config(cfg, s), split) for s in pipeline_seeds(cfg)
+            evaluate_reranker(seed_config(cfg, s), split, paper=paper)
+            for s in pipeline_seeds(cfg)
         ]
         aggregate_results(Path(cfg["pipeline"]["results_root"]), tracking_cfg=cfg)
         return {"split": split, "by_seed": reports}
@@ -208,11 +272,18 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
         raise ValueError("evaluation requires exactly one matching upstream seed")
     # Scoring precedes evaluator-label decoding. Each diagnostic also receives
     # only the public model interface.
+    import time
+
+    from rcr.common.io import write_json
     from rcr.whoweave.rerank.evidence import evaluator_run
 
     predictions = []
     for path in paths:
         model, stats = _load_model(path, cfg, ev)
+        if torch.device(device).type == "cuda":
+            torch.cuda.synchronize(device)
+            torch.cuda.reset_peak_memory_stats(device)
+        started = time.perf_counter()
         predictions.append(
             (
                 model,
@@ -222,11 +293,41 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
                 ),
             )
         )
+        cuda = torch.device(device).type == "cuda"
+        if cuda:
+            torch.cuda.synchronize(device)
+        seconds = time.perf_counter() - started
+        cost = Path(cfg["rerank"]["output_dir"]) / f"{split}-cost.json"
+        if not cost.exists():
+            write_json(
+                cost,
+                dict(
+                    scope="score_shortlist",
+                    seconds=seconds,
+                    queries=len(predictions[-1][2]),
+                    peak_bytes=torch.cuda.max_memory_allocated(device)
+                    if cuda
+                    else None,
+                    trainable_parameters=sum(
+                        p.numel() for p in model.parameters() if p.requires_grad
+                    ),
+                    checkpoint=sha256_file(path),
+                ),
+            )
     runs = [evaluator_run(cfg, ev, runs[0], split)]
     cases, albums = runs[0]["case_types"], runs[0]["album_components"]
     sample_ids = np.array(runs[0]["sample_ids"])
     batch = cfg["rerank"]["evaluate"]["batch_size"]
     diagnostics = cfg["rerank"]["evaluate"]["diagnostics"]
+    if cfg["ablation"] is not None and (
+        paper or split == "test" or cfg["ablation"] == "image-level-fusion"
+    ):
+        diagnostics = [
+            d
+            for d in diagnostics
+            if d == "reassigned"
+            and cfg["ablation"] in ("unbound-pooling", "independent-pooling")
+        ]
     per_fit: dict[str, list[dict]] = {
         "main": [],
         "reassigned": [],
@@ -292,6 +393,20 @@ def evaluate_reranker(cfg: dict, split: str | None = None) -> dict:
             **bound,
             **identity,
         }
+        if cfg["ablation"] is None:
+            from rcr.whoweave.rerank.probes import pooling_population
+
+            seed_query["swap_eligible"] = (
+                pooling_population(runs[0])["swap_eligible"].cpu().numpy()
+            )
+            for k in (100, 250):
+                if k < scores.shape[1]:
+                    seed_query.update(
+                        {
+                            f"k{k}_{key}": value
+                            for key, value in prefix_metrics(runs[0], scores, k).items()
+                        }
+                    )
         for name in ("reassigned", "membership-swap"):
             if name in diagnostics:
                 other = per_fit[name][-1]

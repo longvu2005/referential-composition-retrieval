@@ -272,6 +272,15 @@ class RerankerEvidence:
         ):
             raise ValueError("candidate counts must match valid gallery detections")
         run["image_features"] = raw["image_features"].to(device)
+        if "initial_z_id" in raw:
+            identity = raw["initial_z_id"]
+            if (
+                identity.shape != ids.shape
+                or identity.dtype != torch.float32
+                or not torch.isfinite(identity).all()
+            ):
+                raise ValueError("invalid gallery-normalized initial_z_id")
+            run["initial_z_id"] = identity.to(device)
         for key in ("full_positive_mask", "id_positive_mask", "num_full_positives"):
             if key in raw:
                 run[key] = raw[key].to(device)
@@ -340,6 +349,7 @@ SCORING_FIELDS = frozenset(
         "tail_image_indices",
         "candidate_image_indices",
         "image_features",
+        "initial_z_id",
         "condition_sentence_rows",
         "reference_detection_rows",
         "reference_subject_indices",

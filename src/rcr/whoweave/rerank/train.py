@@ -125,6 +125,9 @@ def fit_normalization_moments(ev, runs, pool, cfg, *, diagnostics=None):
     step = cfg["rerank"]["train"]["normalization_batch_size"]
     probe = normalization_probe(cfg).to(ev.device)
     image, pair = StreamingMoments(), StreamingMoments()
+    identity = (
+        StreamingMoments() if cfg.get("ablation") == "image-level-fusion" else None
+    )
     query_ids = []
     pair_width = None
     for run in runs:
@@ -134,6 +137,13 @@ def fit_normalization_moments(ev, runs, pool, cfg, *, diagnostics=None):
         query_ids.append(sorted(run["sample_ids"]))
         for indices in pool.split(step):
             image.update(run["image_features"][indices].flatten(0, 1))
+            if identity is not None:
+                if "initial_z_id" not in run:
+                    raise ValueError(
+                        "rebuild the bank with initial_z_id for image fusion"
+                    )
+                identity.update(run["initial_z_id"][indices].reshape(-1, 1))
+                continue
             x, _, member, owner = probe.features(
                 public_evidence(ev), scoring_run(run), indices
             )
@@ -141,7 +151,11 @@ def fit_normalization_moments(ev, runs, pool, cfg, *, diagnostics=None):
             pair.update(x[member[owner]])
     stats = {
         "image_features": image.finish(correction=1),
-        "pair_features": pair.finish(empty_width=pair_width, device=ev.device),
+        **(
+            {"pair_features": pair.finish(empty_width=pair_width, device=ev.device)}
+            if identity is None
+            else {"initial_z_id": identity.finish(correction=1)}
+        ),
     }
     validate_image_moments(stats)
     if diagnostics is not None:
@@ -249,6 +263,8 @@ def fit_reranker(
             ):
                 shares.append(model.scene_interaction.mean_crop_share)
             grad = torch.nn.utils.clip_grad_norm_(model.parameters(), float("inf"))
+            if not math.isfinite(loss_value) or not torch.isfinite(grad):
+                raise FloatingPointError("nonfinite reranker loss or gradient norm")
             optimizer.step()
             losses.append(loss_value)
             step += 1

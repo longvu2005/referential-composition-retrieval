@@ -59,6 +59,7 @@ def main(argv=None):
         "export-scene-inputs",
         "train-reranker",
         "evaluate-reranker",
+        "evaluate-grounders",
     ):
         command = commands.add_parser(name, parents=[shared])
         if name == "build-evidence":
@@ -109,7 +110,12 @@ def main(argv=None):
                 default="all",
                 choices=("all", "detections", "crops", "image-features", "text"),
             )
+        if name == "evaluate-grounders":
+            command.add_argument("--split", required=True, choices=("val", "test"))
         if name == "evaluate-reranker":
+            command.add_argument(
+                "--paper", action="store_true", help="Run only registered diagnostics"
+            )
             command.add_argument(
                 "--split",
                 choices=("train", "val", "test"),
@@ -209,6 +215,7 @@ def main(argv=None):
         "build-evidence",
         "predict-grounding",
         "evaluate-reranker",
+        "evaluate-grounders",
     ):
         from rcr.common.runtime import check_environment
 
@@ -220,6 +227,12 @@ def main(argv=None):
         from rcr.whoweave.evidence import fit_evidence
 
         return fit_evidence(cfg)
+    if command == "evaluate-grounders":
+        if cfg["ablation"] or args.grounding_arm or args.seed is None:
+            parser.error("evaluate-grounders requires one main seed")
+        from rcr.whoweave.grounding.paper import evaluate_grounders
+
+        return evaluate_grounders(cfg, args.split)
     if command == "predict-grounding":
         from rcr.whoweave.grounding.train import predict_test_grounding
 
@@ -258,7 +271,11 @@ def main(argv=None):
     if command == "evaluate-reranker":
         from rcr.whoweave.rerank.evaluate import evaluate_reranker
 
-        return evaluate_reranker(cfg, args.split)
+        return (
+            evaluate_reranker(cfg, args.split, paper=True)
+            if args.paper
+            else evaluate_reranker(cfg, args.split)
+        )
     if command in ("retrieve-coarse", "evaluate-coarse", "run-coarse-evaluation"):
         cfg["split"] = args.split or cfg.get("split", "val")
         if cfg["split"] not in ("train", "val", "test") or (

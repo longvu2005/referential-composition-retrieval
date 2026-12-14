@@ -13,23 +13,115 @@ from rcr.common.protocol import (
 )
 from rcr.common.provenance import source_digest
 
-FORMAT = "whoweave-official-1"
+FORMAT = "whoweave-official-sigir-2"
 OUTPUT_NAMESPACES = ("historical", "exploratory", "oracle", "reproduction", "official")
 
 
-def official_methods():
-    from rcr.whoweave.ablation import ABLATION_REGISTRY
+MATRIX = Path(__file__).resolve().parents[3] / "configs/sigir_matrix.json"
 
-    # Exploratory arms must be explicitly marked in the registry, never silently
-    # dropped by a caller's requested evaluation subset.
-    return [
-        "main",
-        *[
-            k
-            for k, v in ABLATION_REGISTRY.items()
-            if not getattr(v, "exploratory", False)
-        ],
-    ]
+
+def official_methods():
+    from rcr.whoweave import PUBLIC_TEXT_POLICY
+    from rcr.whoweave.ablation import TRAINED_METHODS
+    from rcr.whoweave.grounding.paper import ARMS
+
+    plan = json.loads(MATRIX.read_text())
+    methods = plan["trained_retrieval"]
+    if (
+        methods
+        != [
+            "main",
+            "image-level-fusion",
+            "independent-pooling",
+            "unbound-pooling",
+            "without-apsi",
+            "without-position-logits",
+            "global-crop-share",
+            "without-bilinear-reader",
+            "without-image-features",
+        ]
+        or not set(methods[1:]) <= TRAINED_METHODS.keys()
+        or plan["seeds"] != [0, 7, 21]
+        or plan["grounding_only"] != list(ARMS)
+        or plan["text_policy"] != PUBLIC_TEXT_POLICY
+    ):
+        raise ValueError("official SIGIR registration differs")
+    return methods
+
+
+def paper_inputs(cfg, *, validate):
+    """Bind VAL per-query bundles, oracle and all standalone grounders."""
+    from rcr.whoweave.grounding.paper import ARMS, folder, ground_files
+    from rcr.whoweave.rerank.results import fit_seed_directory
+
+    results = Path(cfg["pipeline"]["results_root"])
+    paths = [MATRIX, MATRIX.parents[1] / "docs/whoweave_test_history.md"]
+
+    def bundle(directory, checkpoint, seed, method, *, ground=False):
+        manifest = directory / "manifest.json"
+        record = json.loads(manifest.read_text())
+        if (
+            record["source_digest"] != source_digest()
+            or record["fit_seed"] != seed
+            or record["split"] != "val"
+            or record["arm" if ground else "ablation"] != method
+            or record["checkpoint" if ground else "reranker_checkpoint_sha256"]
+            != sha256_file(checkpoint)
+        ):
+            raise ValueError("official VAL bundle has different provenance")
+        paths.append(manifest)
+        for name in ("metrics.json", "per-query.npz"):
+            path = directory / name
+            if sha256_file(path) != record["artifacts"][name]:
+                raise ValueError("official VAL bundle SHA mismatch")
+            paths.append(path)
+
+    for seed in pipeline_seeds(cfg):
+        bound = method_config(cfg, seed, "main")
+        for method in official_methods():
+            run = method_config(cfg, seed, method)
+            output = Path(run["rerank"]["output_dir"])
+            bundle(
+                fit_seed_directory(results, run["ablation"], "val", seed),
+                output / f"seed-{seed}.pt",
+                seed,
+                run["ablation"],
+            )
+            paths.append(output / "val-cost.json")
+        for arm in (None, *ARMS):
+            paths.extend(ground_files(bound, arm, validate=validate))
+            bundle(
+                results / "grounding" / (arm or "main") / "val" / f"seed-{seed}",
+                folder(bound, arm) / "reference-grounder.pt",
+                seed,
+                arm,
+                ground=True,
+            )
+    oracle = results / "oracle-val"
+    manifest = json.loads((oracle / "manifest.json").read_text())
+    paths.append(oracle / "manifest.json")
+    summary = json.loads((oracle / "report.json").read_text())
+    if (
+        manifest["source_digest"] != source_digest()
+        or summary["ablation"] is not None
+        or summary["split"] != "val"
+    ):
+        raise ValueError("official oracle VAL provenance mismatch")
+    for seed in pipeline_seeds(cfg):
+        run = method_config(cfg, seed, "main")
+        output = Path(run["rerank"]["output_dir"])
+        if summary["seeds"][str(seed)]["checkpoint_sha256"] != sha256_file(
+            output / f"seed-{seed}.pt"
+        ):
+            raise ValueError("official oracle checkpoint mismatch")
+    for name in (
+        "report.json",
+        *[f"oracle-membership-seed-{s}.npz" for s in pipeline_seeds(cfg)],
+    ):
+        if sha256_file(oracle / name) != manifest["artifacts"][name]:
+            raise ValueError("official oracle VAL artifact mismatch")
+        paths.append(oracle / name)
+    return {str(p): sha256_file(p) for p in paths}
 
 
 def method_config(cfg, seed, method):
@@ -136,6 +228,7 @@ def _record(cfg, *, write_locks=False):
         else None,
         "runtime": locked_runtime(cfg),
         "pipelines": records,
+        "paper_inputs": paper_inputs(cfg, validate=True),
     }
 
 
@@ -194,6 +287,8 @@ def verify_official_manifest(cfg):
         raise ValueError(
             "official manifest has missing/duplicate/wrong seed, method or split"
         )
+    if saved.get("paper_inputs") != paper_inputs(cfg, validate=False):
+        raise ValueError("official SIGIR input matrix SHA differs")
     checked = {}
     for row in rows:
         verify_locked_pipeline(
@@ -323,6 +418,7 @@ def verify_training_completion(cfg):
 def validate_official_schedule(cfg):
     """Short smoke/reproduction budgets cannot authorize the official TEST."""
     expected = (
+        (cfg["coarse"]["scoring"], "shortlist_size", 500),
         (cfg["grounding"], "num_folds", 5),
         (cfg["grounding"], "epochs", 15),
         (cfg["grounding"], "validation_epochs", [5, 10, 15]),

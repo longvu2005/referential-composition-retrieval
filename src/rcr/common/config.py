@@ -263,7 +263,7 @@ def parse_overrides(items: list[str]) -> dict:
 
 def validate_config(cfg, *, execution=False):
     from rcr.common.protocol import pipeline_seeds, test_gate_record, validation_epochs
-    from rcr.whoweave.ablation import ABLATION_REGISTRY
+    from rcr.whoweave.ablation import TRAINED_METHODS
     from rcr.whoweave.coarse.contracts import scoring_values
     from rcr.whoweave.coarse.identity import identity_training_settings
 
@@ -278,7 +278,7 @@ def validate_config(cfg, *, execution=False):
         raise ValueError("pipeline.seed must belong to pipeline.seeds")
     if cfg["method"] != "whoweave" or cfg["runtime"]["deterministic"] is not True:
         raise ValueError("WhoWeave requires method=whoweave and deterministic=true")
-    if cfg["ablation"] is not None and cfg["ablation"] not in ABLATION_REGISTRY:
+    if cfg["ablation"] is not None and cfg["ablation"] not in TRAINED_METHODS:
         raise ValueError("ablation name is not registered")
     for stage, settings, selection in (
         ("grounding", cfg["grounding"], ["aligned_subject_mean_f1", "earliest_epoch"]),

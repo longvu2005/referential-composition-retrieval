@@ -22,7 +22,7 @@ from rcr.common.provenance import artifact_provenance, config_digest
 from rcr.dataset.cases import CASE_TYPES
 from rcr.evaluation.statistics import album_bootstrap
 from rcr.whoweave import SCORER_ARCHITECTURE, bank_schema, scorer_schema
-from rcr.whoweave.ablation import ABLATION_LABELS, ABLATION_REGISTRY
+from rcr.whoweave.ablation import ABLATION_LABELS, TRAINED_METHODS
 from rcr.whoweave.coarse.membership import ReferenceMembershipPredictions
 from rcr.whoweave.rerank.metrics import METRIC_DECIMALS
 
@@ -463,7 +463,7 @@ def aggregate_results(
     groups = [("WhoWeave", root)]
     groups.extend(
         (name, root / "ablations" / name)
-        for name in ABLATION_REGISTRY
+        for name in TRAINED_METHODS
         if (root / "ablations" / name).is_dir()
     )
     loaded = {}

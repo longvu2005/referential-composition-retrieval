@@ -20,8 +20,8 @@ selection producers. Pure verification of an already locked VAL table cannot
 publish a checkpoint or invoke a fit function.
 
 After every required arm has completed TRAIN/VAL, run the separate `lock` stage.
-`official_methods()` includes main and every registry entry not explicitly marked
-exploratory. Neither an evaluation subset nor `ablation all` can shrink this list.
+`official_methods()` checks the exact retrieval list in [the SIGIR registration](../configs/sigir_matrix.json).
+The [paper queue](sigir_matrix.md) also binds all standalone grounders and VAL bundles. Neither an evaluation subset nor `ablation all` can shrink this list.
 A pipeline lock binds the variant, seed, scientific configuration, source,
 selected checkpoints, full selection tables, complete full/OOF epoch budgets,
 fitted phases and their recursively validated input closure. The official
