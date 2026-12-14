@@ -23,6 +23,7 @@ wandb:
   mode: disabled
   log_every_steps: 20
 runtime:
+  shared_features_read_only: false
   environment_lock: requirements/whoweave-environment.json
   device: cuda
   deterministic: true

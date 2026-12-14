@@ -111,6 +111,13 @@ def _features(self, ev, run, pick, *args, **kwargs):
     valid = (run["reference_detection_rows"][pick] >= 0) & (
         run["condition_sentence_rows"][pick, None] >= 0
     )
+    from types import SimpleNamespace
+
+    ev.condition_views = SimpleNamespace(
+        batch=lambda data, chosen: ev.historical_text[
+            data["condition_sentence_rows"][chosen], :2
+        ]
+    )
     ev.condition_sentences = _ArchivedLookup(ev.historical_text, slots[pick][valid])
     return _original_features(self, ev, run, pick, *args, **kwargs)
 
@@ -119,10 +126,6 @@ def _features(self, ev, run, pick, *args, **kwargs):
 def historical_reassignment_context():
     with (
         patch.object(IdentityBoundReranker, "features", _features),
-        patch(
-            "rcr.whoweave.rerank.model.sentence_slots",
-            lambda table, rows: table.table[rows, :2],
-        ),
         patch("rcr.whoweave.rerank.model.reassign_condition_rows", old_reassign),
         patch("test_whoweave.score_shortlist", old_score_shortlist),
         patch(

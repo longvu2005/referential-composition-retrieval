@@ -1,6 +1,6 @@
 # Saved results and table exports
 
-New official evaluations publish under `results/official/whoweave-shared-anonymized-v1/`:
+Main evaluations publish under `results/official/whoweave-shared-anonymized-v1/`:
 `<split>/seed-<s>/` for main and `ablations/<key>/<split>/seed-<s>/` for each arm.
 Each immutable cohort contains `metrics.json`, `per-query.npz`, `manifest.json`.
 The manifest binds source/config/runtime, split/data/gallery, membership, evidence,
@@ -29,10 +29,10 @@ PYTHONPATH=src:. python tools/reproduce.py tables \
 ```
 
 The source cohorts are read-only; tables are written to a fresh reproduction
-directory. This command does not read saved TEST arrays. The older coarse
+directory. This command does not read saved TEST arrays. The coarse
 `tools/report.py --split val ...` exporter validates `run.json`/`metrics.json`
 binding and exports CSV/Markdown/LaTeX; it only supports the method actually
-registered there (`whoweave`), not an imaginary external baseline suite.
+registered there (`whoweave`).
 
 To reproduce a table row, retain its manifest, selected-checkpoint SHA, method
 key, seed and source snapshot, then use the commands in
@@ -40,3 +40,9 @@ key, seed and source snapshot, then use the commands in
 against allowed labels, use [prediction re-evaluation](whoweave_reproduction.md).
 Real official rows and comparative scientific conclusions remain pending fresh
 three-seed TRAIN/VAL. Synthetic smoke numbers are not benchmark measurements.
+
+Main VAL `metrics.json` additionally includes `condition_swaps`: per-pair T/M
+scores and margins, exclusion records, and role-only/edited summaries by case
+and predicted-member coverage. `role_accuracy` uses half credit for ties at
+1e-6; bootstrap intervals use connected album clusters. TEST never opens pairs.
+`bash scripts/whoweave.bash seeds-report` rebuilds the main-only VAL/TEST summary.

@@ -93,6 +93,23 @@ def build_feature_caches(cfg: dict, *, part: str = "all") -> None:
     data = load_rcr_inputs(
         data_cfg["final_dir"], data_cfg["image_root"], splits=splits, cfg=cfg
     )
+    if cfg["runtime"]["shared_features_read_only"]:
+        from rcr.whoweave.features.encoders import PooledTextCache
+        from rcr.whoweave.features.store import GalleryCache, gallery_cache_options
+
+        cache = GalleryCache(**gallery_cache_options(cfg))
+        cache.detections.check_config(cfg["detector"])
+        needed, references = cache_coverage(data, cache.detections, splits)
+        cache.require(needed, references)
+        cache.scene.require(
+            __import__("torch").tensor(references, dtype=__import__("torch").long),
+            roi=True,
+        )
+        _, texts = split_prompts(data, splits)
+        prompts = PooledTextCache(native_root)
+        if prompts.missing(texts):
+            raise ValueError("read-only feature cache lacks public text")
+        return
     covered_images = {g for split in splits for g in split_image_ids(data, split)}
     gallery = [i for i in data.gallery_ids if i in covered_images]
     device = resolve_device(cfg)
@@ -146,6 +163,8 @@ def build_feature_caches(cfg: dict, *, part: str = "all") -> None:
 
 def prepare_encoders(cfg: dict) -> None:
     """Download the pinned SigLIP 2 towers and processors into the HF cache."""
+    if cfg["runtime"]["shared_features_read_only"]:
+        return
     from transformers import (
         AutoImageProcessor,
         AutoTokenizer,

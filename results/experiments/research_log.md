@@ -3640,3 +3640,274 @@ Each row uses 1,799 queries per fit. Mean ± sample SD in points. The same candi
 | unbound-pooling | 70.474 ± 0.379 | 64.584 ± 0.519 | 73.693 ± 0.311 | 62.530 ± 0.868 | 59.904 ± 0.812 | 62.208 ± 0.147 | 79.747 ± 0.554 | 85.325 ± 0.389 |
 
 At 8,000 paired draws over 80 album components, independent minus main on DUAL is −3.089 [−4.491, −2.355]. REL moves +0.894 [−0.803, +2.726]. Unbound minus main is −0.561 [−1.299, −0.146] Full, −0.369 [−1.702, +0.209] Macro, −0.576 [−1.480, +0.745] DUAL. This comparison is inconclusive on both primaries jointly. The controls differ in capacity or pooling population and cost. After post-APSI condition reassignment both controls preserve every query AP across 3 × 1,799 evaluations. Main loses 4.151 [1.823, 7.663] DUAL. Sensitivity alone cannot establish role correctness.
+
+### 2026-12-14 09:02 +07 — QA6 retrieval VAL complete
+
+All 27 train/evaluation runs completed. Verified SHA-256 of metrics and per-query files in each VAL bundle against its manifest. Full [VAL tables](../official/sigir-24d06fc/summary-val.md) and [CSV](../official/sigir-24d06fc/summary-val.csv) are local. Main checkpoint epochs 20, 20, 15 for seeds 0, 7, 21. Use the complete selection.json tables to verify the budget because checkpoint snapshots only include history to their own epoch. Grounder controls and final lock still pending. No new TEST exposure yet.
+
+| Method | Full | Macro | IND | GROUP | DUAL | REL | ID-filtered Full | ID-R@1 |
+|---|---|---|---|---|---|---|---|---|
+| S_init | 59.009 ± 0.156 | 48.669 ± 0.207 | 64.645 ± 0.137 | 47.820 ± 0.500 | 40.436 ± 0.317 | 41.774 ± 0.023 | 77.331 ± 0.069 | 69.798 ± 0.116 |
+| WhoWeave | 71.035 ± 0.349 | 64.952 ± 0.489 | 74.364 ± 0.260 | 62.636 ± 1.666 | 60.479 ± 1.218 | 62.331 ± 0.893 | 80.010 ± 0.127 | 86.363 ± 0.612 |
+| w/o APSI | 70.156 ± 0.032 | 64.338 ± 0.031 | 73.320 ± 0.050 | 63.478 ± 0.510 | 58.934 ± 0.942 | 61.622 ± 0.786 | 79.479 ± 0.187 | 85.344 ± 0.686 |
+| w/o bilinear condition reader | 67.220 ± 0.079 | 60.479 ± 0.139 | 70.887 ± 0.208 | 59.415 ± 1.181 | 54.201 ± 0.118 | 57.411 ± 0.341 | 76.734 ± 0.213 | 83.861 ± 0.225 |
+| w/o image features in fusion | 67.633 ± 0.282 | 61.788 ± 0.362 | 70.822 ± 0.247 | 60.419 ± 0.641 | 56.961 ± 1.173 | 58.951 ± 0.976 | 77.357 ± 0.351 | 84.528 ± 0.501 |
+| w/o relative-position logits | 70.843 ± 0.324 | 64.777 ± 0.400 | 74.165 ± 0.361 | 62.571 ± 1.421 | 60.619 ± 0.924 | 61.754 ± 0.994 | 79.899 ± 0.170 | 85.788 ± 0.740 |
+| global-crop-share | 70.885 ± 0.232 | 65.019 ± 0.319 | 74.092 ± 0.234 | 62.962 ± 0.876 | 60.477 ± 0.908 | 62.546 ± 0.152 | 79.925 ± 0.074 | 85.751 ± 0.779 |
+| unbound-pooling | 70.474 ± 0.379 | 64.584 ± 0.519 | 73.693 ± 0.311 | 62.530 ± 0.868 | 59.904 ± 0.812 | 62.208 ± 0.147 | 79.747 ± 0.554 | 85.325 ± 0.389 |
+| independent-pooling | 70.277 ± 0.191 | 64.157 ± 0.111 | 73.598 ± 0.230 | 62.417 ± 0.701 | 57.390 ± 0.299 | 63.224 ± 0.292 | 79.538 ± 0.388 | 84.992 ± 0.347 |
+| image-level-fusion | 62.925 ± 0.308 | 56.426 ± 0.311 | 66.436 ± 0.346 | 57.560 ± 0.629 | 49.260 ± 0.078 | 52.448 ± 1.539 | 72.469 ± 0.416 | 82.787 ± 0.160 |
+
+The learned bilinear correction across crop and scene improves Full by 3.815 [3.062, 4.774], Macro by 4.474 [3.284, 6.101] and DUAL by 6.278 [3.739, 10.738] points. Removing caption and count at final fusion costs 3.402 Full and 3.164 Macro. APSI shows a gain on Full with uncertain Macro. Relative-position logits and adaptive gate have inconclusive primary evidence. VAL contains 149 DUAL queries in 23 album components, including 56 queries in the largest component. The 305-query singleton intersection shows zero AP differences after membership swap, including 144 DUAL and 161 RELATIONAL queries.
+
+## 2026-12-14 · WhoWeave · Identity token trong condition (ĐĂNG KÝ TRƯỚC, 02:17 UTC, trước khi có kết quả)
+
+**Câu hỏi.** Đưa danh tính thị giác vào ngôn ngữ có cải thiện binding Subject–điều kiện và truy hồi không?
+Main hiện tại (A, `shared-sentence`) dùng một vector câu ẩn danh ("a person" / "another person" / "a group of people") cho mọi member và cả hai slot APSI; QA6 đo membership-swap = 0,000 trên 305 query, nên main không thể phân biệt vai bằng văn bản.
+
+**Giữ nguyên:** grounding, identity projections, S_init/shortlist, APSI, pooling, fusion, loss, ngân sách epoch, quy tắc chọn và evaluator. Chỉ thay biểu diễn/đọc condition trong reranker, dưới dạng module ablation. Không TEST.
+
+**Cấu hình.** Chung cho B–E: mỗi mention `subject k` thay bằng một vị trí role token R_slot (giữ nguyên ngữ cảnh tự nhiên, kể cả "the members of"); encode cả câu một lần qua text Transformer SigLIP2 đóng băng (gradient đi qua tới đầu vào); h_s = mean trạng thái tại các mention của slot s; u_s = chuẩn hoá(head đóng băng(h_s)); **v_s = s + α ⊙ u_s**, α ∈ R^768 khởi tạo 0 ⇒ tại init trùng điểm số main. Mention vắng ⇒ v_s = s. v_s dùng cho cả crop reader và hai slot APSI.
+- B `role-token`: token = R_s.
+- C `identity-token`: token = R_s + P(id_s); id_s = mean (permutation-invariant) identity body/head đóng băng của member tham chiếu do grounding dự đoán; membership rỗng ⇒ id_s = 0.
+- D `identity-token-shared`: như C nhưng mọi member/slot dùng chung v = s + α ⊙ mean_s u_s.
+- E `identity-token-mean`: như C nhưng cả hai role token nhận cùng id trung bình các Subject.
+
+α ở nhóm lr thường; R_s và P ở nhóm `condition_reader_lr` sẵn có. Không thêm siêu tham số.
+
+**Sàng lọc (TRAIN cross-fit, seed upstream 0, 5 fold theo album, epoch cuối cố định, không chọn).** Tiêu chí ghi trước để đọc VAL 3 seed:
+- C được nâng lên VAL nếu trên TRAIN OOF, C − A có cận dưới CI 95% của Full **hoặc** Macro > 0, **hoặc** điểm ước lượng DUAL hay REL ≥ +1,0 với Full ≥ −0,25.
+- Nếu C được nâng, B, D, E chạy VAL cùng lúc như đối chứng bắt buộc cho các so sánh B−A, C−B, C−D, C−E (không phải ứng viên riêng).
+- Nếu C không đạt nhưng B đạt cùng tiêu chí, chỉ B (và A) lên VAL.
+- Nếu không cấu hình nào đạt: không đọc VAL, kết luận từ TRAIN.
+
+**Binding không được kết luận chỉ từ AP hay độ nhạy swap.** Bằng chứng binding bắt buộc: accuracy đúng-vs-đổi vai trên cặp counterfactual đã xác minh (VAL 311 = 149 DUAL + 162 REL; TRAIN 859), kèm ties và margin; tách DUAL/REL; cộng thêm membership-swap, identity-token-swap, joint relabel (tính nhất quán hoán vị), post-APSI reassignment, cos(v_1, v_2), ID-filtered Full-mAP.
+
+Cài đặt: Codex (pha 1, Mac). Chạy: GPU7 (78.83.187.54:18133), thư mục riêng `/workspace/ww-idtok`, upstream QA6 chỉ đọc.
+
+**Sửa đổi đăng ký (02:50 UTC, trước khi có kết quả, theo chỉ đạo người dùng).** Các ablation mới B–E chỉ chạy **seed 0** (cả TRAIN cross-fit lẫn VAL nếu đạt tiêu chí sàng lọc) rồi dừng để người dùng kiểm chứng. Không chạy seed 7/21 khi chưa có lệnh. Tiêu chí sàng lọc giữ nguyên. Hệ quả: chưa có mean ± std; CI bootstrap theo album chỉ phản ánh biến thiên do query, không phản ánh biến thiên do seed train, nên KEEP / REFINE / DISCARD chỉ là đề xuất tạm.
+
+### Sửa đổi đăng ký 2 (03:07 UTC, trước khi train hoặc chấm bất kỳ arm nào; theo chỉ đạo người dùng)
+
+Không thêm arm train, không đổi kiến trúc A–E, vẫn chỉ seed 0, không TEST.
+
+**Công thức (làm rõ).** s = L2(head(LN(trạng thái vị trí cuối của câu ẩn danh))). u_k = L2(head(mean_mention LN(trạng thái tại mention của Subject k))), cùng LN và head đóng băng. v_k = s + α ⊙ u_k, **α là vector 768 chiều** khởi tạo 0, không chuẩn hoá lại v_k. Head được pretrain trên vị trí cuối, không phải vị trí mention, nên u_k **chưa được bảo đảm** căn chỉnh với không gian text–image. Đo trước khi train (chỉ TRAIN): cos(u_k, s), khả năng xếp hạng ảnh positive của u_k so với s và so với u_k lấy từ câu của query khác. Nếu u_k không vượt đối chứng câu khác: ghi là giới hạn thiết kế, không sửa kiến trúc; khi đó kết quả âm chỉ bác bỏ *cách đọc này*, không bác bỏ ý tưởng identity-in-language.
+
+**Log thêm.** ‖α‖, ‖α⊙u‖/‖s‖, gradient norm riêng của role token và projector: 10 bước đầu và từng epoch. Parity khởi tạo kiểm cả v_k, pair features, ngữ cảnh APSI, gate, pooled z và điểm với rho/reader khác 0, vì output rho khởi tạo 0 làm phép so điểm tầm thường.
+
+**Đo role correctness, cùng ảnh positive đã duyệt, shortlist và image_features toàn cục cố định.**
+- T (text swap): điểm dưới câu gốc so với dưới câu đổi vai, membership giữ nguyên.
+- M (membership swap): nguyên văn condition, tráo membership hai Subject và tính lại identity token.
+- Báo win/tie/loss (tie: |Δ| ≤ 1e-6), role accuracy = win + ½ tie, margin, CI 95% bootstrap ghép cặp theo album, riêng DUAL và REL.
+- M chỉ được gọi là *role correctness* trên tập **role-only**: câu âm đã duyệt đúng bằng phép đổi nhãn Subject 1↔2 của câu gốc (cho phép đổi thứ tự vế, đại từ, "the members of"), vì khi đó câu gốc + membership tráo cùng nghĩa với câu đã được duyệt là sai trên ảnh. Cặp có sửa nội dung khác chỉ báo là độ nhạy. A có M = 50% toàn tie theo cấu trúc (vector chung, pooling đối xứng).
+
+**Audit cặp (trước kết quả).** TRAIN 859, VAL 311; khớp ID, văn bản hiện tại và SHA ứng viên 1.170/1.170. E036 khớp 842/300: 27 cặp (TRAIN 17, VAL 10) có văn bản lệch bản đã lập kế hoạch và được tạo lại ngày 11/12; suy từ số đếm, cặp VAL còn lại là câu duy nhất không tái tạo được (1.142/1.143). Phân loại sơ bộ VAL: role-only 239 (DUAL 130, REL 109), có sửa khác 72 (DUAL 19, REL 53); TRAIN 695 và 164. Duyệt ở mức ảnh theo quy trình UI (câu gốc đúng **và** câu đổi vai sai trên cùng ảnh), nhưng cả 1.828 quyết định đều là accept, 0 reject, không có người duyệt hay thời điểm trong file; chất lượng duyệt vì vậy chưa được kiểm chứng độc lập.
+
+**Tiêu chí mở VAL (thay bản cũ), áp dụng cho X ∈ {B, C} so với A trên TRAIN OOF seed 0.** Mở nếu có X đạt R1 hoặc R2:
+- R1 (truy hồi, giữ như cũ): cận dưới CI 95% của ΔFull hoặc ΔMacro > 0; hoặc ΔDUAL hay ΔREL ≥ +1,0 với ΔFull ≥ −0,25.
+- R2 (role correctness): Δ role accuracy M trên tập role-only, gộp DUAL+REL, ≥ +3 điểm với cận dưới CI 95% > 0; **và** Δ role accuracy T ≥ 0 trên cùng tập; **và** ΔFull ≥ −0,25, ΔMacro ≥ −0,50.
+- Nếu mở: chấm đủ A–E trên VAL seed 0. Nếu không: không đọc VAL. Đây là cổng sàng lọc có nhiều phép so, không phải kiểm định xác nhận.
+
+**Phạm vi cross-fit.** Chỉ reranker (kèm normalization moments) được fit lại theo fold. Dùng chung giữa fold: SigLIP2, membership (OOF album riêng của grounding), identity projections và coarse/S_init, scene basis U và tập Top-K, đều từ upstream seed 0 đã fit trên TRAIN. Vì vậy số TRAIN OOF không phải ước lượng ngoài mẫu của cả pipeline; riêng C–E còn đưa identity projections đã thấy nhãn TRAIN vào text, nên lợi thế của chúng trên TRAIN có thể lạc quan. Mọi arm dùng cùng upstream, seed, fold, thứ tự batch và protocol.
+
+### Tiến độ identity-token A–E (07:13 UTC, 14-12-2026; chưa có kết quả so sánh)
+
+- Source train: digest 873b1bde8441…, đóng băng tại GPU7 `/workspace/ww-idtok`; artifact ở `/workspace/ww-idtok-work`. Chỉ seed 0, chỉ TRAIN, không TEST.
+- Đạt: main tái tạo QA6 VAL từng query (chênh lệch 0 ở full_ap, id_filtered_full_ap, id_r1); B–E trùng A tuyệt đối lúc khởi tạo trên CUDA, gồm đặc trưng trung gian; smoke B–E.
+- Cross-fit A → B → C → D → E bắt đầu 07:09 UTC (`tmux idtok`, giám sát `idtok-sup`, trạng thái `logs/campaign.status`).
+- Audit cặp theo quy tắc cuối (thay số sơ bộ ở sửa đổi 2): role-only TRAIN 670/859, VAL 233/311. Đối chiếu trái/phải với tâm đầu: 257 cặp, câu gốc khớp 257, câu âm khớp 2 (đều là cặp có sửa khác); role-only 129/129 đúng và 0/129 sai.
+- Cần theo dõi: gradient tới role token rất nhỏ trong smoke (~1e-9 ở bước 3), trong khi weight decay vẫn kéo token. Phải đọc log gradient trước khi diễn giải kết quả âm.
+- Còn thiếu: phép đo M (tráo membership), alignment của u_k, cổng VAL. Chạy sau trên checkpoint đã lưu.
+
+**Kết quả giữa kỳ identity-token (09:07 UTC, 14-12-2026; TRAIN cross-fit seed 0; D đang chạy, E chưa).** Full test trên source train: 777 qua, 1 bỏ qua.
+
+| | Full | Macro | IND | GROUP | DUAL | REL |
+|---|---:|---:|---:|---:|---:|---:|
+| A shared-sentence | 71,710 | 68,224 | 73,656 | 70,277 | 66,445 | 62,519 |
+| B role-token | 71,741 | 68,481 | 73,564 | 71,015 | 66,807 | 62,536 |
+| C identity-token | 71,713 | 68,409 | 73,553 | 70,599 | 66,501 | 62,983 |
+
+- B−A: Full +0,03 [−0,16; 0,22], Macro +0,26 [−0,11; 0,63]. C−A: Full +0,00 [−0,21; 0,21], Macro +0,18 [−0,25; 0,60]. C−B: Full −0,03 [−0,13; 0,07], REL +0,45 [0,11; 0,87] (một trong nhiều phép so, chưa hiệu chỉnh).
+- Cả B và C **không đạt R1**. R2 còn chờ phép đo M; các điều kiện khác của R2 đều thoả (ΔT role-only B +0,15, C +2,30; Full, Macro trong ngưỡng).
+- T trên 652 cặp role-only trong shortlist: A 31,9, B 32,1, C 34,2 (%). Cả ba dưới 50%.
+- Chẩn đoán: cos(v_1, v_2) ở fold 0 là 0,990 (B) và 0,989 (C), dù ‖α⊙u‖/‖s‖ ≈ 0,3. Tức u_1 và u_2 gần như song song: cách đọc tại mention hầu như không tách được hai vai. Tráo membership chỉ đổi AP ở 14% (B) và 19% (C) query hai Subject. Gradient role token 3–5e-3, không còn lo token không học.
+
+**Identity-token, cập nhật 09:59 UTC (14-12-2026; TRAIN cross-fit seed 0; E đang chạy).** D: Full 71,757, Macro 68,469, IND 73,590, GROUP 70,569, DUAL 66,682, REL 63,036. C−D: Full −0,04 [−0,11; 0,03], DUAL −0,18 [−0,62; 0,23], REL −0,05 [−0,38; 0,28]: giữ vector riêng không hơn vector chung.
+
+**Chẩn đoán cách đọc (thăm dò, ngoài đăng ký; TRAIN, CPU, không train; `readout_diag.py`).** 643 cặp role-only (DUAL 331, REL 312) có đủ người dự đoán ở hai vai. Trên ảnh positive, gán mỗi Subject vào detection giống danh tính nhất (loại trừ nhau), đo (x_1−x_2)·(t_1−t_2) > 0 với crop thân:
+
+| cách đọc | DUAL % | REL % | cos(t_1,t_2) |
+|---|---|---|---:|
+| mention (B/C, khởi tạo) | 48,0 [43,2; 52,8] | 44,2 [38,5; 50,3] | 0,647 |
+| cả câu, vị trí cuối, "this person / another person" | 51,7 [45,9; 58,3] | 57,1 [52,0; 63,0] | 0,984 |
+| B đã train (fold giữ lại) | 51,1 [46,2; 56,3] | 54,8 [49,1; 60,6] | 0,990 |
+| C đã train (fold giữ lại) | 50,2 [44,4; 56,4] | 59,0 [53,0; 64,9] | 0,989 |
+| tách mệnh đề bằng luật (chỉ là trần chẩn đoán) | 85,2 [79,8; 90,0] | 54,2 [48,9; 59,6] | 0,690 |
+
+- **Đính chính mục giữa kỳ:** u_1, u_2 không gần song song lúc khởi tạo (cos 0,65); phần khác nhau không mang thông tin vai. v_1, v_2 gần trùng nhau là sau khi train.
+- DUAL: crop người đủ thông tin, nút thắt là cách đọc văn bản. REL: tách mệnh đề cũng không đủ, phù hợp với việc thiếu bằng chứng cặp người.
+- Đề xuất chờ người dùng duyệt: đo trần truy hồi khi đưa vector tách mệnh đề vào reranker (chỉ chẩn đoán; luật tách câu không được là phương pháp).
+- Code đo T/M, cổng VAL, alignment: 809 test qua, digest c1f58f5b58c2…, đã xếp hàng trên GPU7 sau E.
+
+### Role-reader: bộ đọc điều kiện theo Subject, train riêng (đăng ký 10:04 UTC, 14-12-2026, trước khi train; theo chỉ đạo người dùng, bỏ bước dò trần)
+
+- **Bộ đọc** (một module chung cho mọi Subject). Một lượt SigLIP2 đóng băng trên câu ẩn danh của main cho trạng thái h_l; m_k là trung bình h tại mention của Subject k. a_k(l) = ⟨P h_l, R m_k⟩/√r + b[khoảng cách có dấu tới mention k gần nhất], r = 32, R = b = 0 lúc đầu. Δ = a_1 − a_2, trọng số token w_1 = 2σ(Δ), w_2 = 2σ(−Δ). Encode lại cả câu với log w_k cộng vào attention (key) ở mọi layer; prefix, EOS và pad giữ trọng số 1. Đọc ở **vị trí cuối**, LN và head gốc, L2. Không luật tách mệnh đề. Lúc đầu v_k = s. Query một Subject: v = s từ cache, đúng đường main.
+- **Dữ liệu:** TRAIN đã duyệt, nối qua sample_id; mỗi Subject đúng một danh tính, khớp đúng một detection trong ảnh đích theo nhãn `train-supervision`. Giữ 778/859: DUAL 359/394 (loại 30 không khớp đúng một người, 5 nhiều người), REL 419/465 (36, 10).
+- **Loss:** softplus((S12+S21−S11−S22)/τ), S_ij = v_i·f_j, f_j = L2(body + head, thiếu head thì dùng body), τ = 1/logit_scale pretrained. Chỉ câu gốc; negative_change chỉ để đo.
+- **Ngân sách:** Adam, batch 32, lr 1e-3, weight decay 1e-4, tối đa 30 epoch. Trong phần train của fold, giữ 20% album để chọn số epoch theo L_role rồi fit lại trên toàn bộ phần train của fold với số epoch đó. Không dùng fold giữ lại, không VAL.
+- **Reranker:** bộ đọc đóng băng; v_{s(i)} cho crop và APSI trước khi gộp; điểm global giữ vector toàn câu; grounder, identity, shortlist, loss listwise, 20 epoch, fold, seed 0 và thứ tự batch như A. Moments fit lại theo fold với v.
+- **Báo cáo:** Full, Macro, DUAL, REL so với A với CI 95% theo album; role accuracy ở mức bộ đọc (train và fold giữ lại) và mức reranker (T, M).
+- **Quy tắc giữ bước train riêng:** (i) role accuracy bộ đọc trên fold giữ lại có cận dưới CI > 50% ở DUAL, **và** (ii) đạt R1 so với A (cận dưới CI ΔFull hoặc ΔMacro > 0; hoặc ΔDUAL hay ΔREL ≥ +1,0 với ΔFull ≥ −0,25). Nếu không: không giữ.
+- **Giới hạn biết trước:** reranker train trên vector do bộ đọc đã thấy chính các mẫu đó sinh ra, nên lúc train vector có thể sắc hơn lúc chấm. Báo khoảng cách train so với giữ lại. Identity, coarse, basis vẫn fit trên toàn TRAIN.
+
+**Role-reader, sửa đổi dữ liệu (10:07 UTC, trước khi train; theo chỉ đạo người dùng: các cặp đã được duyệt, không loại).** Dùng đủ **859/859** mẫu (DUAL 394, REL 465). Crop của từng người theo thứ tự cố định, không phụ thuộc kết quả:
+1. nhãn danh tính khớp đúng một detection: crop body + head đã cache (như trước);
+2. không khớp (73 người, 66 mẫu): head = crop từ **khung đầu do người gán nhãn**, mã hoá bằng cùng SigLIP2 đóng băng; body = detection nhỏ nhất chứa tâm đầu đó và không chứa đầu được gán nhãn khác (39 người). Nếu không có (20 crop chung, 14 không có detection) thì f chỉ dùng head;
+3. Subject nhiều người (15 mẫu): f_j = L2(trung bình f của các thành viên).
+Nhãn và khung chỉ dùng để dạy bộ đọc trên TRAIN, không vào mô hình lúc chấm. Báo loss và role accuracy riêng cho 778 mẫu khớp chặt và 81 mẫu thêm. Số mẫu thay cho mục "Dữ liệu" của đăng ký trên; phần còn lại giữ nguyên.
+
+**Role-reader, sửa đổi dữ liệu 2 (10:14 UTC, trước khi train; theo chỉ đạo người dùng).** Huỷ sửa đổi ngay trên. Chỉ train bộ đọc trên **778 mẫu khớp chặt** (DUAL 359, REL 419), đúng mục "Dữ liệu" của đăng ký gốc. Không mã hoá thêm crop đầu. 81 mẫu còn lại chỉ không dạy bộ đọc; chúng vẫn train reranker và vẫn được chấm.
+
+**A–E kết thúc; role-reader đang chạy (10:48 UTC, 14-12-2026).**
+
+- E: Full 71,723, Macro 68,438, DUAL 66,609, REL 62,980. C−E: Full −0,01 [−0,10; 0,08], DUAL −0,11 [−0,46; 0,28], REL 0,00 [−0,34; 0,35]: đúng danh tính không hơn danh tính trung bình.
+- M (tráo membership, 652 cặp role-only, %): A 50,0 (hoà theo cấu trúc), B 51,5 [48,2; 54,7], C 47,7 [43,7; 51,5], D 49,1 [45,0; 52,8], E 52,6 [49,3; 56,1].
+- **Cổng VAL: CLOSED.** B−A: M +1,53 [−1,76; 4,68]; C−A: M −2,30 [−6,34; 1,50]; R1 và R2 đều không đạt. Không đọc VAL cho B–E. Đề xuất tạm (một seed, TRAIN): DISCARD B–E theo cách đọc tại mention.
+- Phép đo alignment trên GPU bị dừng để nhường GPU; chẩn đoán cách đọc trên CPU ở trên đã trả lời câu hỏi đó.
+- Role-reader: source 9f8abf226e22…, `/workspace/ww-role-reader`, `tmux rolereader`, bắt đầu 10:32 UTC. 395 + 8 test tập trung qua, smoke đạt, 778 mẫu đúng như đăng ký. Fold 0: chọn 21 epoch; role accuracy 63,1% trên album inner, 96,6% trên mẫu đã học (học thuộc mạnh).
+
+### Role-reader cross-fitting (đăng ký 10:59 UTC, 14-12-2026, trước khi có kết quả 5 fold của role-reader; người dùng duyệt)
+
+- **Lý do:** ở fold 0, vector lúc train reranker gán đúng vai 100% (DUAL) và 93,8% (REL), còn trên fold giữ lại 72,3% (n=65) và 64,1% (n=64). Reranker có thể học tin bộ đọc quá mức.
+- **Thay đổi duy nhất:** trong phần train của mỗi fold ngoài, chia 5 fold trong theo album; vector của mỗi query train lấy từ bộ đọc không học album đó. Moments và reranker dùng các vector này. Số epoch bằng số đã chọn cho bộ đọc ngoài của cùng fold, không chọn lại. Query giữ lại dùng đúng bộ đọc ngoài đã train của role-reader.
+- Giữ nguyên: 778 mẫu, loss, seed 0, fold ngoài, thứ tự batch, shortlist, loss listwise, 20 epoch. Chỉ TRAIN; không VAL, không TEST.
+- **So sánh:** với A (quy tắc giữ/bỏ như role-reader: cận dưới CI role accuracy DUAL giữ lại > 50% và R1) và với role-reader không cross-fit (tác dụng riêng của cross-fitting). Nếu cả hai cùng đạt, ưu tiên bản cross-fit. Đây là so sánh thứ hai trên cùng dữ liệu TRAIN, nên kết quả chỉ là sàng lọc.
+- **Giới hạn:** bộ đọc fold trong học ít hơn khoảng 20% dữ liệu, nên vẫn lệch nhẹ; độ chính xác của bộ đọc trên query mới không đổi.
+
+**Role-reader, kết quả 3/5 fold (11:25 UTC, 14-12-2026; TRAIN, seed 0, 2.937 query, 133 nhóm album).** Người dùng yêu cầu dừng sau fold 2 (chỉ số 0–2) để tiết kiệm thời gian. Yêu cầu và lệnh dừng được đặt (11:09 UTC) trước khi đọc bất kỳ số truy hồi nào; sau đó người dùng xem tạm 2 fold (11:11) trong khi fold 2 đã đang chạy.
+
+| | A | role-reader | Δ [CI 95%] |
+|---|---:|---:|---|
+| Full | 73,73 | 73,85 | +0,11 [−0,16; 0,39] |
+| Macro | 71,41 | 71,44 | +0,03 [−0,42; 0,57] |
+| IND | 74,93 | 75,06 | +0,14 [−0,16; 0,41] |
+| GROUP | 76,25 | 76,31 | +0,05 [−0,69; 1,06] |
+| DUAL (271) | 70,44 | 71,47 | +1,03 [−0,24; 2,90] |
+| REL (240) | 64,02 | 62,92 | −1,10 [−2,70; 0,21] |
+
+- M (A = 50): tất cả 60,5 (+10,46 [5,22; 15,85]), DUAL 63,9 (+13,91 [7,67; 21,20]), REL 55,6 (+5,56 [−2,59; 13,46]). T: tất cả +9,18 [2,66; 15,26].
+- Bộ đọc: fold giữ lại DUAL 75,4 [70,6; 79,6], REL 56,8 [50,5; 62,6]; mẫu đã học DUAL 98,8, REL 91,0.
+- Quy tắc đăng ký: về hình thức đạt KEEP (ΔDUAL +1,03 ≥ 1,0; ΔFull ≥ −0,25; cận dưới role accuracy DUAL > 50). Nhưng vượt ngưỡng 0,03 điểm, CI chứa 0, chỉ 3/5 fold và REL giảm tương đương: **chưa khuyến nghị giữ**.
+- Checkpoint fold 0–2 giữ nguyên; fold 3–4 có thể chạy bù.
+
+**Role-reader cross-fitting:** 414 test qua, smoke đạt, chạy từ 11:24 UTC trên cùng 3 fold (`tmux rrcf`, `/workspace/ww-role-reader-cf-work`). Sau kết quả: soát lỗi triển khai; chỉ sửa lỗi, không chỉnh tham số theo kết quả (chỉ đạo người dùng: tự sửa lỗi và train lại nếu có).
+
+**Role-reader cross-fitting, kết quả (12:29 UTC, 14-12-2026; TRAIN, seed 0, fold 0–2, 2.937 query, 133 nhóm album).**
+
+| | A | role-reader | cross-fit | cross-fit − A [CI 95%] | cross-fit − role-reader |
+|---|---:|---:|---:|---|---|
+| Full | 73,73 | 73,85 | 73,82 | +0,08 [−0,14; 0,35] | −0,03 [−0,29; 0,19] |
+| Macro | 71,41 | 71,44 | 71,41 | −0,01 [−0,50; 0,53] | −0,04 [−0,34; 0,21] |
+| DUAL (271) | 70,44 | 71,47 | 71,44 | +0,99 [−0,54; 3,09] | −0,03 [−0,78; 0,85] |
+| REL (240) | 64,02 | 62,92 | 62,99 | −1,04 [−3,02; 0,50] | +0,06 [−0,77; 0,59] |
+
+- M: tất cả 60,7 (+10,71 [4,87; 16,28]), DUAL 67,4 (+17,39 [11,03; 25,24]), REL 51,2 (+1,23 [−7,48; 8,60]). T: tất cả +7,40 [0,52; 13,65].
+- Cross-fitting sửa đúng phần lệch: role accuracy của vector train reranker DUAL 98,8 → 72,1 (giữ lại 75,4), REL 91,0 → 55,3 (giữ lại 56,8). Truy hồi không đổi, nên **giả thuyết "REL giảm vì tin bộ đọc quá mức" không được ủng hộ**.
+- **Soát triển khai, không thấy lỗi** (`cf_audit.py`, `views.py`): không album nào nằm ở cả bộ đọc và query của nó; query giữ lại không vào bộ đọc trong; bộ đọc ngoài đúng file; thứ tự batch, cấu hình, số tham số, upstream trùng A; 2.426 query một Subject trùng từng bit với vector main; điểm chấm lại trùng điểm lưu ở 3/3 fold. Full test 850 qua.
+- cos(v_k, s): DUAL 0,854, REL 0,946; cos(v_1, v_2): 0,745 và 0,897.
+- **Quyết định theo đăng ký (3/5 fold, tạm):** cross-fit DISCARD (ΔDUAL 0,99 < 1,0; Full, Macro không có cận dưới > 0). role-reader thường chỉ qua ngưỡng 0,03 điểm. Hai bản tương đương. **Khuyến nghị: không giữ bước train riêng.**
+
+**Role-reader: chạy bù fold 3–4 (đăng ký 12:55 UTC, 14-12-2026, trước khi chạy; người dùng yêu cầu đủ 5 fold).** Cả bản thường và cross-fit, cùng source, cấu hình và fold; không đổi code. Báo (a) đủ 5 fold và (b) riêng fold 3–4, là phần chưa từng chấm bằng bộ đọc. Đọc theo: M ở DUAL (cận dưới CI > 50%), T ở DUAL so với A, Full và Macro so với A, REL luôn báo. Quy tắc giữ/bỏ R1 gốc giữ nguyên và áp dụng trên đủ 5 fold. Sau lần này dừng thử nghiệm bộ đọc, bất kể kết quả.
+- 13:03 UTC: người dùng chỉ cần bản cross-fit. Bản thường chỉ train nốt fold 3–4 để cung cấp bộ đọc ngoài (bản cross-fit kiểm tra checkpoint này trước khi dùng); không lập báo cáo 5 fold cho bản thường.
+
+### Role-reader: giữ câu, cộng phần khác biệt theo vai (đăng ký 13:12 UTC, 14-12-2026, trước khi train; người dùng đề xuất và duyệt)
+
+- **Lý do.** Viết r_1 = m + d, r_2 = m − d. L_role chỉ phụ thuộc r_1 − r_2 = 2d, nên m tự do lệch khỏi vector câu s. Ở fold 0–2, phần lệch của m chiếm 56% (DUAL) và 52% (REL) tổng thay đổi so với s.
+- **Công thức:** v_1 = s + (r_1 − r_2)/2, v_2 = s − (r_1 − r_2)/2; không chuẩn hoá lại, không tham số mới. Query một Subject: v = s. Câu đổi (negative, joint relabel) dùng s của chính câu đó.
+- **Tái dùng** đúng bộ đọc ngoài và bộ đọc fold trong đã train (cross-fit); chỉ train lại moments và reranker. Seed 0, đủ 5 fold ngoài, thứ tự batch, loss, 20 epoch như A. Chỉ TRAIN.
+- **So sánh:** A trên đủ 5 fold (chính), báo riêng fold 3–4; bản cross-fit cũ chỉ trên fold 0–2 (đã dừng theo yêu cầu người dùng trước khi chạy reranker fold 3–4).
+- **Đáng giữ nếu:** (i) M ở DUAL có cận dưới CI > 50%; (ii) ΔREL so với bản cross-fit cũ > 0 trên fold 0–2; (iii) R1 so với A trên 5 fold. Nếu chỉ đạt (i) và (ii): dùng cho phần phân tích, không thay main.
+- **Biết trước:** role accuracy của bộ đọc không đổi theo cấu tạo. Đây là biến thể thứ ba trên cùng TRAIN; kết quả dương phải được xác nhận trên VAL. Bộ đọc ngoài fold 3 chỉ chọn 1 epoch (fold 0–1: 21, 23): chất lượng bộ đọc không ổn định giữa các fold.
+
+**Role-reader bản thường, đủ 5 fold (13:36 UTC, 14-12-2026; TRAIN, seed 0, 4.893 query, 223 nhóm album).** Thay kết luận tạm trên 3 fold.
+
+| | A | role-reader | Δ 5 fold [CI 95%] | Δ riêng fold 3–4 |
+|---|---:|---:|---|---|
+| Full | 71,71 | 71,86 | +0,14 [−0,06; 0,36] | +0,19 [−0,15; 0,53] |
+| Macro | 68,22 | 68,45 | +0,22 [−0,18; 0,72] | +0,56 [−0,27; 1,58] |
+| IND | 73,66 | 73,78 | +0,13 [−0,07; 0,32] | +0,11 [−0,14; 0,37] |
+| GROUP | 70,28 | 70,21 | −0,07 [−0,52; 0,50] | −0,22 [−0,52; 0,05] |
+| DUAL (394) | 66,45 | 67,97 | **+1,53 [0,29; 3,24]** | +2,63 [−0,11; 6,27] |
+| REL (465) | 62,52 | 61,82 | −0,69 [−1,75; 0,15] | −0,26 [−1,63; 0,76] |
+
+- DUAL theo fold: +2,37; +0,93; +0,20; +0,60; +5,41 (n fold 4 nhỏ, chiếm gần nửa tổng mức tăng). REL: −2,64; −0,72; −0,25; −0,12; −0,50. Số epoch bộ đọc: 21, 23, 22, 1, 8.
+- M: DUAL 62,5 [56,7; 68,5], REL 52,0 [46,5; 58,3]. T so với A: DUAL +8,76 [2,66; 14,72], REL +10,28 [3,88; 17,07]. Riêng fold 3–4, M DUAL 59,4 [45,8; 71,2].
+- Bộ đọc trên fold giữ lại: DUAL 74,7 [69,3; 79,6], REL 51,2 [46,5; 56,2] (ngẫu nhiên).
+- Quy tắc đăng ký gốc trên 5 fold: **KEEP** (ΔDUAL ≥ 1,0 với ΔFull ≥ −0,25; cận dưới role accuracy DUAL > 50). DUAL là một trong nhiều endpoint, một seed, TRAIN: cần xác nhận trên VAL.
+
+**Kết quả "giữ câu ± khác biệt theo vai" (14:03 UTC, 14-12-2026; TRAIN, seed 0, đủ 5 fold, 4.893 query, 223 nhóm album; source 20036deacfcf…).**
+
+| | A | s ± d | Δ [CI 95%] | Δ riêng fold 3–4 |
+|---|---:|---:|---|---|
+| Full | 71,71 | 71,80 | +0,09 [−0,03; 0,19] | +0,07 [−0,09; 0,22] |
+| Macro | 68,22 | 68,38 | +0,15 [−0,06; 0,39] | +0,12 [−0,20; 0,54] |
+| DUAL (394) | 66,45 | 67,57 | **+1,12 [0,44; 1,94]** | +1,00 [−0,09; 2,60] |
+| REL (465) | 62,52 | 61,98 | **−0,54 [−1,07; −0,16]** | −0,59 [−1,30; −0,09] |
+
+- DUAL theo fold: +1,75; +1,88; +0,18; +0,37; +1,85. REL: −0,28; −1,91; +0,02; −0,34; −1,01.
+- M: DUAL 62,8 [57,6; 68,8] (fold 3–4: 61,4 [50,8; 72,1]); REL 50,8 [44,7; 56,9]. T so với A: DUAL +9,37 [5,95; 13,36] (mức tuyệt đối 48,0), REL +4,67 [1,72; 8,23].
+- So với cross-fit cũ, fold 0–2: REL +0,54 [−1,14; 2,63], DUAL +0,18 [−1,76; 1,54]. So với bản thường, 5 fold: DUAL −0,40 [−1,99; 0,77], REL +0,15 [−0,77; 1,22].
+- Tiêu chí đăng ký: (i) đạt, (ii) đạt về điểm ước lượng nhưng CI chứa 0, (iii) R1 đạt. Role accuracy bộ đọc trùng bản thường đúng như dự đoán (74,65 và 51,19).
+- **REL giảm nhỏ nhưng có ý nghĩa thống kê.** Giữ s không loại bỏ được thiệt hại REL, vì d ở REL gần như ngẫu nhiên.
+- Phân tích thêm trên bản thường (thăm dò): DUAL bộ đọc đúng ΔAP +1,90 [0,45; 3,78], sai −0,34; REL đúng −0,51, sai −0,87 (CI chứa 0).
+- Chưa dùng VAL. Bước tiếp theo cần người dùng duyệt: chốt phiên bản, ổn định cách chọn epoch, 3 seed, một lần VAL.
+
+### Role-reader: xác nhận VAL seed 0 (đăng ký 14:13 UTC, 14-12-2026, trước khi đọc VAL; người dùng yêu cầu)
+
+- **Phiên bản chốt:** v_1 = s + (r_1 − r_2)/2, v_2 = s − (r_1 − r_2)/2 (`role-reader-residual`). Không đổi công thức, loss, kích thước.
+- **Fit trên toàn TRAIN.** Năm fold trong theo album trên mọi query TRAIN; mỗi bộ đọc fold trong train 30 epoch trên 4 fold. Số epoch E = argmin trung bình (theo số cặp) loss vai trên fold trong giữ lại, epoch sớm nhất nếu hoà. Thay cách chọn bằng một lần chia 20% album, vốn cho 21, 23, 22, 1, 8 epoch. Vector TRAIN cho reranker lấy từ bộ đọc không học album đó, tại epoch E. Bộ đọc chính fit 778 mẫu đúng E epoch, dùng cho VAL.
+- **Reranker:** đúng protocol main seed 0: 20 epoch, VAL tại 5/10/15/20, chọn theo mean(Full, Macro) chưa làm tròn. So với main seed 0 (QA6), cùng query, CI 95% bootstrap theo album.
+- **Tiêu chí (ghi trước):** chính: M (tráo membership) trên cặp role-only DUAL của VAL có cận dưới CI > 50%. Phụ: T ở DUAL cao hơn main. An toàn: cận dưới CI của ΔFull > −0,5. ΔDUAL, ΔREL, Macro luôn báo, kể cả khi bất lợi.
+- **Giới hạn:** một seed; VAL chỉ có 149 query DUAL (123 cặp role-only), nên ΔDUAL cỡ 1 điểm có thể không có ý nghĩa dù có thật. Hai bên cùng chọn epoch trên VAL. VAL seed 0 bị dùng từ đây; chạy thêm seed sau phải nói rõ điều này. Không TEST. Cổng B–E vẫn đóng.
+
+**Role-reader: chấm VAL bằng 5 mô hình fold đã train (ghi 14:15 UTC, 14-12-2026, trước khi đọc số; người dùng yêu cầu).** Không train thêm. Mỗi cặp: reranker A fold f và s ± d fold f, cùng phần TRAIN (4/5), cùng epoch cuối 20, không chọn theo VAL; bộ đọc ngoài của fold f tạo vector VAL. Chỉ số chính là trung bình 5 cặp theo từng query, CI bootstrap theo album; báo từng fold. Tiêu chí như đăng ký VAL seed 0: M ở DUAL role-only có cận dưới > 50%; T ở DUAL so với A; cận dưới ΔFull > −0,5; REL luôn báo. Lần đọc này dùng VAL trước lượt fit toàn TRAIN, nên lượt sau không còn là lần đọc VAL đầu tiên và phải ghi rõ.
+
+Kết quả (14:27 UTC; VAL, 1.799 query, 80 nhóm album; script tái tạo đúng từng query main chính thức 71,319 trước khi chấm):
+
+| | A (TB 5 mô hình) | s ± d | Δ [CI 95%] |
+|---|---:|---:|---|
+| Full | 70,93 | 70,98 | +0,04 [−0,10; 0,14] |
+| Macro | 64,63 | 64,91 | +0,28 [−0,09; 0,51] |
+| IND / GROUP | 74,38 / 62,73 | 74,30 / 62,84 | −0,08 [−0,20; 0,02] / +0,11 [−0,27; 0,37] |
+| DUAL (149) | 60,06 | 60,83 | +0,76 [−0,50; 1,81] |
+| REL (162) | 61,33 | 61,67 | +0,34 [−0,06; 0,52] |
+
+- M DUAL 71,5 [67,0; 78,9] (từng mô hình 63,8; 75,2; 70,3; 63,0; 85,0); M REL 51,8 [44,8; 58,4]. T DUAL 37,2 → 51,3, +14,15 [11,14; 20,00]; T REL +8,74 [4,88; 15,30].
+- **Đạt cả ba tiêu chí.** Mức giảm REL trên TRAIN không lặp lại. Năm mô hình cùng seed 0 và chung phần lớn TRAIN, nên không thay cho nhiều seed. File: `ww-role-reader-res-work/fold-val`.
+
+## WhoWeave: tích hợp bộ đọc theo vai vào kiến trúc chính (14:37 UTC, 14-12-2026, đăng ký trước khi chạy; chỉ đạo người dùng)
+
+- **Kiến trúc chính mới:** grounding → coarse → evidence → **bộ đọc theo vai** → reranker, với v_1 = s + (r_1 − r_2)/2, v_2 = s − (r_1 − r_2)/2 cho crop và APSI; query một Subject giữ v = s; điểm global giữ vector câu. Tên phương pháp và dữ liệu gốc không đổi.
+- **Chia fold:** mọi cross-fit trong kiến trúc (OOF của grounding và bộ đọc) dùng chung một hàm, 5 fold, **một điều kiện duy nhất: danh tính Subject không giao nhau giữa các fold** (thành phần liên thông qua các danh tính cùng một query), cân bằng theo số query, không phụ thuộc seed. Thay cách chia theo thành phần album. TRAIN có 411 thành phần; fold 979/979/979/978/978. Biết trước: album không còn tách rời (100/469 album tham chiếu ở nhiều hơn một fold) và 64/7.756 ảnh (62 query có ảnh tham chiếu chung) nằm ở hơn một fold; VAL và TEST thì tách cả danh tính lẫn album khỏi TRAIN. Phân vùng gallery TRAIN và bootstrap theo album không phải cross-fit, giữ nguyên.
+- **Chọn checkpoint bộ đọc:** một số epoch E chung = argmin trung bình (theo số cặp) loss vai giữ lại trên 5 fold, 1–30 epoch, sớm nhất nếu hoà; vector TRAIN lấy từ chính checkpoint epoch E của bộ đọc không học danh tính đó; bộ đọc chính fit 778 mẫu đúng E epoch, dùng cho VAL và TEST. Không dùng VAL.
+- Ngân sách khác giữ nguyên (grounding 15, coarse 10, reranker 20 epoch, chọn trên VAL như cũ).
+- **Chạy:** chỉ main, không ablation; lần lượt seed 0 → 7 → 21, mỗi seed train, VAL rồi TEST. Cấu hình khoá trước seed 0 và không đổi theo kết quả. So với main cũ (QA6), cùng query.
+- **Công bố bắt buộc:** main cũ đã được chấm TEST ở QA6 ngày 14-12; đây là lần chấm TEST thêm cho phương pháp đã đổi sau các lần đọc VAL seed 0 ở trên.
+
+**Sửa đổi cách chia fold (14:43 UTC, trước khi chạy; người dùng chốt).** Mọi cross-fit trong kiến trúc (grounding OOF và bộ đọc) tách **cả danh tính Subject lẫn album**: thành phần liên thông qua danh tính Subject và album của ảnh tham chiếu cùng mọi ảnh positive. TRAIN: 219 thành phần; fold 979/979/979/978/978; DUAL 66/68/111/78/71; REL 87/75/114/119/70; không danh tính, album hay ảnh nào nằm ở hơn một fold. Khớp với cách tách VAL và TEST. Thay cho "một điều kiện duy nhất" ở đăng ký trên; phần còn lại giữ nguyên.
+
+**Role-reader s ± d, train trên toàn TRAIN, VAL seed 0 (ghi 15:48 UTC, 14-12-2026; chạy 14:35–15:15 UTC; source d2f755ce802b…; 1.799 query, 80 nhóm album).** So với main chính thức seed 0, cùng protocol.
+
+| | Main | s ± d | Δ [CI 95%] |
+|---|---:|---:|---|
+| Full | 71,319 | 71,447 | +0,13 [−0,20; 0,36] |
+| Macro | 65,416 | 65,940 | **+0,52 [0,18; 0,85]** |
+| IND / GROUP | 74,54 / 63,97 | 74,47 / 63,84 | −0,07 [−0,38; 0,16] / −0,13 [−0,96; 1,04] |
+| DUAL (149) | 60,82 | 63,06 | **+2,23 [0,80; 3,63]** |
+| REL (162) | 62,32 | 62,39 | +0,07 [−0,68; 0,55] |
+
+- M DUAL 76,0 [70,9; 85,2]; T DUAL 37,8 → 62,2, +24,39 [17,80; 33,05]. M REL 59,2 [48,6; 68,7]; T REL +10,68 [−1,67; 16,88].
+- E = 26 (trung bình 5 fold theo album); epoch tốt nhất riêng từng fold 26, 6, 26, 15, 1. Đường loss phẳng (0,637–0,698) nên E vẫn ít chắc chắn; role accuracy fold trong tại E: 76,7; 64,9; 69,8; 65,8; 54,7.
+- Đạt cả ba tiêu chí đã đăng ký. Một seed; đây là lần đọc VAL thứ hai của công thức này.
+
+**Đính chính và chốt trước khi chạy main mới (16:48 UTC, 14-12-2026).** Thứ tự xếp các thành phần bằng nhau dùng khoá cố định (album nhỏ nhất rồi danh tính). Số query mỗi fold vẫn 979/979/979/978/978 và không trùng danh tính, album hay ảnh; theo loại: DUAL 71/51/129/75/68, REL 86/71/95/134/79 (thay cho 66/68/111/78/71 và 87/75/114/119/70 ghi trước đó, vốn lấy từ script đo nhanh có khoá tuỳ ý). Không dò khoá theo kết quả. Code A–E, các bản bộ đọc thử nghiệm và tài liệu giao thức cũ đã gỡ; patch lưu tại `/Volumes/T9/whoweave-idtok/archive`.

@@ -106,7 +106,7 @@
       "model": {
         "person_evidence_dim": "int",
         "person_hidden_dim": "int",
-        "residual_hidden_dim": "int",
+        "fusion_hidden_dim": "int",
         "condition_reader_rank": "int",
         "apsi": {
           "grid_size": "int",
@@ -141,6 +141,13 @@
     "architecture": {
       "token_length": "int",
       "scene_basis_rank": "int"
+    },
+    "role_reader": {
+      "epochs": "int",
+      "batch_size": "int",
+      "lr": "number",
+      "weight_decay": "number",
+      "rank": "int"
     }
   },
   "runtime": {
@@ -177,7 +184,8 @@
       "environment_lock": "nullable:str",
       "device": "str",
       "deterministic": "bool",
-      "hf_home": "nullable:str"
+      "hf_home": "nullable:str",
+      "shared_features_read_only": "bool"
     },
     "grounding": {
       "device": "str",

@@ -1,0 +1,404 @@
+{
+  "split": "val",
+  "source_digest": "3be940e3e1c161fd34950b6ec1acd69c65281e4e7e45f6030db372c7be6663be",
+  "ablation": null,
+  "seeds": {
+    "0": {
+      "checkpoint_sha256": "70e3f5fad603f3f6534260ba7e9301bcb0e2eb249497869ce4cdf0981126284e",
+      "normalization_sha256": "830b0abae85962f4cb8310f5d05f2c735b2672f1d7df1e597997378983ae2195",
+      "fit_seed": 0,
+      "oracle-membership": {
+        "split": "val",
+        "namespace": "oracle",
+        "direction": "predicted - oracle",
+        "refit": false,
+        "total_queries": 1799,
+        "full_id_coverage": 0.9043913285158421,
+        "same_full_id_population": {
+          "n": 1627,
+          "albums": 79,
+          "draws": 8000,
+          "seed": 94,
+          "delta_points": -1.3868217717550324,
+          "ci95": [
+            -2.416347988152035,
+            -0.8416400673581533
+          ],
+          "valid_draws": 8000,
+          "invalid_draws": 0,
+          "excluded_fraction": 0.0,
+          "by_case": {
+            "INDIVIDUAL": {
+              "n": 1221,
+              "delta_points": -1.385689282644436,
+              "ci95": [
+                -2.4458166897739777,
+                -0.7986341628665059
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "GROUP": {
+              "n": 139,
+              "delta_points": -2.7531748245139154,
+              "ci95": [
+                -5.713253546520534,
+                -0.2989915006008528
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "DUAL": {
+              "n": 131,
+              "delta_points": -0.7545191272361624,
+              "ci95": [
+                -1.629000616275011,
+                -0.14228915193539057
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "RELATIONAL": {
+              "n": 136,
+              "delta_points": -0.6095522225088962,
+              "ci95": [
+                -4.210014528460003,
+                0.7070161786216896
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            }
+          },
+          "macro": {
+            "delta_points": -1.3757338642258525,
+            "ci95": [
+              -2.803022507502302,
+              -0.5614991740168722
+            ],
+            "valid_draws": 8000,
+            "invalid_draws": 0,
+            "excluded_fraction": 0.0
+          },
+          "limitation": "conditional on fitted seeds; cluster CI is not training-seed variability; few clusters or many invalid draws limit inference"
+        },
+        "checkpoint_selection_allowed": false
+      }
+    },
+    "7": {
+      "checkpoint_sha256": "63b05b4ad9935b765f9d55065bae81ae5e56b279d572b2a813eb3b874796a9d8",
+      "normalization_sha256": "f18bb5298ebc41cc915765885a86615a7a0fad2aef4bfa8c96d808b38e074a3d",
+      "fit_seed": 7,
+      "oracle-membership": {
+        "split": "val",
+        "namespace": "oracle",
+        "direction": "predicted - oracle",
+        "refit": false,
+        "total_queries": 1799,
+        "full_id_coverage": 0.9043913285158421,
+        "same_full_id_population": {
+          "n": 1627,
+          "albums": 79,
+          "draws": 8000,
+          "seed": 94,
+          "delta_points": -1.4775214878494183,
+          "ci95": [
+            -2.2817379916794325,
+            -0.9734781752166837
+          ],
+          "valid_draws": 8000,
+          "invalid_draws": 0,
+          "excluded_fraction": 0.0,
+          "by_case": {
+            "INDIVIDUAL": {
+              "n": 1221,
+              "delta_points": -1.328720961126278,
+              "ci95": [
+                -2.141249093737252,
+                -0.8250105163127406
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "GROUP": {
+              "n": 139,
+              "delta_points": -4.097321897482558,
+              "ci95": [
+                -6.720162571904914,
+                -1.210566411343546
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "DUAL": {
+              "n": 131,
+              "delta_points": -0.5810509817208057,
+              "ci95": [
+                -1.1320873620102045,
+                0.06910795777019951
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "RELATIONAL": {
+              "n": 136,
+              "delta_points": -0.999365770884684,
+              "ci95": [
+                -3.232549650424341,
+                -0.2431441729382111
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            }
+          },
+          "macro": {
+            "delta_points": -1.7516149028035815,
+            "ci95": [
+              -2.779186155509036,
+              -0.922663396487356
+            ],
+            "valid_draws": 8000,
+            "invalid_draws": 0,
+            "excluded_fraction": 0.0
+          },
+          "limitation": "conditional on fitted seeds; cluster CI is not training-seed variability; few clusters or many invalid draws limit inference"
+        },
+        "checkpoint_selection_allowed": false
+      }
+    },
+    "21": {
+      "checkpoint_sha256": "8c946ca2b736d6b7edad18c23013783cda7d9e9ce7cdf8b1958258bc5c785f3a",
+      "normalization_sha256": "40c72623f4c872228ac5bff0654fc046352765f9c81bb47a776a576ac12389f6",
+      "fit_seed": 21,
+      "oracle-membership": {
+        "split": "val",
+        "namespace": "oracle",
+        "direction": "predicted - oracle",
+        "refit": false,
+        "total_queries": 1799,
+        "full_id_coverage": 0.9043913285158421,
+        "same_full_id_population": {
+          "n": 1627,
+          "albums": 79,
+          "draws": 8000,
+          "seed": 94,
+          "delta_points": -1.745190579032538,
+          "ci95": [
+            -2.603290224724946,
+            -1.085992285685625
+          ],
+          "valid_draws": 8000,
+          "invalid_draws": 0,
+          "excluded_fraction": 0.0,
+          "by_case": {
+            "INDIVIDUAL": {
+              "n": 1221,
+              "delta_points": -1.5966089480386567,
+              "ci95": [
+                -2.452211531709602,
+                -1.0689040645521062
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "GROUP": {
+              "n": 139,
+              "delta_points": -4.734495466328056,
+              "ci95": [
+                -8.446680835984695,
+                -2.0110966618775326
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "DUAL": {
+              "n": 131,
+              "delta_points": -2.4667495698691115,
+              "ci95": [
+                -4.007537858861301,
+                -0.1825953458628226
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            },
+            "RELATIONAL": {
+              "n": 136,
+              "delta_points": 0.671128801042016,
+              "ci95": [
+                -1.4655982018284928,
+                2.4762716654063857
+              ],
+              "valid_draws": 8000,
+              "invalid_draws": 0,
+              "excluded_fraction": 0.0
+            }
+          },
+          "macro": {
+            "delta_points": -2.0316812957984522,
+            "ci95": [
+              -3.4299600224394258,
+              -0.593248892997948
+            ],
+            "valid_draws": 8000,
+            "invalid_draws": 0,
+            "excluded_fraction": 0.0
+          },
+          "limitation": "conditional on fitted seeds; cluster CI is not training-seed variability; few clusters or many invalid draws limit inference"
+        },
+        "checkpoint_selection_allowed": false
+      }
+    }
+  },
+  "paired_oracle_fixed": {
+    "n": 1627,
+    "albums": 79,
+    "draws": 8000,
+    "seed": 94,
+    "delta_points": -1.509495296072832,
+    "ci95": [
+      -2.3053588842757344,
+      -1.0053377058907693
+    ],
+    "valid_draws": 8000,
+    "invalid_draws": 0,
+    "excluded_fraction": 0.0,
+    "by_case": {
+      "INDIVIDUAL": {
+        "n": 1221,
+        "delta_points": -1.414537369759904,
+        "ci95": [
+          -2.2606147093278026,
+          -0.930820061637024
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      },
+      "GROUP": {
+        "n": 139,
+        "delta_points": -3.747616385896367,
+        "ci95": [
+          -6.4540271025133285,
+          -1.3102518236353153
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      },
+      "DUAL": {
+        "n": 131,
+        "delta_points": -1.2739671633882135,
+        "ci95": [
+          -1.9579765789554942,
+          -0.13947150245773496
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      },
+      "RELATIONAL": {
+        "n": 136,
+        "delta_points": -0.3013995749279714,
+        "ci95": [
+          -2.732916861795692,
+          0.6915153295114057
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      }
+    },
+    "macro": {
+      "delta_points": -1.684380123493114,
+      "ci95": [
+        -2.7430144358857396,
+        -0.7242131752884167
+      ],
+      "valid_draws": 8000,
+      "invalid_draws": 0,
+      "excluded_fraction": 0.0
+    },
+    "limitation": "conditional on fitted seeds; cluster CI is not training-seed variability; few clusters or many invalid draws limit inference"
+  },
+  "paired_oracle-membership": {
+    "n": 1627,
+    "albums": 79,
+    "draws": 8000,
+    "seed": 94,
+    "delta_points": -1.5365112795456628,
+    "ci95": [
+      -2.350522573203102,
+      -1.0266066003861989
+    ],
+    "valid_draws": 8000,
+    "invalid_draws": 0,
+    "excluded_fraction": 0.0,
+    "by_case": {
+      "INDIVIDUAL": {
+        "n": 1221,
+        "delta_points": -1.4370063972697902,
+        "ci95": [
+          -2.298697144233933,
+          -0.94776574277734
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      },
+      "GROUP": {
+        "n": 139,
+        "delta_points": -3.861664062774843,
+        "ci95": [
+          -6.701890947818197,
+          -1.4114400867400112
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      },
+      "DUAL": {
+        "n": 131,
+        "delta_points": -1.2674398929420265,
+        "ci95": [
+          -1.9469595922581968,
+          -0.13947150245773496
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      },
+      "RELATIONAL": {
+        "n": 136,
+        "delta_points": -0.3125963974505215,
+        "ci95": [
+          -2.767679936134574,
+          0.6879502225049514
+        ],
+        "valid_draws": 8000,
+        "invalid_draws": 0,
+        "excluded_fraction": 0.0
+      }
+    },
+    "macro": {
+      "delta_points": -1.719676687609295,
+      "ci95": [
+        -2.8043031519739947,
+        -0.7599108935205826
+      ],
+      "valid_draws": 8000,
+      "invalid_draws": 0,
+      "excluded_fraction": 0.0
+    },
+    "limitation": "conditional on fitted seeds; cluster CI is not training-seed variability; few clusters or many invalid draws limit inference"
+  }
+}

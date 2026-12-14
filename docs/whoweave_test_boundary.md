@@ -7,8 +7,9 @@ TEST annotation export or TEST split file. Canonical cache splits remain
 
 | Stage | Fit input | Completed budget | VAL selection |
 | --- | --- | --- | --- |
-| Grounding | TRAIN, five album/family-disjoint OOF fits plus full TRAIN | 15 epochs for full and every fold | Full-model aligned-subject membership F1 at 5/10/15; earliest unrounded tie; every fold predicts at the same selected epoch |
+| Grounding | TRAIN, five identity-and-album-disjoint OOF fits plus full TRAIN | 15 epochs for full and every fold | Full-model aligned-subject membership F1 at 5/10/15; earliest unrounded tie; every fold predicts at the same selected epoch |
 | Identity | TRAIN body/head objective | 10 sampling epochs; actual updates recorded | CandidateRecall@K at 3/7/10, earliest epoch on an unrounded tie |
+| Subject reader | Strict TRAIN pairs in five identity/album-disjoint folds | 30 epochs per fold, then full TRAIN E-epoch fit | None; E minimizes pair-weighted held-out TRAIN role loss |
 | Joint basis | TRAIN, same upstream seed | Frozen TRAIN basis with shared sentences | No split-specific refitting |
 | Reranker | TRAIN lists containing positive and negative candidates | 20 epochs | Mean of Full-mAP and Macro Full-mAP at 5/10/15/20; earliest unrounded tie |
 
@@ -34,21 +35,21 @@ check; each evaluator-label boundary performs a fresh check. Runtime environment
 comparison excludes transient in-process thread/determinism switches; their
 stage-specific configurations and actual checkpoint runtimes remain locked.
 
-The only TEST sequence is:
+Both manifest scopes enforce this TEST sequence:
 
 ```text
-verify the complete official manifest
+verify the main-only seed or complete official matrix manifest
   → extend public frozen TEST features if absent
   → predict TEST membership with the locked full grounder
   → build label-free TEST bank, condition sentences and scene projections
   → score with locked same-seed/variant models and TRAIN normalization
-  → verify the complete manifest again, join evaluator labels, compute metrics
+  → verify the selected manifest scope again, join evaluator labels, compute metrics
 ```
 
 TEST public features use frozen pretrained towers and detector, with no learned
 parameter, basis, normalization or checkpoint selection update. A
 complete compatible public cache can be reused; otherwise the extension lives
-under `pipeline.output_root/public-test-features/`, with a parent-manifest SHA and
+under a separate output-root public-feature directory, with a parent-manifest SHA and
 checksums for index and shard files. TEST evidence always has separate paths:
 `candidate-banks/test/`, and `*-test.pt` / `*-test.json` sentence and scene files.
 TRAIN/VAL cache indices, banks, sentences and projections remain immutable. No TEST
@@ -90,10 +91,12 @@ ALLOW_TEST=1 bash scripts/whoweave.bash test
 `ablation` always trains and evaluates VAL, including if `ALLOW_TEST=1` was left in
 the shell. `test` evaluates main and all required variants after verification; it
 never calls train, fit, normalization or selection. Direct Python TEST calls need
-the gate and the same complete official manifest. Use `lock-official`,
+the gate and the verified main-only seed or complete official matrix manifest. Use `lock-official`,
 `verify-official` and `extend-test-features` for explicit CLI stages. Read
 [TEST history](whoweave_test_history.md) before making any independence claim.
 
-The local gitignored `tools/modal_runtime.py` and `tools/modal_sync.py` are excluded
-from the review bundle. They retain stale BHC references and are not imported by
-tracked source, CLI, driver or tests. They were not edited in this pass.
+For `seed <s>`, TEST requires that seed's main-only manifest, verified pipeline
+closure, immutable campaign source/config/runtime and the driver gate. The
+all-method workflow retains its complete matrix manifest. Public TEST source
+caches are reused read-only when covered; extensions use a seed-local output
+folder and are bound to the seed manifest.

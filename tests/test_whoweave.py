@@ -17,6 +17,7 @@ from historical_rerank import (
 )
 from historical_rerank import historical_reassignment
 from PIL import Image
+from test_naming_contracts import GOLDEN_ABLATIONS
 
 from rcr.common.albums import album_components
 from rcr.common.config import load_config, override_config, save_config
@@ -24,7 +25,6 @@ from rcr.common.io import sha256_file
 from rcr.whoweave import PUBLIC_TEXT_POLICY, bank_schema, scorer_schema
 from rcr.whoweave.ablation import (
     ABLATION_REGISTRY,
-    LEGACY_ABLATIONS,
     build_reranker,
     load_reranker_evidence,
 )
@@ -106,6 +106,10 @@ def _bundle(root):
                 {
                     "sample_id": sid,
                     "case_type": "DUAL" if two else "INDIVIDUAL",
+                    "subjects": [{"subject_id": i + 1} for i in range(2 if two else 1)],
+                    "final_change": "Subject 1 is standing while Subject 2 is sitting"
+                    if two
+                    else "Subject 1 is standing",
                     "query_image_id": image_ids[q % n_img],
                     "target_image_id": image_ids[(q + 1) % n_img],
                     "positive_image_ids": [image_ids[(q + 2) % n_img]],
@@ -263,6 +267,7 @@ def _bundle(root):
         root / "scene.pt",
     )
     (root / "final").mkdir()
+    (root / "final/context_pairs.jsonl").write_text("")
     (root / "final" / "samples.jsonl").write_text(
         "\n".join(json.dumps(s) for s in samples) + "\n"
     )
@@ -707,6 +712,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     from PIL import Image
 
     pytest.importorskip("transformers")
+    from conftest import prepared_workflow
     from transformers import SiglipVisionConfig, SiglipVisionModel
 
     from rcr.common.data import load_rcr_data
@@ -719,8 +725,11 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
     from rcr.whoweave.features import pretrained
     from rcr.whoweave.grounding import train as grounding_train
 
+    workflow = prepared_workflow(
+        tmp_path / "inputs", train_queries=1, identity_groups=5
+    )
     cfg = override_config(
-        cached_workflow,
+        workflow,
         {
             "coarse.scoring.shortlist_size": 5,
             "architecture.scene_basis_rank": R_BASIS,
@@ -745,6 +754,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
         max_sampled_patches=50,
         max_sampled_crops=20,
     )
+    cfg["role_reader"]["epochs"] = 1
     cfg["rerank"]["train"].update(epochs=1, validation_epochs=[1], batch_size=2)
     for image in data.gallery_ids:
         path = data.image_path(image)
@@ -973,6 +983,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
             "sample_to_encoding_row"
         ]
     ) == len(data.splits["train"]) + len(data.splits["val"])
+    main(["train-role-reader", "--config", str(path)])
     _train_and_evaluate(cfg, tmp_path)
     with pytest.raises(PermissionError, match="TEST is reserved"):
         main(["build-evidence", "--config", str(path), "--split", "test"])
@@ -1470,11 +1481,20 @@ def test_album_components_and_determinism_are_shared(config):
     from rcr.whoweave.grounding import train as grounding_train
     from rcr.whoweave.rerank.train import _device
 
-    assert (
-        candidate_bank.album_components
-        is grounding_train.album_components
-        is albums.album_components
-    )
+    assert candidate_bank.album_components is albums.album_components
+    from rcr.common.crossfit import crossfit_folds
+
+    fold_rows = [
+        dict(
+            sample_id=str(i),
+            subjects=[{"identity_ids": [str(i)]}],
+            query_image_id=f"a{i}_1",
+            target_image_id=f"a{i}_2",
+            positive_image_ids=[f"a{i}_2"],
+        )
+        for i in range(5)
+    ]
+    assert grounding_train.grounding_folds(fold_rows, 5) == crossfit_folds(fold_rows)
     rows = [
         dict(query_image_id="a_1", target_image_id="b_2", positive_image_ids=["c_3"]),
         dict(query_image_id="d_4", target_image_id="c_3", positive_image_ids=["d_5"]),
@@ -1486,7 +1506,7 @@ def test_album_components_and_determinism_are_shared(config):
     assert torch.are_deterministic_algorithms_enabled()
 
 
-@pytest.mark.parametrize("ablation", LEGACY_ABLATIONS)
+@pytest.mark.parametrize("ablation", GOLDEN_ABLATIONS)
 def test_ablation_train_evaluate_and_golden(config, tmp_path, ablation):
     config["ablation"] = ablation
     config["rerank"]["train"].update(epochs=1, validation_epochs=[1])
@@ -2041,15 +2061,15 @@ def test_direct_score_from_gallery_to_loss_and_val(config, monkeypatch):
         for k in bundle
     )
     model = build_reranker(config)
-    assert model.residual_fusion.hidden_layers[0].in_features == 18
+    assert model.fusion.hidden_layers[0].in_features == 18
     with torch.no_grad():
-        model.residual_fusion.output_layer.bias.fill_(2.75)
+        model.fusion.output_layer.bias.fill_(2.75)
     scores = model(public_evidence(ev), scoring_run(run), torch.tensor([0]), moments)
     assert torch.equal(scores, torch.full((1, 4), 2.75))
     loss = listwise_loss(scores, run["full_positive_mask"])
     assert loss.item() == pytest.approx(np.log(4))
     loss.backward()
-    assert model.residual_fusion.output_layer.weight.grad is not None
+    assert model.fusion.output_layer.weight.grad is not None
     val = score_shortlist(ev, model.eval(), moments, run, 1)
     assert torch.equal(val, scores)
     metrics = per_query_gallery_metrics(run, val, diagnostics=True)
@@ -2085,9 +2105,7 @@ def test_two_column_contract_rejects_stale_artifacts(config, tmp_path):
         {
             "format": CHECKPOINT_FORMAT,
             "scorer_schema": {**scorer_schema(config), "architecture": "per-subject"},
-            "model_state_dict": {
-                "residual_fusion.hidden_layers.0.weight": torch.empty(32, 18)
-            },
+            "model_state_dict": {"fusion.hidden_layers.0.weight": torch.empty(32, 18)},
         },
         path,
     )
@@ -2110,9 +2128,7 @@ def test_two_column_contract_rejects_stale_artifacts(config, tmp_path):
         {
             "format": CHECKPOINT_FORMAT,
             "scorer_schema": scorer_schema(config),
-            "model_state_dict": {
-                "residual_fusion.hidden_layers.0.weight": torch.empty(32, 21)
-            },
+            "model_state_dict": {"fusion.hidden_layers.0.weight": torch.empty(32, 21)},
         },
         path,
     )

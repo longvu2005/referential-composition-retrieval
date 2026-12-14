@@ -8,8 +8,8 @@ Each query ranks its complete split gallery, excluding the reference. Every
 eligible image occurs once. Gallery order breaks initial ties; original S_init
 shortlist order breaks direct rho ties. The tail retains S_init order.
 The scorer uses pooled person evidence and TRAIN-standardized caption and log
-count. Reference–candidate Hungarian matching has been removed. GT alignment
-and the grounder decoder keep their solvers.
+count. GT alignment
+and the grounder decoder use assignment solvers.
 
 ID positives contain every required identity. Full positives satisfy the full
 reviewed query and must be a subset of ID positives. Projection to the query
@@ -32,12 +32,16 @@ Missing cases are absent, never zeros. Tiny fixtures may select on available-cas
 means for testing the unchanged selection code; official cohorts must cover all
 four cases. No reporting change alters a training selection rule.
 
-Grounding fits TRAIN full + five connected-album OOF folds for 15 epochs, selects
+Grounding fits TRAIN full + five identity-and-album-disjoint OOF folds for 15 epochs, selects
 5/10/15 by aligned-subject mean F1 (each Subject has at least one aligned detection),
 and applies the same selected epoch to OOF. This is not full-ID coverage.
 Coarse completes 10 sampling epochs and selects 3/7/10 lexicographically by
 CandidateRecall@K, then earlier epoch. Basis and moments fit TRAIN
-only. Reranker completes 20 epochs and selects 5/10/15/20 by mean Full and Macro
+only. The separate Subject reader uses the same five folds; its single epoch
+minimizes pair-weighted held-out TRAIN role loss over 1..30, earliest tie.
+OOF epoch-E weights provide TRAIN views and a full-TRAIN E-epoch fit provides
+public VAL/TEST views. No VAL/TEST identity supervision enters the reader.
+Reranker completes 20 epochs and selects 5/10/15/20 by mean Full and Macro
 Full-mAP, earlier epoch on an unrounded tie. All seeds 0,7,21 are independent
 complete pipelines. The [method](whoweave_method.md) defines losses and fallbacks.
 
@@ -59,7 +63,7 @@ invalid draws or small affected populations limit inference.
 
 Ablation Δ = variant − main; fixed-checkpoint probe Δ = main − perturbed. A CI
 containing zero is not evidence of equivalence. The equivalence margin remains
-an owner decision before seeing real VAL. See [pre-registration](whoweave_preregistration.yaml).
+an owner decision before seeing real VAL.
 
 The reusable audit command accepts TRAIN/VAL only. It checks structure,
 TRAIN/VAL identity disjointness, Full ⊆ ID and review scope per query; evaluator
@@ -67,10 +71,25 @@ tests cover duplicates, self exclusion, ties, tail and denominators. Without
 review catalog/decisions, semantic coverage is unknown. Catalog completeness
 does not prove every semantic judgment correct. No code infers or edits labels.
 
-TEST requires explicit later permission, driver gate and the complete official
-seed × required-method manifest, frozen budgets, checkpoint selections and SHA
+TEST requires explicit later permission, driver gate and a verified main-only seed manifest for the `seed` driver, or the complete official
+seed × required-method manifest for the matrix workflow, frozen budgets, checkpoint selections and SHA
 closure, before public extension or evaluator labels. No fit or selection runs
 in TEST. Neither `all` nor default training/smoke opens real TEST. Disclose both
 [prior exposures](whoweave_test_history.md); locks do not restore an unseen holdout.
-Historical numbers never enter protocol-v2 official tables. Current result paths
+Historical measurements remain outside the current fitted campaign. Current result paths
 and exports are in the [results guide](whoweave_results.md).
+
+Cross-fit components join Subject identities and the reference/all-positive image
+albums. Greedy query-count balancing is deterministic and seed-independent;
+identity, album and image overlap across folds is forbidden. Gallery partitions
+and bootstrap album clusters retain their separate definitions.
+
+VAL reports include original versus verified negative text (T) and membership
+swap (M), on the same positive image, shortlist and image features. They separate
+role-only and edited pairs, retain missing predicted members, and count exclusions
+when targets are outside Top-K. A tie is |margin| <= 1e-6 and earns half credit.
+M is role correctness only on role-only pairs. No verified-pair probe opens TEST.
+
+The main-only campaign pins source/config/runtime before the first seed and
+refuses changes across seeds or resume. This evaluation follows QA6 TEST and
+seed-0 VAL exposure; reporting must disclose that additional TEST evaluation.

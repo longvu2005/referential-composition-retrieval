@@ -141,6 +141,7 @@ def pipeline_lock(cfg, *, write=False):
         "identity",
         "pretrained",
         "scene-basis",
+        "role-reader",
         "normalization",
     ):
         fitted = phase_path(cfg, phase)
@@ -248,7 +249,7 @@ def test_gate_record() -> dict:
         raise PermissionError(
             "TEST is reserved for the final locked evaluation; run "
             "ALLOW_TEST=1 bash scripts/whoweave.bash test "
-            "after locking every seed and registered method"
+            "after verifying the required seed or complete matrix lock"
         )
     return {"allow_test": True, "driver": "scripts/whoweave.bash", "stage": stage}
 
@@ -278,7 +279,7 @@ def require_training(cfg=None):
 
 
 def require_test_access(cfg, *, labels=False):
-    """Verify the complete seed × method matrix before any TEST input/label IO."""
+    """Verify the seed or complete matrix manifest before any TEST input/label IO."""
     test_gate_record()
     from rcr.common.official import verify_official_manifest
 
@@ -296,7 +297,16 @@ def require_test_access(cfg, *, labels=False):
         json.dumps(locked_runtime_config(cfg), sort_keys=True),
     )
     if labels or scope is None or key not in scope:
-        record = verify_official_manifest(cfg)
+        from rcr.common.campaign import main_manifest_path, verify_seed
+
+        if (
+            cfg["pipeline"]["seed"] is not None
+            and cfg["ablation"] is None
+            and main_manifest_path(cfg).exists()
+        ):
+            record = verify_seed(cfg)
+        else:
+            record = verify_official_manifest(cfg)
         if scope is not None:
             scope[key] = record
         return record

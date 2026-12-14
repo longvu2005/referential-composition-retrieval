@@ -146,7 +146,7 @@ def fit_scene_basis(
     vectors = F.normalize(vectors.float(), dim=-1)
     index = lookup["sample_to_encoding_row"]
     texts = torch.tensor([index.get(s, -1) for s in train["sample_ids"]])
-    # Match the O-S TRAIN Gram accumulation, including row multiplicity.
+    # Fixed row multiplicity keeps the TRAIN Gram accumulation reproducible.
     text = vectors[texts[texts >= 0]].repeat_interleave(3, dim=0)
     text = text[text.norm(dim=-1) > 0.5]
     if not len(text):

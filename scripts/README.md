@@ -36,6 +36,8 @@ Complete the manual annotation stage between preparation steps. See the
 ## WhoWeave
 
 ```bash
+ALLOW_TEST=1 bash scripts/whoweave.bash seed 0
+bash scripts/whoweave.bash seeds-report
 bash scripts/whoweave.bash train
 bash scripts/whoweave.bash val
 bash scripts/whoweave.bash ablation without-apsi
@@ -45,9 +47,12 @@ bash scripts/whoweave.bash lock
 ALLOW_TEST=1 bash scripts/whoweave.bash test
 ```
 
+`seed <0|7|21>` completes one main-only train → VAL → seed lock → gated TEST
+chain. `seeds-report` aggregates the three main seeds without requiring ablations.
+Source/config/runtime are pinned across seeds and resumes.
 The driver separates TRAIN/VAL ablations, locking and final TEST. `train` prepares shared frozen caches, then
 completes each independent pipeline in `pipeline.seeds: [0,7,21]`. Grounding,
-coarse, scene basis and reranker all use the same seed and separate directories
+coarse, scene basis, Subject reader and reranker all use the same seed and separate directories
 under `runs/official/whoweave-shared-anonymized-v1/seed-<s>/`. `val` evaluates selected models. Gated `test`
 verifies the all-seed/all-method manifest, extracts public TEST features,
 predicts membership, builds label-free evidence and evaluates all locked methods. All 15 reranker arms use the same
@@ -78,6 +83,7 @@ full selection tables and paired per-seed ablation deltas.
 | `predict-grounding` | Public TEST predictions from the locked selected model; no fitting |
 | `fit-evidence` | Export selected parameters, build the TRAIN candidate bank, encode shared sentences and fit the TRAIN scene basis |
 | `build-evidence` | Build frozen caption/count banks, shared sentences and APSI scene tokens. `--part`, `--split` and `--compare-with` control the build |
+| `train-role-reader` | Five identity/album-disjoint TRAIN readers select one E, refit full TRAIN and freeze Subject views |
 | `train-reranker` | Fit or verify TRAIN normalization, then train direct rho using `rerank.model` and `rerank.train` |
 | `evaluate-reranker` | Evaluate stage 2 using `rerank.evaluate`; `--split` overrides its split |
 

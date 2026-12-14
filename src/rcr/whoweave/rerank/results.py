@@ -244,7 +244,7 @@ def _load_group(directory: Path) -> tuple[list[dict], list[dict]]:
                 f"{path}: unsupported evaluation format; rebuild with the current code"
             )
         if manifest.get("scorer_schema", {}).get("architecture") != SCORER_ARCHITECTURE:
-            raise ValueError(f"{path}: expected shared-sentence direct scorer")
+            raise ValueError(f"{path}: expected Subject-conditioned direct scorer")
         if manifest["scorer_schema"].get("bank") != bank_schema() or (
             "resolved_config" in manifest
             and manifest["scorer_schema"] != scorer_schema(manifest["resolved_config"])
@@ -457,14 +457,19 @@ def _same_pipeline(main, other, *, same_split):
 
 
 def aggregate_results(
-    root: Path, *, tracking_cfg=None, output_root=None, splits=("val", "test")
+    root: Path,
+    *,
+    tracking_cfg=None,
+    output_root=None,
+    splits=("val", "test"),
+    main_only=False,
 ) -> dict:
     """Rebuild summary tables from complete immutable cohorts, refusing mixtures."""
     groups = [("WhoWeave", root)]
     groups.extend(
         (name, root / "ablations" / name)
         for name in TRAINED_METHODS
-        if (root / "ablations" / name).is_dir()
+        if not main_only and (root / "ablations" / name).is_dir()
     )
     loaded = {}
     for name, path in groups:

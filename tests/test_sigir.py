@@ -22,7 +22,7 @@ def test_post_apsi_permutation(arm):
     cfg["ablation"] = arm
     model = build_reranker(cfg)
     with torch.no_grad():
-        model.residual_fusion.output_layer.weight.normal_()
+        model.fusion.output_layer.weight.normal_()
     run = case.run_data
     scores = score_shortlist(case.ev, model, case.stats, run, 2)
     assert scores.std() > 0
@@ -102,7 +102,7 @@ def test_baseline_inputs_and_fitting():
     stats = fit_normalization_moments(case.ev, [run], pick, cfg)
     assert set(stats) == {"initial_z_id", "image_features"}
     model = build_reranker(cfg)
-    net = model.residual_fusion
+    net = model.fusion
     with torch.no_grad():
         net.output_layer.weight.fill_(0.1)
     inp = torch.cat((run["initial_z_id"][..., None], run["image_features"]), -1)
@@ -154,6 +154,13 @@ def test_queue_is_closed_and_ordered():
     assert list(steps)[:3] == ["text", "train-grounding-0", "train-coarse-0"]
     assert list(steps)[-4:] == ["report-val", "lock", "test", "report-test"]
     assert sum("train-reranker" in command for command in steps.values()) == 27
+    for seed in (0, 7, 21):
+        names = list(steps)
+        assert (
+            names.index(f"build-evidence-{seed}")
+            < names.index(f"train-role-reader-{seed}")
+            < names.index(f"fit-main-{seed}")
+        )
     for arm in ARMS:
         commands = [c for c in steps.values() if arm in c]
         assert len(commands) == 3 and all("train-grounding" in c for c in commands)

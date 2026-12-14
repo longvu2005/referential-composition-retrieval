@@ -12,7 +12,8 @@ supervision or evaluation metadata.
 
 ```text
 BPJDet-S / SigLIP 2 → reference set grounding → M → S_init full-gallery order
-→ frozen Top-K banks / shared sentences / scene tokens → direct APSI scoring on Top-K
+→ frozen Top-K banks / shared sentences / scene tokens
+→ separately fitted Subject reader → direct APSI scoring on Top-K
 → complete-gallery evaluation (coarse tail retained)
 ```
 
@@ -30,18 +31,19 @@ one component; the driver only sequences stages.
 | TRAIN contrastive identity projections | [coarse/identity.py](../src/rcr/whoweave/coarse/identity.py):`train_identity_projections` |
 | ReferenceSetGrounder logits s, count prior and exclusive background | [grounding/model.py](../src/rcr/whoweave/grounding/model.py):`ReferenceSetGrounder.forward`, `.logits` |
 | Membership objective and exact maximum a posteriori (MAP) member sets M | [grounding/model.py](../src/rcr/whoweave/grounding/model.py):`membership_loss`, `decode_member_sets` |
-| Album out-of-fold (OOF) TRAIN / full-TRAIN public VAL/TEST predictions | [grounding/train.py](../src/rcr/whoweave/grounding/train.py):`train_grounding` |
+| Identity-and-album out-of-fold (OOF) TRAIN / full-TRAIN public VAL/TEST predictions | [grounding/train.py](../src/rcr/whoweave/grounding/train.py):`train_grounding` |
 | Single M reader, validation, immutable SHA and binary M [S,Jref] | [coarse/membership.py](../src/rcr/whoweave/coarse/membership.py):`ReferenceMembershipPredictions`, `load_reference_membership` |
 | Subject weights, raw identity, population z-scores | [coarse/scores.py](../src/rcr/whoweave/coarse/scores.py):`subject_weights`, `gallery_identity_score`, `gallery_population_zscore` |
 | Full-gallery ranking, stable Top-K and retained tail | [coarse/ranking.py](../src/rcr/whoweave/coarse/ranking.py):`retrieve_rankings` |
 | VAL checkpoint selection and TEST binding | [coarse/selection.py](../src/rcr/whoweave/coarse/selection.py):`validate_candidate`, `ensure_selection`; [coarse/retrieve.py](../src/rcr/whoweave/coarse/retrieve.py):`check_validation_selection` |
 | Frozen banks: caption, log count, all members and labels | [evidence/candidate_bank.py](../src/rcr/whoweave/evidence/candidate_bank.py):`build_candidate_banks`, `pack_candidate_bank`, `candidate_labels` |
+| Frozen Subject views and reader fit | [reader/model.py](../src/rcr/whoweave/reader/model.py):`RoleReader`, `SubjectConditionReader`; [reader/fit.py](../src/rcr/whoweave/reader/fit.py):`train_role_reader` |
 | Shared sentence | [evidence/condition_sentences.py](../src/rcr/whoweave/evidence/condition_sentences.py) `SentenceEncoder`, `build_condition_sentences` |
 | Vision pooling-head scene tokens, TRAIN basis, z_t and geometry | [evidence/scene_tokens.py](../src/rcr/whoweave/evidence/scene_tokens.py):`scene_token_vectors`, `fit_scene_basis`, `detection_patch_boxes`, `build_scene_token_cache` |
 | Packed person tables and 33 relative-position buckets | [rerank/evidence.py](../src/rcr/whoweave/rerank/evidence.py):`RerankerEvidence`, `SceneTokenCache` |
 | Bound identity/body/head condition evidence | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`IdentityBoundPairReader.identity`, `.conditions`, `IdentityBoundReranker.features` |
 | APSI token logits, scene attention and crop/scene share | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`AdaptivePersonSceneInteraction.selection`, `.context`, `.mix` |
-| phi, person pooling z, direct rho over person and image evidence | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`IdentityBoundReranker.make_person_encoder`, `PersonEvidencePooling.forward`, `ResidualFusion.forward`, `IdentityBoundReranker.forward` |
+| phi, person pooling z, direct rho over person and image evidence | [rerank/model.py](../src/rcr/whoweave/rerank/model.py):`IdentityBoundReranker.make_person_encoder`, `PersonEvidencePooling.forward`, `DirectFusion.forward`, `IdentityBoundReranker.forward` |
 | TRAIN normalization moments and listwise objective | [rerank/train.py](../src/rcr/whoweave/rerank/train.py):`fit_normalization_moments`, `fit_reranker`; [rerank/metrics.py](../src/rcr/whoweave/rerank/metrics.py):`listwise_loss` |
 | Complete-gallery metrics, reassigned and membership-swap probes | [rerank/evaluate.py](../src/rcr/whoweave/rerank/evaluate.py):`score_shortlist`, `evaluate_reranker`; [rerank/metrics.py](../src/rcr/whoweave/rerank/metrics.py):`per_query_gallery_metrics` |
 | Fit-seed Mean ± sample Std and paired album-bootstrap confidence interval (CI) | [rerank/results.py](../src/rcr/whoweave/rerank/results.py):`seed_statistics`, `paired_delta`, `aggregate_results` |
@@ -49,7 +51,7 @@ one component; the driver only sequences stages.
 | One module replacement per ablation | [ablation/__init__.py](../src/rcr/whoweave/ablation/__init__.py):`ABLATION_REGISTRY`, `build_reranker`, `load_reranker_evidence` |
 
 Architecture constants such as geometry bins, projection dimensions
-and the historical discarded APSI RNG draw remain part of the locked method.
+and the reserved APSI initialization draw are fixed.
 They are defined in `coarse/contracts.py`, `grounding/model.py` and
 `rerank/model.py`; they are not fallback values for configuration keys.
 
@@ -92,15 +94,14 @@ The code never infers cardinality from a case, labels, identities or detections.
 
 A nonempty body with no mentions passes through unchanged after normalization.
 An empty body yields `a photo of` and no condition row. Caption and condition
-use separate readouts and caches. Every reference member still receives the
-same condition vector. The model has no explicit assignment of identities to
-clauses or directed roles.
+use separate readouts and caches. The shared sentence remains the global/image condition. The Subject reader
+provides separate per-Subject condition vectors to person crops and APSI.
 
 ## Frozen reference membership
 
 Coarse and stage 2 read one frozen `ReferenceSetGrounder` prediction, the
 `grounding.predictions_path` table written by `train-grounding` (see Learned reference set grounding
-below). TRAIN rows are album-fold out-of-fold predictions; VAL/TEST rows come
+below). TRAIN rows are identity-and-album-disjoint out-of-fold predictions; VAL/TEST rows come
 from the model fitted on all of TRAIN. The decoded member sets become a binary
 Subject × reference-detection membership matrix; nothing is refitted or
 re-decoded. GROUP Subjects can have several reference members.
@@ -128,13 +129,12 @@ the reference image is excluded and gallery order resolves ties.
 
 The stable prefix of `S_init` gives the candidate IDs and bank order. K comes
 from `coarse.scoring.shortlist_size` (default 500). The bank preserves each
-caption z-score from the full non-self gallery, with the same FP16 storage
-round-trip as the fixed-upstream experiment. The second column is FP32
+caption z-score from the full non-self gallery, with an FP16 storage
+round-trip. The second column is FP32
 `log1p(n)`, where n counts valid person detections from gallery offsets.
 An empty image contributes zero to this column regardless of batch padding.
 
-Reference–candidate Hungarian assignment has been removed. Detection-to-GT
-supervision and grounder decoding retain their assignment solvers.
+Detection-to-GT supervision and grounder decoding use assignment solvers.
 Pairwise identity similarity still contributes to person evidence. Sorting
 the direct scores preserves initial ties and appends the original tail.
 
@@ -146,7 +146,7 @@ the direct scores preserves initial ties and appends the original tail.
   view. The fit records the actual counts. Gradient accumulation is 1; both view losses are averaged in one update.
   One nominal sampling epoch is `ceil(max(N_body,N_head)/32)=44` independent
   batches. It is a sampling epoch, not guaranteed identity coverage: identities
-  may recur across batches. This preserves the former per-update distribution.
+  may recur across batches.
   Round `450/44=10.22727` to the nearest whole epoch: **10 epochs = 440 updates**
   (2.22% fewer than 450). The dataset/cache SHA bindings refuse changed fitting inputs; observed pool counts are fitting reports, not YAML statistics.
 - **Membership**: seed s's OOF TRAIN membership only; its SHA binds the checkpoint.
@@ -154,8 +154,7 @@ the direct scores preserves initial ties and appends the original tail.
   Maximize unrounded CandidateRecall@K (fraction of Full positives in the
   initial shortlist), breaking ties by earliest epoch. Full and Macro mAP of
   the initial order are diagnostics only. All sampling epochs complete.
-  Earlier selections used a different tie-break. They require fresh VAL
-  selection records before reuse under the new contract.
+
 
 ## Learned reference set grounding
 
@@ -209,15 +208,51 @@ all public queries still receive predictions. Selection logs include eligible
 and total query counts. For gold sets {0,1}, {2} and predictions {0}, {1,2}, both
 Subject F1s are 2/3, giving mean F1=2/3.
 
-A query family means a connected component of albums linked by a TRAIN query's
-reference, target, or Full-positive images. Stable component representatives and
-sorted round-robin assignment make the five-fold partition independent of the
-pipeline seed. Explicit checks refuse shared image IDs or query-family
-components across folds. Fold assignments and their SHA are saved.
+The shared `common/crossfit.py:crossfit_folds` joins each query's Subject identities
+and reference/all-positive albums into connected components. Components are sorted
+by decreasing query count, with a canonical tie key, then greedily assigned to the
+least-loaded of five folds. Assignment is seed-independent. Assertions require
+identity, album and image disjointness; fold assignments and their digest are saved.
+
 
 The immutable TRAIN/VAL membership file is never extended in place. A separate
 TEST membership file records its parent SHA, selected grounder SHA, and seed.
 Coarse and reranker continue to bind the original membership SHA.
+
+## Subject condition reader
+
+`train-role-reader` follows `build-evidence`. A frozen SigLIP2 pass over the same
+anonymized condition text gives token states h. Character offsets of replaced
+Subject mentions, in public Subject list order, give mention means m_k.
+A shared rank-32 P/R and 13 signed logarithmic distance buckets compute
+`a_k(l) = <P h_l, R m_k>/sqrt(32) + b[distance(l,k)]`, with R and b zero at
+initialization. `w_1 = 2 sigmoid(a_1-a_2)`, `w_2 = 2 sigmoid(a_2-a_1)`.
+The frozen eager text tower re-encodes the whole sentence with log w_k added to
+keys in every attention layer. Prefix, EOS and pad weights stay one. Per-layer
+checkpointing preserves gradients to P/R/b while tower weights remain frozen.
+Last-position final LN, pretrained head and the main FP16/L2 cache policy give r_k.
+
+The condition views are `v_1 = s + (r_1-r_2)/2` and
+`v_2 = s - (r_1-r_2)/2`, without renormalization or extra parameters.
+A single Subject or missing mention keeps cached s exactly. Subject permutation
+swaps the views. The sentence's natural-language context is retained; there is no
+model clause parser or identity lookup at inference.
+
+Strict verified TRAIN pairs teach the reader: one identity per Subject, exactly
+one matching target detection per identity. Targets are L2(body + valid head),
+or body when head is missing. The loss is
+`softplus(-logit_scale * <r_1-r_2, f_1-f_2>)`. Adam uses batch 32, lr 1e-3 and
+weight decay 1e-4. The five shared cross-fit folds each complete 30 epochs.
+One E minimizes pair-weighted held-out TRAIN role loss, earliest on ties. The
+same epoch-E weights supply OOF TRAIN views. One full-TRAIN reader fits E epochs
+and serves public VAL/TEST text; neither VAL nor TEST identities enter this fit.
+The registered TRAIN data retain 778 strict pairs (359 DUAL, 419 RELATIONAL);
+81 excluded reader pairs remain in reranker training and all evaluation.
+
+The reader has 49,165 fitted parameters and is frozen before the 46,741-parameter
+main reranker. The two model stages have separate optimizers. Normalization uses
+OOF TRAIN views. Global/image features retain s. The same interface serves all
+registered reranker component ablations.
 
 ## Direct reranking with APSI
 
@@ -228,11 +263,11 @@ reference member and candidate person, `phi` reads standardized identity
 similarity and body/head condition evidence from that same person. Condition
 evidence adds a rank-r bilinear reader to the frozen cosine.
 
-For every member use the same `v = E_cond(T_cond)`. Prefix the canonical body
-with `a photo where`. Truncate to 63 tokens, append the pinned EOS, and right-pad with zeros
-to 64. Run unmasked frozen text attention, final layer normalization and the
-head at the last padded position. L2-normalize before storing one FP16 row of
-width 768. The caption prompt and pooled retrieval cache are independent.
+Each member reads its Subject's frozen v_k through the same view table used by
+APSI. The cached shared sentence s uses the anonymized `a photo where` body,
+63 content tokens, EOS and zero padding to 64; it is independent of the
+caption pooling cache. Reader training and changed-text evaluation use the
+same public normalization, tokenization and character-offset mention spans.
 For each body or head crop u at detection j the reader computes
 
 ```text
@@ -256,7 +291,7 @@ share = sigmoid(b0 + w0 · v - kappa (logsumexp_t - log P))
 body = share * crop_body + (1 - share) * context
 ```
 
-Here `v` is the shared condition sentence, `u_t` a scene token and `z_t = P^T u_t`
+Here `v` is the member Subject's frozen condition vector, `u_t` a scene token and `z_t = P^T u_t`
 its cached projection. The position logits anchor token selection to the
 candidate person's box. `log P` in the gate denotes the log token count.
 Head evidence remains a crop read. For each reference member, person pooling
@@ -272,7 +307,7 @@ S_final = rho([z_person; normalize_TRAIN(d)])
 The pair encoder is a shared 3 → 16 → 8 GELU MLP on TRAIN-standardized
 `[a_ij, mixed_body_j, head_j]`. The direct scorer is 18 → 32 → 32 → 1.
 There is no additive retrieval term. The first linear layer receives 18 inputs. Its initialization preserves the
-random draws of the two-input arm and subsequent reader. A fresh zero output
+fixed random draw stride and subsequent crop reader. A fresh zero output
 leaves the stable initial ordering intact. Training uses TRAIN lists and a
 Full Positive listwise loss. Pair normalization moments use frozen crop cosines, excluding
 the APSI mixture, over every valid pair in the full TRAIN bank. Centered streaming
@@ -291,12 +326,12 @@ swap diagnostics. Complete-gallery AP retains the coarse tail; K=500 limits
 reranking only. TRAIN bank galleries are partitioned, so official TRAIN
 complete-gallery evaluation refuses.
 
-Each seed is evaluated against its own grounding, coarse and scene basis.
+Each seed is evaluated against its own grounding, coarse, scene basis and Subject reader.
 There is no prediction, gradient, or metric averaging between upstream models.
 Report individual pipeline seeds and Mean ± sample Std (ddof=1, n=3).
 
-All neural optimizers have constant learning rates: grounding AdamW, coarse
-AdamW, and reranker Adam. None had an LR scheduler or warmup, and none is added.
+All neural optimizers have constant learning rates: Subject reader Adam, grounding AdamW, coarse
+AdamW, and reranker Adam. There is no LR scheduler or warmup.
 The scene basis uses a TRAIN-only seeded sample and FP64 eigendecomposition.
 
 Stage-2 model, training and evaluation settings live in `rerank.model`,
@@ -305,17 +340,17 @@ One top-level `ablation` selects a module replacement under
 `src/rcr/whoweave/ablation/`; `null` selects the main model. See the
 [ablation list](../src/rcr/whoweave/ablation/README.md).
 
-## Fitted phase boundary and provenance (config audit, 2026-12-12)
+## Fitted phases and provenance
 
 The scientific YAML is schema `whoweave-config-5`. Its complete leaf inventory,
-including removed fields and unresolved provenance, is in
+is in
 [whoweave_config_inventory.md](whoweave_config_inventory.md). Seeds, shared text
 length, scene basis rank and shortlist width have one declaration. Internal
 resolved views and seed paths are generated by `common.config` and `seed_config`.
 No learned weights, basis, moments or pretrained temperature
 are configuration inputs.
 
-After the existing full grounding and selected coarse fits, `fit-evidence`
+After the full grounding and selected coarse fits, `fit-evidence`
 publishes `fitted/{grounding,identity,pretrained,scene-basis}.pt`
 under this seed's root. Grounding's own model checkpoint and immutable OOF/VAL
 membership remain the authoritative grounding outputs. Identity exports contain the selected coarse snapshot's body/head projections only.
@@ -329,11 +364,16 @@ fingerprint. Artifact readers recursively check upstream SHAs and provenance.
 `fit-evidence` constructs a TRAIN bank, encodes TRAIN sentences,
 and fits the TRAIN scene basis. `build-evidence` only encodes/projects requested
 splits through fitted artifacts. It refuses an empty or incompatible fitted
-chain; a VAL-only build no longer silently constructs TRAIN fitted data.
+chain; a VAL-only build requires fitted TRAIN artifacts.
 Scene fitting samples exactly the existing FP16 native patch/crop/sentence inputs,
 with the existing seeded sampling and FP64 Gram/eigensolver operations. Native
 TRAIN patches are extracted for fitting and again during inference cache
 construction; temporary memmaps are serial, not concurrent.
+
+`train-role-reader` fits five TRAIN folds, selects E by pair-weighted held-out
+role loss, refits full TRAIN and publishes `fitted/role-reader.pt`. Its compiled
+TRAIN/VAL public views, epoch weights, TRAIN fold digest and input closure are
+locked with the seed. TEST public views are encoded after lock verification.
 
 `train-reranker` fits `rerank/<variant>/normalization.pt` on TRAIN before its
 neural optimization. Its moments and post-probe RNG state are frozen and reused
@@ -341,7 +381,7 @@ on resume. Inference reads that artifact and verifies the checkpoint's recorded
 normalization SHA. VAL/TEST have no path to fit basis or
 moments. Trained ablations retain their existing TRAIN neural fit and, where
 needed by the replacement, TRAIN normalization; all upstream phases stay frozen.
-This interpretation preserves the requested trained-ablation smoke/protocol.
+
 
 ### Joint basis and initialization
 
@@ -354,17 +394,16 @@ TRAIN mapping and vector contents by digest so extending VAL leaves U valid.
 
 Training is staged. The order of construction is phi, APSI, rho, reader.
 `appearance_rank` sets the width of a reserved random draw before rho. Main
-has no appearance affinity. The first layer samples initial weights with the
-screening draw stride and scale, retaining caption and count positions. Only
+has no appearance affinity. The first layer samples initial weights with a fixed
+draw stride and scale, retaining caption and count positions. Only
 18 input weights per hidden unit are learned. Both training and inference use
-the reference strided two-slot attention calculation on identical sentences.
+the same strided two-slot attention calculation.
 
-### Limits of the representation
+### Scope of the representation
 
 Identity and condition must be read on the same detection before soft pooling.
 No target assignment or hard conjunction enforces distinct people. Swapping
-two singleton memberships with the identity set and condition fixed cannot
-express a different directed role in this model. The evaluator and task labels
+two memberships associates identity evidence with the other Subject's condition view. The evaluator and task labels
 are unchanged. Reassignment sensitivity alone cannot verify role correctness.
 
 Grounder count targets count aligned detections in bins 1..5,6+, not all GT IDs.
@@ -381,16 +420,15 @@ counts, positive density and skipped lists; VAL/TEST use complete split gallerie
 Joint basis uses TRAIN candidate patches, crop rows, and all available TRAIN text
 sentences; exact query IDs, image IDs, source counts and Gram traces are saved. The
 `max_crop_images` prefix and other basis sampling caps remain inherited policies
-and flagged risks; this pass does not silently change them. See the
-[migration/provenance table](whoweave_protocol_v2.md) and
+and reported fitting policies. See the
+[protocol](benchmark_protocol.md) and
 [component inventory](whoweave_component_inventory.md).
 
 
 ## Paired mechanism controls
 
-See [controls](whoweave_bc_controls.md) for the current registry, instrumentation
-and the historical scope of the original plan. Historical fixed-upstream VAL
-results do not measure a newly selected coarse pipeline.
+See [controls](whoweave_controls.md) for the current registry, instrumentation
+and their scopes. Paired comparisons require the same selected upstream chain.
 
 ## Statistical reporting and conditional component probes
 

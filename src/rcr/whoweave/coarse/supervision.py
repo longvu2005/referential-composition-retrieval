@@ -192,7 +192,8 @@ def align_identities(
 class TrainIdentityLabels:
     """Canonical TRAIN head identities per detection slot, cached by input digest."""
 
-    def __init__(self, data, detections, *, settings, cache_file=None):
+    def __init__(self, data, detections, *, settings, cache_file=None, read_only=False):
+        self.read_only = read_only
         self.detections = detections
         self.settings = supervision_settings(settings)
         self.allowed = set(split_image_ids(data, "train"))
@@ -228,6 +229,8 @@ class TrainIdentityLabels:
         if image not in self.allowed:
             raise ValueError("identity supervision is restricted to TRAIN images")
         if image not in self._labels:
+            if self.read_only:
+                raise ValueError("read-only TRAIN supervision cache is incomplete")
             self._labels[image] = align_identities(
                 self.detections.load_geometry(image_index),
                 self.heads[image],
@@ -237,7 +240,11 @@ class TrainIdentityLabels:
 
     def save(self) -> None:
         """Atomically serialize a frozen artifact."""
-        if self.cache_file is None or len(self._labels) == self._saved:
+        if (
+            self.read_only
+            or self.cache_file is None
+            or len(self._labels) == self._saved
+        ):
             return
         atomic_write_text(
             self.cache_file,
@@ -279,13 +286,18 @@ def prepare_train_supervision(cfg: dict) -> Path:
     detections.check_config(cfg["detector"])
     detections.validate_gallery(data.gallery_ids)
     labels = TrainIdentityLabels(
-        data, detections, settings=cfg["supervision"], cache_file=cache_file
+        data,
+        detections,
+        settings=cfg["supervision"],
+        cache_file=cache_file,
+        read_only=cfg["runtime"]["shared_features_read_only"],
     )
     for image in split_image_ids(data, "train"):
         labels(detections.by_id[image])
     labels.save()
     from rcr.common.provenance import artifact_provenance, record_artifact
 
-    record_artifact(cache_file, artifact_provenance(cfg, "cpu", seeds={}))
+    if not cfg["runtime"]["shared_features_read_only"]:
+        record_artifact(cache_file, artifact_provenance(cfg, "cpu", seeds={}))
     print(f"Saved TRAIN identity alignment: {cache_file}", flush=True)
     return Path(cache_file)

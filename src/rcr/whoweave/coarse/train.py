@@ -155,6 +155,7 @@ def _train(cfg, output, resume):
         cache.detections,
         settings=cfg["supervision"],
         cache_file=cfg["supervision"]["cache_path"],
+        read_only=cfg["runtime"]["shared_features_read_only"],
     )
     signature = {
         "source": source_digest(),

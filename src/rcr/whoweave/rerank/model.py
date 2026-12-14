@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -14,13 +15,11 @@ from torch.nn import Module
 
 from rcr.whoweave import IMAGE_FEATURE_NAMES
 from rcr.whoweave.rerank.evidence import (
-    gather_condition_sentences,
     validate_condition_sentence_rows,
 )
 
 if TYPE_CHECKING:
-    from rcr.whoweave import IMAGE_FEATURE_NAMES
-from rcr.whoweave.rerank.evidence import RerankerEvidence
+    from rcr.whoweave.rerank.evidence import RerankerEvidence
 
 
 def reassign_condition_rows(
@@ -184,23 +183,8 @@ class CropConditionContext(nn.Module):
         return ()
 
     def diagnostics(self) -> dict[str, float]:
-        """Scalar APSI parameters for experiment logging."""
+        """Scalar APSI parameters for training diagnostics."""
         return {}
-
-
-def sentence_slots(sentences, rows):
-    """Preserve the two-slot APSI training arithmetic without storing duplicate text."""
-    sentence = gather_condition_sentences(sentences, rows).float()
-    batch, width = sentence.shape
-    # The O-S attention projections used a strided [B,2,D] slice. Flattening
-    # contiguous slots dispatches a different GEMM and changes FP16 ranks.
-    slots = torch.empty_strided(
-        (batch, 2, width),
-        (3 * width, width, 1),
-        dtype=sentence.dtype,
-        device=sentence.device,
-    )
-    return slots.copy_(sentence[:, None, :])
 
 
 class AdaptivePersonSceneInteraction(CropConditionContext):
@@ -226,14 +210,16 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
             self.position_bias[1:] = -float(cfg["initial_position_decay"]) * (ring + 1)
 
     def _init_selection(self, cfg):
-        # Preserve the validated main-model RNG stream, including this draw.
-        # No appearance branch in main. Advancing the RNG here pairs rho and
-        # the reader with the published initialization used for screening.
+        # This reserved draw fixes the subsequent rho and crop-reader RNG stream.
         torch.randn(cfg["basis_rank"], cfg["appearance_rank"])
 
     def candidate_images(self, run: dict, pick: Tensor) -> Tensor:
         """Candidate gallery indices [B, K] for the selected queries."""
         return run["candidate_image_indices"][pick]
+
+    def condition_views(self, ev, text):
+        """Subject condition vectors shared with the crop reader."""
+        return ev.subject_views
 
     def selection(
         self,
@@ -269,7 +255,7 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
         """APSI scene values, log-partitions [N, 2] and coverage [N]."""
         cache, T = ev.scene_tokens, ev.scene_logit_scale
         B, m = len(pick), run["candidate_image_indices"].shape[1]
-        views = sentence_slots(ev.condition_sentences, text)
+        views = self.condition_views(ev, text)
         vt = views @ cache.basis
         gamma = F.softplus(views @ self.text_scale_weight + self.text_scale_bias)
         value = pair.scene_value(vt, views, cache.basis)
@@ -321,7 +307,7 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
     ) -> list[Tensor]:
         """Mix crop/scene evidence for the same candidate person [N, R]."""
         k = sub.clamp(0, 1)
-        views2 = sentence_slots(ev.condition_sentences, text)
+        views2 = self.condition_views(ev, text)
         l_self = (views2 @ self.crop_gate_weight + self.crop_gate_bias)[owner]
         share = torch.sigmoid(
             l_self
@@ -358,7 +344,7 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
         return self.mix(cos, ctx, lse, covered, ev, text, owner, sub)
 
     def diagnostics(self) -> dict[str, float]:
-        """Scalar APSI parameters for experiment logging."""
+        """Scalar APSI parameters for training diagnostics."""
         return {
             "apsi/kappa": float(self.partition_gate_weight),
             "apsi/text_scale": float(F.softplus(self.text_scale_bias)),
@@ -394,9 +380,8 @@ class PersonEvidencePooling(nn.Module):
 def rho_input_layer(person_dim: int, hidden: int, extra: int) -> nn.Linear:
     """Initialize exactly the retained parameters and preserve the CPU RNG stream.
 
-    The fixed-upstream experiment drew three additional uniforms per hidden
-    unit. Preserve that draw order and scale, including the subsequent reader.
-    Only the actual input layer is constructed. No checkpoint is transformed.
+    Draw three reserved uniforms per hidden unit to fix initialization order
+    and scale for the fusion network and subsequent crop reader.
     """
     width = person_dim + len(IMAGE_FEATURE_NAMES) + extra
     with torch.random.fork_rng(devices=[]):
@@ -414,14 +399,14 @@ def rho_input_layer(person_dim: int, hidden: int, extra: int) -> nn.Linear:
     return layer
 
 
-class ResidualFusion(nn.Module):
-    """Direct rho with a zero-initialized output. Parameter paths are stable."""
+class DirectFusion(nn.Module):
+    """Direct rho with a zero-initialized output."""
 
     extra_inputs = 0
 
     def __init__(self, cfg):
         super().__init__()
-        hidden = cfg["residual_hidden_dim"]
+        hidden = cfg["fusion_hidden_dim"]
         self.hidden_layers = nn.Sequential(
             rho_input_layer(2 * cfg["person_evidence_dim"], hidden, self.extra_inputs),
             nn.GELU(),
@@ -461,7 +446,7 @@ class IdentityBoundReranker(nn.Module):
         # Creation order is part of seed reproducibility: phi, APSI, rho/out, reader.
         self.person_encoder = self.make_person_encoder(cfg)
         self.scene_interaction = self.make_scene_interaction(cfg)
-        self.residual_fusion = self.make_fusion(cfg)
+        self.fusion = self.make_fusion(cfg)
         self.pair_reader = self.make_pair_reader(cfg)
         self.person_pooling = self.make_person_pooling(cfg)
 
@@ -480,7 +465,7 @@ class IdentityBoundReranker(nn.Module):
 
     def make_fusion(self, cfg: dict) -> Module:
         """Construct the direct fusion network rho."""
-        return ResidualFusion(cfg)
+        return DirectFusion(cfg)
 
     def make_pair_reader(self, cfg: dict) -> Module:
         """Construct the identity and condition evidence reader."""
@@ -489,6 +474,10 @@ class IdentityBoundReranker(nn.Module):
     def make_person_pooling(self, cfg: dict) -> Module:
         """Construct the candidate-person pooling component."""
         return PersonEvidencePooling()
+
+    def condition_views(self, ev, text, flat_b, sub):
+        """Read the condition of each predicted reference member's Subject."""
+        return ev.subject_views[flat_b, sub]
 
     def make_normalization_context(self, cfg: dict) -> Module:
         """Construct the frozen context for TRAIN moment estimation."""
@@ -543,6 +532,9 @@ class IdentityBoundReranker(nn.Module):
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Return pair evidence, person segments, member mask and person owners."""
         device = ev.device
+        evidence = copy.copy(ev)
+        evidence.subject_views = ev.condition_views.batch(run, pick)
+        ev = evidence
         self.scene_interaction.mean_crop_share = None
         self.scene_interaction._gate_pairs = None
         self.scene_interaction.last_gate_contributions = None
@@ -603,7 +595,7 @@ class IdentityBoundReranker(nn.Module):
         column[flat_b, flat_r] = torch.arange(len(flat_b), device=device)
         ref_rows = refs[flat_b, flat_r].long()
         sub = subject[flat_b, flat_r]
-        view = ev.condition_sentences[text[flat_b]]
+        view = self.condition_views(ev, text, flat_b, sub)
         sim = self.pair_reader.identity(ev, run, rows, ref_rows)
         cond_rows = self.pair_reader.condition_rows(rows, run, index, reassignment_seed)
         cos = self.pair_reader.conditions(ev, cond_rows, view)
@@ -649,7 +641,7 @@ class IdentityBoundReranker(nn.Module):
         x, local, member, owner = self.features(ev, run, pick, reassignment_seed)
         x = (x - stats["pair_features"][0]) / stats["pair_features"][1]
         z = self.pool_person_features(x, local, member, owner, B, m, run, pick)
-        return self.residual_fusion(z, ev, run, pick, stats)
+        return self.fusion(z, ev, run, pick, stats)
 
     def pool_person_features(self, x, local, member, owner, B, m, run, pick):
         """Shared phi and pooling; ablations replace only the specified reduction."""

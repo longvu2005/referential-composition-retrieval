@@ -122,4 +122,8 @@ def evidence_fingerprint(
                 "vectors": scene["global_features"][candidate_images],
             }
         )
+    from rcr.common.io import sha256_file
+    from rcr.whoweave.evidence.fitted import phase_path
+
+    fingerprint["role_reader"] = sha256_file(phase_path(cfg, "role-reader"))
     return fingerprint

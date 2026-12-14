@@ -417,7 +417,10 @@ def fit_normalization_phase(cfg, ev):
         cfg,
         "normalization",
         values,
-        [phase_path(cfg, p) for p in ("scene-basis", "identity", "pretrained")]
+        [
+            phase_path(cfg, p)
+            for p in ("scene-basis", "identity", "pretrained", "role-reader")
+        ]
         + [
             Path(cfg["evidence"]["candidate_bank_dir"])
             / f"candidate-bank-seed-{pipeline_seed(cfg)}-train.pt",

@@ -21,7 +21,7 @@ class ImageLevelFusion(SharedInitializationAblation):
         return CropConditionContext()
 
     def make_fusion(self, cfg):
-        h = cfg["residual_hidden_dim"]
+        h = cfg["fusion_hidden_dim"]
         net = nn.Module()
         net.hidden_layers = nn.Sequential(
             nn.Linear(3, h), nn.GELU(), nn.Linear(h, h), nn.GELU()
@@ -38,5 +38,5 @@ class ImageLevelFusion(SharedInitializationAblation):
         image = run["image_features"][pick]
         z = (identity[..., None] - stats["initial_z_id"][0]) / stats["initial_z_id"][1]
         d = (image - stats["image_features"][0]) / stats["image_features"][1]
-        net = self.residual_fusion
+        net = self.fusion
         return net.output_layer(net.hidden_layers(torch.cat((z, d), -1)))[..., 0]

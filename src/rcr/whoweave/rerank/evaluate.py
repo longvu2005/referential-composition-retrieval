@@ -71,7 +71,7 @@ def post_apsi_scores(ev, model, stats, run, pick, seed):
         x = torch.cat((x[..., :1], x[shifted, ..., 1:]), -1)
     x = (x - stats["pair_features"][0]) / stats["pair_features"][1]
     z = model.pool_person_features(x, local, member, owner, B, m, run, pick)
-    return model.residual_fusion(z, ev, run, pick, stats)
+    return model.fusion(z, ev, run, pick, stats)
 
 
 def prefix_metrics(run, scores, k):
@@ -147,9 +147,7 @@ def _load_model(path, cfg, ev):
             "with two image inputs); rebuild with the current code"
         )
     schema = scorer_schema(cfg)
-    weight = saved.get("model_state_dict", {}).get(
-        "residual_fusion.hidden_layers.0.weight"
-    )
+    weight = saved.get("model_state_dict", {}).get("fusion.hidden_layers.0.weight")
     if (
         saved.get("scorer_schema") != schema
         or not isinstance(weight, Tensor)
@@ -157,7 +155,8 @@ def _load_model(path, cfg, ev):
         or weight.shape[1] != schema["rho_input_dim"]
     ):
         raise ValueError(
-            f"{path}: expected direct rho with two image inputs and a shared sentence "
+            f"{path}: expected direct rho with two image inputs, shared sentence "
+            "and Subject views "
             "[z_caption, log1p(n)] under the current text policy; retrain reranker"
         )
     if saved.get("seed") != pipeline_seed(cfg):
@@ -389,6 +388,18 @@ def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> di
             "ablation": cfg["ablation"],
             "metrics": summarize(bound, cases),
         }
+        if split == "val" and cfg["ablation"] is None:
+            from rcr.whoweave.reader.pairs import pair_records, summarize_records
+
+            records, excluded = pair_records(cfg, ev, model, stats, runs[0])
+            seed_metrics["condition_swaps"] = {
+                "records": records,
+                "excluded": excluded,
+                "groups": summarize_records(records),
+            }
+            report.setdefault("condition_swaps", {})[str(seed)] = seed_metrics[
+                "condition_swaps"
+            ]
         seed_query = {
             **bound,
             **identity,

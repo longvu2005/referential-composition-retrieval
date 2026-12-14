@@ -38,7 +38,6 @@ ABLATION_REGISTRY = {
     "with-appearance-affinity": WithAppearanceAffinity,
 }
 
-LEGACY_ABLATIONS = tuple(ABLATION_REGISTRY)
 ABLATION_REGISTRY.update(
     {
         "subject-balanced-pooling": SubjectBalancedPooling,
@@ -83,7 +82,7 @@ def reranker_class(cfg: dict) -> type[Module]:
     model_keys = {
         "person_evidence_dim",
         "person_hidden_dim",
-        "residual_hidden_dim",
+        "fusion_hidden_dim",
         "condition_reader_rank",
         "apsi",
     }

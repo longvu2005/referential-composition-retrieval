@@ -19,16 +19,28 @@ from rcr.common.config import load_config
 from rcr.whoweave.ablation import (
     ABLATION_LABELS,
     ABLATION_REGISTRY,
-    LEGACY_ABLATIONS,
     build_reranker,
 )
 from rcr.whoweave.grounding.model import BINS, GEOMETRY, ReferenceSetGrounder
 
+GOLDEN_ABLATIONS = (
+    "without-apsi",
+    "image-sentence-context",
+    "without-bilinear-reader",
+    "without-max-pooling",
+    "without-image-features",
+    "reassigned-conditions",
+    "next-candidate-scene",
+    "separate-scene-channel",
+    "without-position-logits",
+    "with-appearance-affinity",
+)
+
 # Legacy state-key map, test only. Sequential indices and parameter order are fixed.
 RERANK_PATHS = {
     "phi": "person_encoder",
-    "fusion.rho": "residual_fusion.hidden_layers",
-    "fusion.out": "residual_fusion.output_layer",
+    "fusion.rho": "fusion.hidden_layers",
+    "fusion.out": "fusion.output_layer",
     "pair.text": "pair_reader.text_projection",
     "pair.crop": "pair_reader.crop_projections",
     "scene.a_E": "scene_interaction.position_bucket_factors",
@@ -144,11 +156,11 @@ class _OriginalReranker(nn.Module):
                 ):
                     parameter.requires_grad_(False)
         self.fusion = nn.Module()
-        residual = cfg["residual_hidden_dim"]
+        fusion_width = cfg["fusion_hidden_dim"]
         self.fusion.rho = nn.Sequential(
-            nn.Linear(2 * width + 5 + (name == "image-sentence-context"), residual),
+            nn.Linear(2 * width + 5 + (name == "image-sentence-context"), fusion_width),
             nn.GELU(),
-            nn.Linear(residual, residual),
+            nn.Linear(fusion_width, fusion_width),
             nn.GELU(),
         )
         # Historical initialization projected onto the two retained inputs.
@@ -157,7 +169,7 @@ class _OriginalReranker(nn.Module):
         cols = [*range(p), p + 1, p + 4, *range(p + 5, layer.in_features)]
         layer.weight = nn.Parameter(layer.weight.detach()[:, cols])
         layer.in_features = len(cols)
-        self.fusion.out = nn.Linear(residual, 1)
+        self.fusion.out = nn.Linear(fusion_width, 1)
         nn.init.zeros_(self.fusion.out.weight)
         nn.init.zeros_(self.fusion.out.bias)
         self.pair = nn.Module()
@@ -221,7 +233,7 @@ class _OriginalGrounder(nn.Module):
 
 
 @pytest.mark.parametrize("seed", [0, 7, 21])
-@pytest.mark.parametrize("name", [None, *LEGACY_ABLATIONS])
+@pytest.mark.parametrize("name", [None, *GOLDEN_ABLATIONS])
 def test_reranker_state_mapping_is_byte_exact_bijection(name, seed):
     cfg = load_config("configs/whoweave.yaml")
     cfg["ablation"] = name

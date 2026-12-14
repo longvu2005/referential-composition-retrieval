@@ -58,6 +58,10 @@ def main(argv=None):
         "build-evidence",
         "export-scene-inputs",
         "train-reranker",
+        "train-role-reader",
+        "register-seed",
+        "lock-seed",
+        "seeds-report",
         "evaluate-reranker",
         "evaluate-grounders",
     ):
@@ -175,6 +179,9 @@ def main(argv=None):
         "train-grounding",
         "train-coarse",
         "train-reranker",
+        "train-role-reader",
+        "register-seed",
+        "lock-seed",
         "fit-evidence",
         "build-identity-supervision",
         "lock-official",
@@ -190,6 +197,14 @@ def main(argv=None):
     ):
         require_test_access(cfg)
     validate_config(cfg, execution=True)
+    if command in ("register-seed", "lock-seed", "seeds-report"):
+        from rcr.common.campaign import lock_seed, register_seed, seeds_report
+
+        return {
+            "register-seed": register_seed,
+            "lock-seed": lock_seed,
+            "seeds-report": seeds_report,
+        }[command](cfg)
     if command == "extend-test-features":
         from rcr.whoweave.features.test_inputs import extend_test_features
 
@@ -211,6 +226,7 @@ def main(argv=None):
         "train-grounding",
         "train-coarse",
         "train-reranker",
+        "train-role-reader",
         "fit-evidence",
         "build-evidence",
         "predict-grounding",
@@ -268,6 +284,11 @@ def main(argv=None):
         from rcr.whoweave.rerank.train import train_reranker
 
         return train_reranker(cfg)
+    if command == "train-role-reader":
+        validate_training_schedule(cfg)
+        from rcr.whoweave.reader.fit import train_role_reader
+
+        return train_role_reader(cfg)
     if command == "evaluate-reranker":
         from rcr.whoweave.rerank.evaluate import evaluate_reranker
 

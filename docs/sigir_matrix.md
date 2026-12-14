@@ -2,10 +2,9 @@
 
 Use a fresh official output/results namespace and the current science YAML.
 The exact study is registered in [sigir_matrix.json](../configs/sigir_matrix.json).
-It supersedes the earlier exploratory registry for official runs. The older
-research plan and [TEST exposure history](whoweave_test_history.md) remain intact.
-The old generic ablation-all and grounding-all drivers include exploratory
-experiments outside this study. Use the following queue for the paper.
+The main-only `seed` driver is independent of this full comparative matrix.
+The matrix driver requires every registered comparison before its TEST lock.
+[TEST exposure history](whoweave_test_history.md) remains part of reporting.
 
 Prepare the frozen detector, image and crop caches with the normal driver or
 reuse verified compatible caches read-only. Use a fresh text cache path.
@@ -55,4 +54,5 @@ means in each draw. Grounding resamples weighted subject or identity counts.
 Sample SD over three fits is reported separately. Membership swap reports the
 intersection of singleton eligibility. The body/head pair moves after APSI
 under deterministic sample/image shifts. These diagnostics measure sensitivity.
-Preserving a shared sentence gives no guarantee of directed role assignment.
+The Subject reader conditions crops and APSI; T/M distinguish role-only pairs
+from edited conditions, and missing memberships remain flagged.

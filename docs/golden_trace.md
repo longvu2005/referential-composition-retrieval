@@ -1,6 +1,6 @@
 # Historical golden runtime and divergence tracing
 
-`tests/data/rerank_golden.pt` and `.json` remain immutable. The new
+`tests/data/rerank_golden.pt` and `.json` remain immutable. The
 `rerank_golden.runtime.json` sidecar scopes bit-exact comparison to the recording
 runtime: macOS 13.7.8 x86_64, anaconda torch 2.5.1, BLAS_INFO=open, the recorded
 build digest, and **two intra-op threads**. Version strings alone are insufficient.
@@ -23,10 +23,10 @@ The recorded runtime compares all historical tensors bit-exact. Elsewhere the
 **existing** tolerance applies to fresh scores and frozen moments. Historical
 trained/perturbed score bytes are reported by the trace tool, not required to
 match across BLAS builds. Always-run production tests cover same-machine repeat
-bit identity, resume identity, finite backward, chunk/rank behavior, and all 11
-historical registry arms plus eight new controls with full-TRAIN normalization. The old two-bank/prefix
-normalization exists only in `tests/historical_rerank.py`; production uses one
-same-seed bank. New production behavior does not update historical golden bytes.
+bit identity, resume identity, finite backward, chunk/rank behavior, and every
+registered reranker arm with full-TRAIN normalization. Historical two-bank/prefix
+normalization is implemented in `tests/historical_rerank.py`; production uses one
+same-seed bank. Production changes do not update historical golden bytes.
 Linux CI therefore validates portable production contracts and the frozen part
 of the historical fixture; it does not claim to exercise the recording-runtime
 trained-byte contract. CI green is not asserted from local tests.

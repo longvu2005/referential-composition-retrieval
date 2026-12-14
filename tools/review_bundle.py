@@ -236,7 +236,7 @@ def transformed(relative, raw):
         "results/experiments/README.md", "docs/whoweave_test_history.md"
     )
     for old, new in (
-        ("whoweave_pipeline_audit.md", "whoweave_protocol_v2.md"),
+        ("whoweave_pipeline_audit.md", "benchmark_protocol.md"),
         ("whoweave_tracking.md", "whoweave_reproduction.md"),
     ):
         text = re.sub(re.escape(old) + r"(?:#[^)\s]+)?", new, text)

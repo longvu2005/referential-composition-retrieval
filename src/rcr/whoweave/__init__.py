@@ -1,6 +1,6 @@
 """WhoWeave retrieval with reference grounding and direct APSI reranking."""
 
-SCORER_ARCHITECTURE = "whoweave-shared-sentence-direct-1"
+SCORER_ARCHITECTURE = "whoweave-subject-conditioned-direct"
 PUBLIC_TEXT_POLICY = "whoweave-shared-anonymized-v1"
 IMAGE_FEATURE_NAMES = ("z_caption", "log1p(n)")
 
@@ -24,7 +24,11 @@ def scorer_schema(cfg):
     extra = int(baseline or cfg["ablation"] == "image-sentence-context")
     return {
         "architecture": SCORER_ARCHITECTURE,
-        "condition": sentence_schema(cfg),
+        "condition": {
+            **sentence_schema(cfg),
+            "subject_views": "sentence-plus-half-role-difference",
+            "reader": cfg["role_reader"],
+        },
         "initialization": "paired-rho3-image-only-v1"
         if baseline
         else "paired-phi-apsi-rho18-reader-v1",

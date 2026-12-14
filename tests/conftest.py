@@ -157,7 +157,7 @@ def write_native_text(root, samples, extra=()):
     )
 
 
-def prepared_workflow(root: Path, *, train_queries=4):
+def prepared_workflow(root: Path, *, train_queries=4, identity_groups=1):
     """TRAIN/VAL/TEST with two-person RELATIONAL queries and shared slot order."""
     cfg = load_config("configs/whoweave.yaml")
     final, det, crops, scenes, native = (
@@ -170,9 +170,21 @@ def prepared_workflow(root: Path, *, train_queries=4):
     inside, outside = _albums()
     samples, images, heads, identities = [], [], [], []
     counter = 0
-    for split in ("train", "val", "test"):
+    all_splits = [("train", g) for g in range(identity_groups)] + [
+        ("val", 0),
+        ("test", 0),
+    ]
+    split_ids_all = {s: [] for s in ("train", "val", "test")}
+    for split, group in all_splits:
+        layouts = (
+            LAYOUTS
+            if identity_groups == 1
+            else {
+                k: tuple(f"{i}-{split}{group}" for i in v) for k, v in LAYOUTS.items()
+            }
+        )
         ids = {}
-        for role, layout in LAYOUTS.items():
+        for role, layout in layouts.items():
             # Linked query/positive albums must stay in one calibration bucket.
             # Keep the reversed pair component held out and the others fitted.
             pool = inside if layout == ("p2", "p1") else outside
@@ -198,14 +210,19 @@ def prepared_workflow(root: Path, *, train_queries=4):
         ]
         split_ids = []
         for n, role in enumerate(query_roles):
-            left, right = LAYOUTS[role]
+            left, right = layouts[role]
             positives = [
                 ids[r]
-                for r, layout in LAYOUTS.items()
+                for r, layout in layouts.items()
                 if layout == (left, right) and r != role
             ]
             sample = {
-                **_sample(f"{split}-sample-{n}", ids[role], positives[0]),
+                **_sample(
+                    f"{split}-sample-{n}"
+                    + (f"-g{group}" if identity_groups > 1 else ""),
+                    ids[role],
+                    positives[0],
+                ),
                 "case_type": "RELATIONAL",
                 "positive_image_ids": positives,
                 "final_desc": SELECT,
@@ -217,8 +234,10 @@ def prepared_workflow(root: Path, *, train_queries=4):
             }
             samples.append(sample)
             split_ids.append(sample["sample_id"])
+        split_ids_all[split].extend(split_ids)
+    for split, split_ids in split_ids_all.items():
         (final / "splits" / f"{split}.txt").write_text(
-            "".join(f"{sample_id}\n" for sample_id in split_ids)
+            "".join(f"{sid}\n" for sid in split_ids)
         )
 
     def jsonl(name, rows):
@@ -228,7 +247,26 @@ def prepared_workflow(root: Path, *, train_queries=4):
     jsonl("images.jsonl", images)
     jsonl("gallery.jsonl", [{"image_id": row["image_id"]} for row in images])
     jsonl("head_boxes.jsonl", heads)
-    jsonl("context_pairs.jsonl", [])
+    jsonl(
+        "context_pairs.jsonl",
+        [
+            {
+                "split": "train",
+                "status": "verified",
+                "sample_id": row["sample_id"],
+                "pair_id": row["sample_id"],
+                "case_type": row["case_type"],
+                "target_image_id": row["target_image_id"],
+                "negative_change": (
+                    "Subject 2 wears a red hat while Subject 1 is sitting"
+                ),
+            }
+            for row in samples
+            if row["sample_id"].startswith("train")
+        ]
+        if identity_groups > 1
+        else [],
+    )
     (final / "manifest.json").write_text('{"version":"synthetic"}')
     names = [row["image_id"] for row in images]
     counts = torch.tensor([len(layout) for layout in identities])
@@ -255,7 +293,11 @@ def prepared_workflow(root: Path, *, train_queries=4):
             torch.randn(768, generator=generator),
             torch.randn(768, generator=generator),
         )
-        for name in ("p1", "p2", "o1", "o2")
+        for name in (
+            ("p1", "p2", "o1", "o2")
+            if identity_groups == 1
+            else sorted({i for layout in identities for i in layout})
+        )
     }
     body = torch.zeros(total, 768)
     head = torch.zeros(total, 768)
@@ -454,6 +496,83 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
             )
         ]
 
+    from reader_helpers import resources
+
+    from rcr.whoweave.evidence.fitted import phase_path
+    from rcr.whoweave.reader.model import RoleReader
+
+    bank = (
+        Path(cfg["evidence"]["candidate_bank_dir"])
+        / f"candidate-bank-seed-{cfg['pipeline']['seed']}-train.pt"
+    )
+    sentence = Path(cfg["evidence"]["condition_sentences_path"])
+    if bank.is_file() and sentence.is_file():
+        state = RoleReader(cfg, "cpu", resources(cfg)).state_dict()
+        raw = torch.load(bank, weights_only=True)
+        vectors = torch.load(sentence, weights_only=True)["vectors"].float()
+        vectors = torch.nn.functional.normalize(vectors, dim=-1)
+        index = json.loads(
+            Path(cfg["evidence"]["condition_sentence_index_path"]).read_text()
+        )["sample_to_encoding_row"]
+        shared = torch.stack(
+            [
+                vectors[index[s]] if s in index else torch.zeros(768)
+                for s in raw["sample_ids"]
+            ]
+        )
+        root = phase_path(cfg, "role-reader").parent.parent / "role-reader"
+        inner = []
+        budget = cfg["role_reader"]["epochs"]
+        history = [{"epoch": e, "inner": {"loss": 0.5}} for e in range(1, budget + 1)]
+        files = []
+        for f in range(5):
+            file = root / f"inner-{f}/last.pt"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            torch.save({"epoch": budget, "signature": str(f), "history": history}, file)
+            files.append(file)
+            inner.append({"fold": f, "signature": str(f), "held_out_pairs": 1})
+        file = root / "outer/last.pt"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        torch.save({"epoch": 1}, file)
+        files.append(file)
+        validation = torch.load(
+            bank.with_name(bank.name.replace("-train.pt", "-val.pt")), weights_only=True
+        )
+        val_shared = torch.stack(
+            [
+                vectors[index[s]] if s in index else torch.zeros(768)
+                for s in validation["sample_ids"]
+            ]
+        )
+        from rcr.common.json_views import public_sample, selected_jsonl
+
+        public = selected_jsonl(
+            Path(cfg["data"]["final_dir"]) / "samples.jsonl",
+            "sample_id",
+            set(raw["sample_ids"]) | set(validation["sample_ids"]),
+            project=public_sample,
+        )
+        publish_phase(
+            cfg,
+            "role-reader",
+            {
+                "sample_ids": raw["sample_ids"],
+                "train_views": shared[:, None].expand(-1, 2, -1).clone(),
+                "validation_ids": validation["sample_ids"],
+                "validation_views": val_shared[:, None].expand(-1, 2, -1).clone(),
+                "samples": public,
+                "outer_state": state,
+                "fold_digest": "synthetic",
+                "selection": {
+                    "inner": inner,
+                    "selected_epochs": 1,
+                    "held_out_loss_by_epoch": [0.5] * budget,
+                },
+            },
+            files,
+            details={"origin": "synthetic equal-slot component fixture"},
+        )
+
 
 def protected_tree_snapshot(roots):
     """Metadata only: never deserialize artifacts, including held-out results."""
@@ -553,3 +672,12 @@ def synthetic_completed_upstream(cfg):
         },
         coarse / "last.pt",
     )
+
+
+@pytest.fixture(autouse=True)
+def _synthetic_reader_encoder(monkeypatch):
+    from reader_helpers import tiny_loader
+
+    from rcr.whoweave.reader import model
+
+    monkeypatch.setattr(model, "load_condition_text_encoder", tiny_loader)

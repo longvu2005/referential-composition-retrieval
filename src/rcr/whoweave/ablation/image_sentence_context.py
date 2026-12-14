@@ -11,7 +11,7 @@ from torch.nn import Module
 
 from rcr.whoweave.ablation.without_apsi import CropRerankerEvidence, WithoutApsi
 from rcr.whoweave.rerank.evidence import _load, gather_condition_sentences
-from rcr.whoweave.rerank.model import ResidualFusion
+from rcr.whoweave.rerank.model import DirectFusion
 
 if TYPE_CHECKING:
     from rcr.whoweave.rerank.evidence import RerankerEvidence
@@ -35,7 +35,7 @@ class ImageVectorEvidence(CropRerankerEvidence):
         return {"image_vectors": cfg["evidence"]["image_vectors_path"]}
 
 
-class ImageSentenceFusion(ResidualFusion):
+class ImageSentenceFusion(DirectFusion):
     extra_inputs = 1
 
     def inputs(

@@ -1,4 +1,4 @@
-"""Read fixed selected checkpoints for VAL diagnostics; no fitting or TEST option."""
+"""Fixed-checkpoint VAL diagnostics and TRAIN/VAL condition swaps; never fit or TEST."""
 
 import argparse
 import json
@@ -30,11 +30,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--runtime")
+    parser.add_argument("--split", choices=("train", "val"), default="val")
     parser.add_argument("--set", nargs="+", default=[])
     parser.add_argument(
         "--kind",
         choices=(
             "membership-swap",
+            "condition-swaps",
             "reassign-condition-rows",
             "gate",
             "collision",
@@ -46,6 +48,8 @@ def main(argv=None):
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.split == "train" and args.kind != "condition-swaps":
+        parser.error("TRAIN is available only for fixed-checkpoint condition swaps")
     cfg = override_config(
         load_config(args.config, args.runtime), parse_overrides(args.set)
     )
@@ -63,10 +67,10 @@ def main(argv=None):
     for seed in pipeline_seeds(cfg):
         bound = seed_config(cfg, seed)
         device = str(resolve_device(bound))
-        ev = load_reranker_evidence(bound, ("val",), device)
+        ev = load_reranker_evidence(bound, (args.split,), device)
         checkpoint = Path(bound["rerank"]["output_dir"]) / f"seed-{seed}.pt"
         model, stats = _load_model(checkpoint, bound, ev)
-        run = ev.banks["val"][0]
+        run = ev.banks[args.split][0]
         identity = {
             k: np.asarray(run[k])
             for k in ("sample_ids", "case_types", "album_components")
@@ -84,6 +88,15 @@ def main(argv=None):
             "fit_seed": seed,
         }
         arrays = {}
+        if args.kind == "condition-swaps":
+            from rcr.whoweave.reader.pairs import pair_records, summarize_records
+
+            records, excluded = pair_records(bound, ev, model, stats, run)
+            report["condition-swaps"] = {
+                "records": records,
+                "excluded": excluded,
+                "groups": summarize_records(records),
+            }
         if args.kind in ("main-components", "all"):
             report["main-components"], arrays["main-components"] = (
                 main_component_probes(
@@ -124,7 +137,7 @@ def main(argv=None):
             )
         reports[str(seed)], cohorts[seed] = report, arrays
     summary = {
-        "split": "val",
+        "split": args.split,
         "source_digest": source_digest(),
         "ablation": cfg["ablation"],
         "seeds": reports,

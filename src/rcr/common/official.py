@@ -135,6 +135,12 @@ def method_config(cfg, seed, method):
 
 
 def manifest_path(cfg):
+    from rcr.common.campaign import main_manifest_path
+
+    if cfg["pipeline"]["seed"] is not None and cfg["ablation"] is None:
+        path = main_manifest_path(cfg)
+        if path.exists():
+            return path
     return Path(cfg["pipeline"]["output_root"]) / "official-manifest.json"
 
 
@@ -412,6 +418,39 @@ def verify_training_completion(cfg):
             "budget": settings["epochs"],
             "table": rows,
         }
+    from rcr.whoweave.evidence.fitted import load_phase, phase_path
+    from rcr.whoweave.reader.fit import choose_epoch
+
+    reader = load_phase(cfg, "role-reader")["values"]
+    selection = reader["selection"]
+    root = phase_path(cfg, "role-reader").parent.parent / "role-reader"
+    histories, counts = [], []
+    for entry in selection["inner"]:
+        file = root / f"inner-{entry['fold']}/last.pt"
+        saved = torch.load(file, weights_only=True, map_location="cpu")
+        if (
+            saved["epoch"] != cfg["role_reader"]["epochs"]
+            or saved["signature"] != entry["signature"]
+        ):
+            raise ValueError("reader inner training budget/signature is incomplete")
+        histories.append(saved["history"])
+        counts.append(entry["held_out_pairs"])
+        paths.append(file)
+    epoch, losses = choose_epoch(histories, counts)
+    if (
+        epoch != selection["selected_epochs"]
+        or losses != selection["held_out_loss_by_epoch"]
+    ):
+        raise ValueError("reader selected epoch differs from TRAIN fold losses")
+    outer = root / "outer/last.pt"
+    if torch.load(outer, weights_only=True, map_location="cpu")["epoch"] != epoch:
+        raise ValueError("reader full TRAIN budget differs")
+    paths.append(outer)
+    result["role-reader"] = {
+        "selected_epoch": epoch,
+        "budget": cfg["role_reader"]["epochs"],
+        "fold_digest": reader["fold_digest"],
+    }
     return result, paths
 
 
@@ -420,6 +459,7 @@ def validate_official_schedule(cfg):
     expected = (
         (cfg["coarse"]["scoring"], "shortlist_size", 500),
         (cfg["grounding"], "num_folds", 5),
+        (cfg["role_reader"], "epochs", 30),
         (cfg["grounding"], "epochs", 15),
         (cfg["grounding"], "validation_epochs", [5, 10, 15]),
         (cfg["coarse"]["train"]["identity"], "epochs", 10),

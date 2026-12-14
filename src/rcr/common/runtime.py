@@ -107,12 +107,6 @@ def isolated_evaluation(model=None, *generators):
         restore_rng_state(state, *generators)
 
 
-def seed_worker(_worker_id):
-    seed = torch.initial_seed() % 2**32
-    random.seed(seed)
-    np.random.seed(seed)
-
-
 def seed_feature_extraction(cfg: dict) -> None:
     """Seed frozen encoders independently of the coarse training seed."""
     seed_everything(0, deterministic=cfg["runtime"]["deterministic"])

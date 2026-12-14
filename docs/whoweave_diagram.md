@@ -3,7 +3,7 @@
 ```mermaid
 flowchart TD
   P[Public reference + selection text] --> M[Grounder: exclusive member sets M]
-  L[TRAIN labels] --> G[Full + five OOF grounders]
+  L[TRAIN labels] --> G[Full + five identity/album OOF grounders]
   G --> M
   I[Frozen images, crops, image globals] --> Z[Identity projections + caption cosine]
   M --> Z
@@ -17,7 +17,10 @@ flowchart TD
   I --> E[Joint TRAIN basis, scene coordinates and geometry]
   V --> E
   M --> A[APSI body scene/crop mix + unchanged head condition]
-  V --> A
+  V --> Reader[Five TRAIN readers select E, full TRAIN refit]
+  L --> Reader
+  Reader --> Views[v1 = s + half role difference; v2 = s - half role difference]
+  Views --> A
   E --> A
   M --> ID[Pairwise identity similarity on detection j]
   I --> ID
@@ -34,8 +37,9 @@ flowchart TD
 The neural reader pools pairwise identity and condition evidence.
 Hungarian assignment remains in supervision alignment and grounder decoding.
 There is no reference–candidate assignment.
-The staged model reads one sentence across members and pools soft evidence.
-It cannot distinguish directed roles under a singleton membership exchange.
-TEST uses frozen models/statistics and only after all
-required methods and seeds are locked. Formulas, code paths and controls are
+TRAIN Subject views come from the reader that held out the query's identities
+and albums; public VAL/TEST text uses the full-TRAIN reader. The crop and APSI
+readers share these views. Global/image features keep the sentence vector.
+One Subject or a missing mention keeps the sentence exactly. TEST uses frozen
+models/statistics after a verified main-only seed or complete matrix lock. Formulas, code paths and controls are
 mapped in the [method](whoweave_method.md) and [inventory](whoweave_component_inventory.md).

@@ -18,7 +18,8 @@ replace one component through the `ablation` key.
 images + public text → BPJDet / frozen SigLIP 2 → crops, image globals, text
 TRAIN labels + reference features → ReferenceSetGrounder M → immutable member sets
 M + features → S_init = 0.25 z_id + 0.75 z_caption → stable Top-K and tail
-Top-K + M + crops + one shared condition sentence + TRAIN-fit scene basis → z_person
+TRAIN pairs + five identity/album folds → frozen Subject condition views
+Top-K + M + crops + Subject views + TRAIN-fit scene basis → z_person
 d = [z_caption, log1p(valid detection count)]
 S_final = rho([z_person; normalize_TRAIN(d)]) → stable Top-K sort + S_init tail
 VAL / locked TEST evidence + fitted models → metrics per fit seed → Mean ± Std
@@ -27,8 +28,8 @@ VAL / locked TEST evidence + fitted models → metrics per fit seed → Mean ± 
 Both text paths anonymize Subject mentions as `a person`, `another person`
 or `a group of people`. The [canonical body](docs/whoweave_method.md#public-condition-text)
 follows `a photo of` for retrieval and `a photo where` for the one shared
-condition vector. Use the [new text cache and run roots](docs/whoweave_runs.md#text-policy-migration).
-Historical O-S measurements use earlier wording.
+condition vector. A TRAIN-fitted reader adds per-Subject role differences for
+crops and APSI. See [cache reuse and output paths](docs/whoweave_runs.md).
 
 ## Install
 
@@ -48,6 +49,8 @@ Torch kernels can round the final FP32 bits differently.
 ## Run
 
 ```bash
+ALLOW_TEST=1 bash scripts/whoweave.bash seed 0
+bash scripts/whoweave.bash seeds-report
 bash scripts/whoweave.bash train
 bash scripts/whoweave.bash val
 bash scripts/whoweave.bash ablation <name|all>
@@ -59,15 +62,18 @@ ALLOW_TEST=1 bash scripts/whoweave.bash test
 `train` prepares shared frozen features, then runs each complete independent
 pipeline for seeds **[0,7,21]**, with all learned outputs in
 `runs/official/whoweave-shared-anonymized-v1/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
-selects at 3/7/10 of 10 sampling epochs (440 updates); reranking selects at
+selects at 3/7/10 of 10 sampling epochs (440 updates); five 30-epoch reader
+curves select E on TRAIN, then refit full TRAIN for E epochs; reranking selects at
 5/10/15/20 of 20 epochs. Budgets always complete. TEST verifies locked models and
 config before predicting public TEST membership and extending evidence without
-refitting. The 15 registered controls reuse the same seed-local frozen evidence.
+refitting. The registered controls reuse the same seed-local frozen evidence.
 Training is staged. Same-detection evidence is softly pooled, with no target
-one-to-one assignment or hard conjunction. The shared sentence cannot bind
-different directed roles to two Subject labels.
+one-to-one assignment or hard conjunction. A separately fitted Subject reader supplies sentence-centered role differences
+to crops and APSI; the global channel keeps the sentence vector. Five identity-
+and album-disjoint folds select one reader epoch from TRAIN loss and provide OOF
+TRAIN views. A full-TRAIN reader supplies public VAL/TEST views.
 See [the run guide](docs/whoweave_runs.md) and
-[static audit](docs/whoweave_pipeline_audit.md). Python guards and the all-method
+[phase dependencies](docs/whoweave_pipeline_audit.md). Python guards and the seed/matrix
 manifest are described in the [TEST boundary](docs/whoweave_test_boundary.md).
 Read the [prior TEST exposure timeline](docs/whoweave_test_history.md) before
 claiming independent final evaluation.
@@ -103,7 +109,7 @@ python3 -m ruff format --check src tools tests labelstudio
 CPU tests use synthetic inputs and never download weights. Tests requiring
 `transformers` skip when it is absent. CUDA checks require `RCR_TEST_CUDA=1`.
 Historical goldens are bit-exact only on their recorded macOS/BLAS/torch/thread
-runtime (new sidecar); other runtimes keep frozen-score tolerance and run
+runtime (recorded in the sidecar); other runtimes keep frozen-score tolerance and run
 production determinism/resume/ranking tests. See [trace policy](docs/golden_trace.md).
 
 ## Independent reproduction
@@ -122,4 +128,4 @@ No LICENSE file is present. Licensing terms have not yet been supplied.
 
 For the official study use the [SIGIR queue](docs/sigir_matrix.md). It fixes the three seeds, method list, VAL diagnostics and complete pre-TEST lock. The generic ablation commands include other research arms.
 
-The [B/C control guide](docs/whoweave_bc_controls.md) defines paired reranker and grounding ablations, VAL-only probes and the pre-registered decision process. `ablation priority` is distinct from `ablation all`; real B/C VAL runs remain CHƯA CHẠY.
+The [control guide](docs/whoweave_controls.md) defines paired reranker and grounding ablations, TRAIN/VAL fixed-checkpoint probes. `ablation priority` is distinct from `ablation all`.

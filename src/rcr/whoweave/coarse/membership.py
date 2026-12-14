@@ -26,7 +26,7 @@ class ReferenceMembership:
 
 @dataclass
 class ReferenceMembershipPredictions:
-    """Frozen train-grounding output: album-OOF TRAIN, full-TRAIN VAL/TEST."""
+    """Frozen OOF TRAIN and full-TRAIN public VAL/TEST membership."""
 
     rows: dict
     sha256: str

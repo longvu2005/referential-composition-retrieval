@@ -1,7 +1,9 @@
 # Single-GPU execution
 
-Training and retrieval read frozen caches; SigLIP 2 runs only in cache
-preparation. Retrieval projects every split-gallery detection once into the learned identity
+Coarse training and retrieval read frozen caches. SigLIP 2 runs during cache
+preparation and the separate Subject-reader fit. Reader weights P/R/b learn
+through the frozen eager text tower with per-layer checkpointing. After reader
+fitting, reranker optimization uses compiled frozen views. Retrieval projects every split-gallery detection once into the learned identity
 space and keeps the table on the configured device. Coarse identity compares
 each query's owned reference crops with that table and reduces to the best
 detection per image with `scatter_reduce`. The caption cosine is one matrix

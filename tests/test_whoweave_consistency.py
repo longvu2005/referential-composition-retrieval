@@ -10,7 +10,10 @@ import torch
 import torch.nn.functional as F
 
 from rcr.common.config import load_config
-from rcr.whoweave.ablation import ABLATION_REGISTRY, build_reranker
+from rcr.whoweave.ablation import (
+    ABLATION_REGISTRY,
+    build_reranker,
+)
 from rcr.whoweave.grounding.model import (
     GEOMETRY,
     ReferenceSetGrounder,
@@ -106,7 +109,7 @@ class RerankingTest(unittest.TestCase):
             cfg = settings()["rerank"]["model"]
             self.model = IdentityBoundReranker(cfg).eval()
             # A fresh zero output layer would make score comparisons uninformative.
-            self.model.residual_fusion.output_layer.weight.normal_(0, 0.15)
+            self.model.fusion.output_layer.weight.normal_(0, 0.15)
             rank = cfg["apsi"]["basis_rank"]
             patches = cfg["apsi"]["grid_size"] ** 2
             self.ev = SimpleNamespace(
@@ -141,16 +144,25 @@ class RerankingTest(unittest.TestCase):
                 has_two_subjects=torch.tensor([True, True]),
             )
 
+            from rcr.whoweave.reader.views import ViewTable
+
+            self.run_data["sample_ids"] = ["q0", "q1"]
+            self.ev.condition_views = ViewTable(
+                None,
+                [{"sample_id": s} for s in self.run_data["sample_ids"]],
+                self.ev.condition_sentences[:, None].expand(-1, 2, -1).clone(),
+            )
+
     @torch.no_grad()
-    def residual(self, indices):
+    def scores(self, indices):
         out = self.model(self.ev, self.run_data, torch.tensor(indices), self.stats)
         self.assertTrue(torch.isfinite(out).all().item())
         return out
 
     def compare_batches(self):
-        together = self.residual([0, 1])[0]
-        alone = self.residual([0])[0]
-        reversed_order = self.residual([1, 0])[1]
+        together = self.scores([0, 1])[0]
+        alone = self.scores([0])[0]
+        reversed_order = self.scores([1, 0])[1]
         for other in (alone, reversed_order):
             torch.testing.assert_close(together, other, rtol=1e-5, atol=1e-6)
 
@@ -170,7 +182,7 @@ class RerankingTest(unittest.TestCase):
         self.model.train()
         scores = self.model(self.ev, self.run_data, torch.tensor([0, 1]), self.stats)
         scores.sum().backward()
-        grad = self.model.residual_fusion.output_layer.weight.grad
+        grad = self.model.fusion.output_layer.weight.grad
         self.assertIsNotNone(grad)
         self.assertTrue(torch.isfinite(grad).all().item())
         self.assertGreater(grad.abs().sum().item(), 0.0)
@@ -192,10 +204,10 @@ class RerankingTest(unittest.TestCase):
         self.compare_batches()
 
     def test_relabeling_subjects_preserves_shared_sentence_score(self):
-        before = self.residual([0, 1])
+        before = self.scores([0, 1])
         slots = self.run_data["reference_subject_indices"]
         self.run_data["reference_subject_indices"] = 1 - slots
-        after = self.residual([0, 1])
+        after = self.scores([0, 1])
         torch.testing.assert_close(before, after, rtol=1e-5, atol=1e-6)
 
 
@@ -205,7 +217,7 @@ if __name__ == "__main__":
 
 
 @pytest.fixture
-def reranker_case():
+def reranker_case(request, monkeypatch):
     case = RerankingTest()
     case.setUp()
     run, ev = case.run_data, case.ev
@@ -228,14 +240,14 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
         torch.manual_seed(9)
         model = build_reranker(cfg)
         with torch.no_grad():
-            model.residual_fusion.output_layer.weight.normal_(0, 0.15)
+            model.fusion.output_layer.weight.normal_(0, 0.15)
     case.model = model
     width = (
         3 if ablation == "independent-pooling" else model.person_encoder[0].in_features
     )
     case.stats["pair_features"] = (torch.zeros(width), torch.ones(width))
     run, ev = case.run_data, case.ev
-    case.residual([0, 1])  # Populate diagnostics before an empty call.
+    case.scores([0, 1])  # Populate diagnostics before an empty call.
     if empty == "members":
         run["reference_detection_rows"][0].fill_(-1)
     elif empty == "views":
@@ -253,7 +265,7 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
         run["reference_detection_rows"] = torch.empty(2, 0, dtype=torch.long)
         run["reference_subject_indices"] = torch.empty(2, 0, dtype=torch.long)
     case.compare_batches()
-    assert case.residual([0]).abs().sum() > 0
+    assert case.scores([0]).abs().sum() > 0
     if empty:
         x, _, member, _ = model.features(ev, run, torch.tensor([0]))
         assert x.shape == (0, member.shape[1], width)
@@ -272,17 +284,17 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
         assert torch.count_nonzero(captured[0][0]) == 0
     grads = [p.grad for p in model.parameters() if p.grad is not None]
     assert grads and all(torch.isfinite(g).all() for g in grads)
-    assert model.residual_fusion.output_layer.weight.grad.abs().sum() > 0
+    assert model.fusion.output_layer.weight.grad.abs().sum() > 0
     # Base remains query-local even when person evidence is absent.
-    torch.testing.assert_close(result.detach(), case.residual([0, 1]))
+    torch.testing.assert_close(result.detach(), case.scores([0, 1]))
 
 
 def test_missing_view_never_reads_another_query(reranker_case):
     case = reranker_case
     case.run_data["condition_sentence_rows"][0] = -1
-    before = case.residual([0, 1])
+    before = case.scores([0, 1])
     case.ev.condition_sentences[0].fill_(float("nan"))
-    after = case.residual([0, 1])
+    after = case.scores([0, 1])
     torch.testing.assert_close(before, after)
 
 
@@ -303,7 +315,7 @@ def test_corrupt_indices_raise_before_empty_fallback(reranker_case, field, value
     case = reranker_case
     case.run_data[field].fill_(value)
     with pytest.raises(ValueError, match="corrupt"):
-        case.residual([0])
+        case.scores([0])
 
 
 @pytest.mark.parametrize("counts", [[0], [1], [0, 1, 3], [2, 3]])
@@ -373,7 +385,7 @@ def test_empty_features_preserve_model_dtype(reranker_case, ablation):
     case.run_data["reference_detection_rows"].fill_(-1)
     width = case.model.person_encoder[0].in_features
     case.stats["pair_features"] = (torch.zeros(width), torch.ones(width))
-    result = case.residual([0, 1])
+    result = case.scores([0, 1])
     assert result.dtype == torch.float64
 
 
@@ -383,7 +395,7 @@ def test_image_sentence_single_candidate_is_finite(reranker_case):
     cfg["ablation"] = "image-sentence-context"
     case.model = build_reranker(cfg)
     with torch.no_grad():
-        case.model.residual_fusion.output_layer.weight.fill_(0.1)
+        case.model.fusion.output_layer.weight.fill_(0.1)
     run = case.run_data
     for key in (
         "candidate_image_indices",
@@ -411,7 +423,7 @@ def test_corrupt_fractional_view_index_raises(reranker_case):
     case = reranker_case
     case.run_data["condition_sentence_rows"] = torch.tensor([0.5, 1.0])
     with pytest.raises(ValueError, match="corrupt condition sentence index"):
-        case.residual([0])
+        case.scores([0])
 
 
 @torch.no_grad()
@@ -468,11 +480,20 @@ def test_shared_sentence_detection_rows_and_corrected_scene_values(reranker_case
 
 
 def test_sentence_slot_layout_and_initialization_draws():
-    from rcr.whoweave.rerank.model import AdaptivePersonSceneInteraction, sentence_slots
+    from rcr.whoweave.reader.views import ViewTable
+    from rcr.whoweave.rerank.model import AdaptivePersonSceneInteraction
 
     table = torch.randn(3, 768)
     rows = torch.tensor([2, 0])
-    packed = sentence_slots(table, rows)
+    views = ViewTable(
+        None,
+        [{"sample_id": str(i)} for i in range(3)],
+        table[:, None].expand(-1, 2, -1),
+    )
+    packed = views.batch(
+        {"sample_ids": ["0", "1", "2"], "condition_sentence_rows": torch.arange(3)},
+        rows,
+    )
     reference = table[rows, None].repeat(1, 3, 1)[:, :2]
     torch.testing.assert_close(packed, reference, check_stride=True, rtol=0, atol=0)
     cfg = settings()["rerank"]["model"]["apsi"]

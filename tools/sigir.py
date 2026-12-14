@@ -48,6 +48,7 @@ def plan(cfg, config, runtime):
             "train-coarse",
             "fit-evidence",
             "build-evidence",
+            "train-role-reader",
         ):
             yield (
                 f"{name}-{seed}",

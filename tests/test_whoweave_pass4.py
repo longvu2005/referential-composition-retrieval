@@ -1,4 +1,4 @@
-"""B/C controls on synthetic public tensors; no RCR fitting or TEST inputs."""
+"""Registered controls on synthetic public tensors; no RCR fitting or TEST inputs."""
 
 import copy
 import itertools
@@ -13,7 +13,11 @@ from rcr.common.config import load_config
 from rcr.common.protocol import seed_config
 from rcr.common.runtime import rng_state, seed_everything
 from rcr.common.torch_io import tensor_digest
-from rcr.whoweave.ablation import ABLATION_REGISTRY, build_reranker, normalization_probe
+from rcr.whoweave.ablation import (
+    ABLATION_REGISTRY,
+    build_reranker,
+    normalization_probe,
+)
 from rcr.whoweave.ablation.subject_balanced_pooling import subject_balanced_pool
 from rcr.whoweave.ablation.unbound_pooling import unbound_pool
 from rcr.whoweave.grounding.ablation import (
@@ -271,7 +275,7 @@ def test_global_fixed_gate_scope_gradient_and_missing_scene():
     for arm in ("global-crop-share", "fixed-crop-share"):
         cfg["ablation"] = arm
         model = build_reranker(cfg)
-        model.residual_fusion.output_layer.weight.data.fill_(0.2)
+        model.fusion.output_layer.weight.data.fill_(0.2)
         out = model(case.ev, case.run_data, torch.arange(2), case.stats)
         out.sum().backward()
         gate = model.scene_interaction.crop_gate_bias
@@ -577,7 +581,7 @@ def test_preregistration_and_priority_match_registries():
 
     from rcr.whoweave.ablation import PRIORITY_ABLATIONS
 
-    plan = yaml.safe_load(Path("docs/whoweave_preregistration.yaml").read_text())
+    plan = yaml.safe_load(Path("tests/data/whoweave_preregistration.yaml").read_text())
     # This research plan is an immutable historical record.
     retired = {
         "fixed-token-ownership",
@@ -602,14 +606,14 @@ def test_position_free_selection_and_crop_only_never_reads_patches():
     cfg = load_config("configs/whoweave.yaml")
     cfg["ablation"] = "without-position-logits"
     model = build_reranker(cfg)
-    model.residual_fusion.output_layer.weight.data.fill_(0.1)
+    model.fusion.output_layer.weight.data.fill_(0.1)
     a = model(case.ev, case.run_data, torch.arange(2), case.stats)
     case.ev.scene_tokens.position_buckets = 32 - case.ev.scene_tokens.position_buckets
     b = model(case.ev, case.run_data, torch.arange(2), case.stats)
     assert torch.equal(a, b)
     cfg["ablation"] = "without-apsi"
     crop = build_reranker(cfg)
-    crop.residual_fusion.output_layer.weight.data.fill_(0.1)
+    crop.fusion.output_layer.weight.data.fill_(0.1)
     del case.ev.scene_tokens
     assert crop(case.ev, case.run_data, torch.arange(2), case.stats).isfinite().all()
 
@@ -618,9 +622,7 @@ def test_position_free_selection_and_crop_only_never_reads_patches():
     "stage,name",
     [("ablation", "priority"), ("ablation", "all"), ("grounding-ablation", "all")],
 )
-def test_driver_scopes_and_preparation_before_training(
-    tmp_path, monkeypatch, stage, name
-):
+def test_driver_scopes_and_preparation_before_training(tmp_path, stage, name):
     import json
     import os
     import subprocess
@@ -667,6 +669,7 @@ with Path(os.environ['RCR_DRIVER_CALLS']).open('a') as f:
                     "train-coarse",
                     "fit-evidence",
                     "build-evidence",
+                    "train-role-reader",
                     "train-reranker",
                 ]
                 * 3
@@ -677,7 +680,7 @@ with Path(os.environ['RCR_DRIVER_CALLS']).open('a') as f:
             assert [row[1] for row in selected] == expected
 
 
-def test_unbound_full_model_condition_row_permutation_at_nonzero_residual():
+def test_unbound_full_model_condition_row_permutation_at_nonzero_output():
     case = synthetic_case()
     cfg = load_config("configs/whoweave.yaml")
     torch.manual_seed(31)
@@ -686,10 +689,8 @@ def test_unbound_full_model_condition_row_permutation_at_nonzero_residual():
     torch.manual_seed(31)
     unbound = build_reranker(cfg)
     with torch.no_grad():
-        main.residual_fusion.output_layer.weight.normal_(0, 0.5)
-        unbound.residual_fusion.output_layer.weight.copy_(
-            main.residual_fusion.output_layer.weight
-        )
+        main.fusion.output_layer.weight.normal_(0, 0.5)
+        unbound.fusion.output_layer.weight.copy_(main.fusion.output_layer.weight)
     original = score_shortlist(case.ev, main, case.stats, case.run_data, 2)
     moved = score_shortlist(
         case.ev, main, case.stats, case.run_data, 2, reassignment_seed=7

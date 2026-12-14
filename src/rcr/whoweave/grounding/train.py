@@ -1,5 +1,4 @@
-"""ReferenceSetGrounder M: album-OOF TRAIN prediction and full-TRAIN public VAL/TEST
-prediction."""
+"""ReferenceSetGrounder: disjoint OOF TRAIN and full-TRAIN VAL/TEST prediction."""
 
 from __future__ import annotations
 
@@ -15,7 +14,6 @@ import torch.nn.functional as F
 from torch import Tensor
 from torch.nn import Module
 
-from rcr.common.albums import album_components
 from rcr.common.io import sha256_file, write_json
 from rcr.common.protocol import (
     pipeline_seed,
@@ -95,11 +93,6 @@ def annotated_supervision(sample, cache, data, settings):
         settings=settings,
     )
     return alignment_supervision(sample, labels)
-
-
-def annotated_membership(sample, cache, data, settings):
-    """Aligned detection membership, never the annotated identity count."""
-    return annotated_supervision(sample, cache, data, settings)[0].float()
 
 
 def cache_description_token_states(
@@ -489,32 +482,14 @@ def aligned_subject_mean_f1(predictions: list[dict], items: list[dict]) -> float
 
 
 def grounding_folds(samples: list[dict], num_folds: int) -> tuple[dict, str]:
-    """A query family is a connected reference/target/Full-positive album component."""
-    components = album_components(samples)
-    unique = sorted(set(components.tolist()))
-    fold = {
-        s["sample_id"]: unique.index(c) % num_folds
-        for s, c in zip(samples, components, strict=True)
-    }
-    images, families = {}, {}
-    for sample, family in zip(samples, components, strict=True):
-        k = fold[sample["sample_id"]]
-        for image in (
-            sample["query_image_id"],
-            sample["target_image_id"],
-            *sample["positive_image_ids"],
-        ):
-            if image in images and images[image] != k:
-                raise ValueError("OOF folds share an image ID")
-            images[image] = k
-        if family in families and families[family] != k:
-            raise ValueError("OOF folds share a query family")
-        families[family] = k
-    return fold, tensor_digest({"folds": fold, "families": components.tolist()})
+    """Use the architecture's single identity- and album-disjoint cross-fit rule."""
+    from rcr.common.crossfit import crossfit_folds
+
+    return crossfit_folds(samples, num_folds)
 
 
 def _grounding_items(cfg: dict, *, test_only=False):
-    """Fit album-OOF TRAIN grounding and full-TRAIN public predictions."""
+    """Fit identity-and-album OOF TRAIN grounding and full-TRAIN public predictions."""
     from rcr.common.data import sample_selection_texts, split_inputs, split_samples
 
     settings = cfg["grounding"]
@@ -708,8 +683,9 @@ def _train_grounding(cfg, tracker, arm=None):
         {
             "folds": fold,
             "sha256": fold_sha,
+            "identity_disjoint": True,
+            "album_disjoint": True,
             "image_disjoint": True,
-            "family_disjoint": True,
         },
     )
 

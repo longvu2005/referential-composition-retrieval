@@ -1,4 +1,4 @@
-"""Public TEST feature extension in separate roots, after the all-method lock."""
+"""Public TEST feature extension in separate roots, after the required pipeline lock."""
 
 from copy import deepcopy
 from pathlib import Path
@@ -46,7 +46,16 @@ def test_input_config(cfg):
     view = InferenceConfig(cfg)
     view.public_sources_reused = reuse
     root = Path(cfg["pipeline"]["output_root"]) / "public-test-features"
+    from rcr.common.official import manifest_path
+
+    if manifest_path(cfg).name.startswith("main-manifest-seed-"):
+        root = (
+            Path(cfg["pipeline"]["output_root"])
+            / f"seed-{cfg['pipeline']['seed']}"
+            / "public-test-features"
+        )
     if not reuse:
+        view["runtime"]["shared_features_read_only"] = False
         for key, name in (
             ("detection_cache", "detections"),
             ("crop_cache", "crops"),

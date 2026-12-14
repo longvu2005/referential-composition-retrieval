@@ -6,7 +6,7 @@ exactly one name from `ABLATION_REGISTRY` in `__init__.py`. Model mode keys are 
 `rerank.model.condition_reader_rank` is a positive hyperparameter; removing the reader
 uses `ablation: without-bilinear-reader`.
 
-`IdentityBoundReranker` creates `person_encoder`, `AdaptivePersonSceneInteraction`, `ResidualFusion`, `IdentityBoundPairReader`, and `PersonEvidencePooling`
+`IdentityBoundReranker` creates `person_encoder`, `AdaptivePersonSceneInteraction`, `DirectFusion`, `IdentityBoundPairReader`, and `PersonEvidencePooling`
 through overridable factories. Each ablation module replaces the affected
 component or evidence hook:
 
@@ -78,10 +78,14 @@ The flow suite only reads the frozen reference. Use the recorded CPU runtime
 for bit-exact comparisons; do not replace the reference to hide a regression.
 
 
-The B/C controls add five registry keys and a separate priority list. See
-[the control definitions, dependency scopes and commands](../../../../docs/whoweave_bc_controls.md)
-and the [archived plan](../../../../docs/whoweave_preregistration.yaml).
+The mechanism controls use the registry keys and priority list. See
+[the control definitions, dependency scopes and commands](../../../../docs/whoweave_controls.md).
 The historical adapter alone retains the old non-bijective reassignment and
 batch-offset seed for immutable golden regression. Production uses a stable,
 per-image cyclic derangement. Historical goldens cover only the original eleven
-keys; every new arm has separate production forward/backward/parity tests.
+keys; each registered arm has separate production forward/backward/parity tests.
+
+
+The frozen Subject reader is a main fitted stage shared by every registered
+ablation. Its identity-and-album OOF TRAIN views and full-TRAIN public VAL/TEST
+views enter both crop and APSI readers before each ablation's component replacement.

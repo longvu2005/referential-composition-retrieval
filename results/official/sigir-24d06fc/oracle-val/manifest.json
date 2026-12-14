@@ -1,0 +1,10 @@
+{
+  "format": "whoweave-val-probes-1",
+  "source_digest": "3be940e3e1c161fd34950b6ec1acd69c65281e4e7e45f6030db372c7be6663be",
+  "artifacts": {
+    "report.json": "2ae20bd047f6fa9da8c2eba2ecf82b64a6d0d77f64d266f8cb171804c953a621",
+    "oracle-membership-seed-0.npz": "1080fd5be06ab52229424148c38fd2583768f4777b99881e9e74099e8243cafc",
+    "oracle-membership-seed-7.npz": "1a288613943f12a5f5251e63f332c890e1b2ee6695e5dfa44321de82fe0abfe3",
+    "oracle-membership-seed-21.npz": "0193d6fcefc084618d0aab8e4e4abe220b819ee9a82369ad1c1c2c575f2ae9e6"
+  }
+}

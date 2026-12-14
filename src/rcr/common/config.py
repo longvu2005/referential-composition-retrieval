@@ -271,6 +271,8 @@ def validate_config(cfg, *, execution=False):
     _structure(scientific_config(cfg), _SCHEMA["science"])
     _validate_resolved_keys(cfg)
     pipeline_seeds(cfg)
+    if cfg["grounding"]["num_folds"] != 5:
+        raise ValueError("architecture cross-fitting requires five folds")
     if (
         cfg["pipeline"]["seed"] is not None
         and cfg["pipeline"]["seed"] not in cfg["pipeline"]["seeds"]

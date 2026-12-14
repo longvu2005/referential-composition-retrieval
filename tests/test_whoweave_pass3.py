@@ -474,7 +474,7 @@ def test_fixed_reranker_scoring_interface_and_ranking_ignore_labels(tmp_path, va
     )
     model = build_reranker(cfg).eval()
     with torch.no_grad():
-        model.residual_fusion.output_layer.weight.fill_(0.03)
+        model.fusion.output_layer.weight.fill_(0.03)
 
     # The production scorer itself must project labels out before model.forward.
     def public_only(module, args):

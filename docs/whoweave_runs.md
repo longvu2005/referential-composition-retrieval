@@ -1,6 +1,90 @@
 # Training and running WhoWeave
 
-Use the canonical [config](../configs/whoweave.yaml) and one driver:
+Configure `configs/whoweave.yaml` and a runtime YAML, then use the driver:
+
+```bash
+ALLOW_TEST=1 bash scripts/whoweave.bash seed 0
+ALLOW_TEST=1 bash scripts/whoweave.bash seed 7
+ALLOW_TEST=1 bash scripts/whoweave.bash seed 21
+bash scripts/whoweave.bash seeds-report
+```
+
+`seed` runs one complete main-only chain: frozen feature verification/build,
+grounding, coarse, fitted evidence, TRAIN/VAL evidence, Subject reader, reranker,
+VAL, main-only seed lock, then TEST. It never fits ablations. Before the first
+seed, `register-seed` pins the campaign source, scientific config and runtime.
+Every seed/resume must match it. All seeds use the configured `[0,7,21]` list;
+execution order does not change folding or initialization. `ALLOW_TEST=1` is
+required for the TEST part; without it the seed stops after TRAIN/VAL locking.
+The driver sets the TEST gate only after that lock. A verified lock precedes
+public TEST feature/evidence construction and evaluator label access. No fit or
+selection operation is allowed while the TEST gate is active.
+
+`PYTHON` defaults to `.venv-whoweave/bin/python`; `CONFIG` to
+`configs/whoweave.yaml`; `RUNTIME_CONFIG` to `configs/runtime/local.yaml`.
+`EXTRA` contains whitespace-separated dotted overrides. Keep scientific settings
+fixed across all three seeds. Runtime paths select the data/assets and output
+disk; `pipeline.output_root` and `pipeline.results_root` can point to another
+volume. Locked official roots retain the `official` namespace and must be
+separate rather than nested. Plan approximately 2.7 GB per seed plus shared caches and reader epoch
+snapshots (about 30 MB per seed at rank 32); actual disk usage depends on inputs.
+
+Set the four `data.*_cache` paths to existing frozen feature directories and
+`runtime.shared_features_read_only: true` to verify coverage and reuse them
+without writes. Set `supervision.cache_path` to the complete existing TRAIN
+alignment when using this mode. Incomplete/mismatched inputs fail closed.
+Missing public TEST features are built in a separate output-root directory after
+the lock, leaving source caches read-only. HF assets use `runtime.hf_home` and
+the pinned revisions. Check environment compatibility before running.
+
+```text
+<output_root>/
+  campaign.json
+  main-manifest-seed-<s>.json
+  seed-<s>/
+    grounding/{full,fold-0,...,fold-4}/
+    grounding/{reference-grounder.pt,reference-memberships.pt,selection.json,folds.json}
+    coarse/{last.pt,best.pt,epoch-*.pt,selected.yaml,selection.json}
+    evidence/{candidate-banks,condition-sentences.pt,scene-tokens.pt,...}
+    role-reader/{inner-0,...,inner-4,outer}/
+    role-reader/selection.json
+    fitted/{grounding,identity,pretrained,scene-basis,role-reader}.{pt,json}
+    rerank/main/{normalization.pt,normalization.json,last.pt,seed-<s>.pt,selection.json,...}
+    pipeline-lock.json
+```
+
+Both grounder and reader use `common/crossfit.py:crossfit_folds`: five connected
+components partitions over Subject identities and reference/all-positive albums,
+with image disjointness asserted. Components are greedily balanced by query
+count, independent of the seed. TRAIN gallery partitioning and album bootstrap
+are separate and unchanged.
+
+Grounding completes 15 epochs and selects 5/10/15 on VAL aligned-subject mean F1;
+its fold models predict at that selected epoch. Coarse completes 10 sampling
+epochs and selects 3/7/10 by VAL CandidateRecall@K. The reader completes 30 epochs
+per fold and saves each epoch's small weights and held-out TRAIN role loss.
+One common E minimizes pair-weighted mean held-out loss, earliest tie. Those
+exact epoch-E weights supply TRAIN views; a full-TRAIN reader fits E epochs for
+VAL/TEST. No VAL label enters E or the views. Reranker moments use TRAIN views;
+its 20 epochs select 5/10/15/20 by unrounded mean(Full, Macro), earliest tie.
+All stages are resumable; there is no early stopping, scheduler or warmup.
+
+A direct single-seed sequence uses:
+
+```bash
+run_stage() {
+  "$PYTHON" tools/run.py "$1" --config "$CONFIG" --runtime "$RUNTIME_CONFIG" --seed 0 "${@:2}"
+}
+run_stage train-grounding --set 'grounding.predict_splits=[val]'
+run_stage train-coarse --resume
+run_stage fit-evidence
+run_stage build-evidence --set 'evidence.splits=[train,val]'
+run_stage train-role-reader
+run_stage train-reranker --set ablation=null
+run_stage evaluate-reranker --split val --set ablation=null
+```
+
+The existing whole-workflow entry points also remain available:
 
 ```bash
 bash scripts/whoweave.bash train
@@ -8,181 +92,27 @@ bash scripts/whoweave.bash val
 bash scripts/whoweave.bash ablation <name|all|priority>
 bash scripts/whoweave.bash grounding-ablation <name|all>
 bash scripts/whoweave.bash lock
-# Only after explicit authorization for the locked final evaluation:
 ALLOW_TEST=1 bash scripts/whoweave.bash test
 ```
 
-`PYTHON` defaults to `.venv-whoweave/bin/python`; `CONFIG` defaults to
-`configs/whoweave.yaml`. `RUNTIME_CONFIG` defaults to `configs/runtime/local.yaml`. It may point to an
-external host override YAML; no server-specific config belongs in this repo.
-`EXTRA` supplies whitespace-separated dotted overrides,
-for example `EXTRA="wandb.enabled=true wandb.mode=online"` only after an explicit
-runtime opt-in. [Tracking](whoweave_tracking.md) defaults to disabled even with credentials. Local JSONL/CSV remain active in either mode or when disabled.
-`pipeline.seeds: [0,7,21]` is the only
-seed list. `pipeline.seed` is the execution selector, set through CLI `--seed s`.
-The driver resolves all learned paths together under `pipeline.output_root`:
+The `lock`/`test` matrix flow retains its complete registered-method requirements.
+Ablations inherit the main fitted Subject reader and use the existing registry's
+component replacements. Main-only seed locks do not authorize an ablation TEST.
 
-```text
-runs/official/whoweave-shared-anonymized-v1/seed-<s>/
-  grounding/{full,fold-0,...,fold-4}/
-  grounding/{reference-grounder.pt,reference-memberships.pt,selection.json,folds.json}
-  coarse/{last.pt,best.pt,epoch-*.pt,selected.yaml,selection.json}
-  evidence/{candidate-banks,condition-sentences.pt,condition-sentence-index.json,scene-tokens.pt,...}
-  rerank/main/{last.pt,seed-<s>.pt,epoch-*.pt,selection.json}
-  rerank/<ablation>/...
-  pipeline-lock.json
-```
+Published main results are `<results_root>/<val|test>/seed-<s>/` with immutable
+`metrics.json`, `per-query.npz` and `manifest.json`. VAL metrics include T/M swap
+records and accuracies by role-only/edited case, with missing-member coverage.
+`seeds-report` requires all three main VAL and TEST bundles and rebuilds the
+existing summary Markdown/CSV/JSON (mean ± sample SD, ddof=1), without requiring
+ablation bundles. Configuration/source/cohort/checkpoint mismatches are refused.
 
-`train` prepares the pinned assets and shared frozen features, then completes
-seed s's grounding → coarse → explicit TRAIN evidence fits → TRAIN/VAL evidence → reranker before moving to
-the next seed. **Do not invoke train until feature building and training have
-been approved.**
-
-Grounding trains all five folds and full TRAIN for 15 epochs. Full-TRAIN VAL
-selection at epochs 5/10/15 chooses the OOF epoch. Coarse trains 10 nominal
-sampling epochs (440 updates at the audited identity counts) and selects the highest VAL CandidateRecall@K at 3/7/10, breaking ties by earliest epoch.
-Reranker trains 20 epochs and selects on VAL at 5/10/15/20. See the
-[method](whoweave_method.md) for exact metrics, tie rules and conversion.
-No stage uses early stopping. No optimizer has a scheduler or warmup.
-
-## Text policy migration
-
-`whoweave-shared-anonymized-v1` applies the original retrieval anonymization to both
-branches. Earlier condition sentences used `a person` for both singletons.
-The method guide gives [exact prompts](whoweave_method.md#public-condition-text).
-Defaults use `cache/native-text-siglip2-whoweave-shared-anonymized-v1` for
-captions and new run/result roots. Check custom runtime overrides before
-launching. Keep prior files and their provenance intact. The historical O-S
-measurements predate this policy. No accuracy improvement has been established.
-
-| Input or stage | Required action per seed |
-|---|---|
-| Pinned image, detection, body, head and raw patch features | Reuse after checking encoder, preprocessing, content, coverage and row alignment. Encode missing patches for new candidate images. |
-| T_sel, full and OOF grounder, membership | Wording creates no new fit dependency. Retain independently verified, compatible same-seed artifacts. |
-| Caption vectors | Encode the anonymized body with the retrieval wrapper in a new text cache. |
-| Identity projections and coarse selection | Identity training does not consume the new wording. Re-evaluate compatible epoch projections on VAL with the new captions. Select by CandidateRecall@K, earliest tie, and publish a fresh bound checkpoint and selection. |
-| Top-K and tail | Recompute S_init order, caption z-scores and banks. |
-| Condition sentence | Export with the condition wrapper, separate index and readout. |
-| U and coordinates | Refit the rank-128 joint basis on TRAIN with the original sampling and multiplicity. Reproject patches with the new U. |
-| Normalization and scoring | Refit pair and image moments on TRAIN, train the reranker, select on VAL and regenerate reports and locks. |
-
-### Seed 0 commands
-
-Run in Bash with the pinned environment and configured data. The first command
-assumes compatible image and detection caches. For a cold start, run
-`run_stage prepare-assets` and `run_stage build-features` instead of the text-only
-command. Frozen feature extraction always uses seed 0.
+The fixed-checkpoint pair probe is TRAIN/VAL only:
 
 ```bash
-RUNTIME_CONFIG=${RUNTIME_CONFIG:-configs/runtime/local.yaml}
-run_stage() {
-  PYTHONPATH=src:. .venv-whoweave/bin/python tools/run.py "$1" \
-    --config configs/whoweave.yaml --runtime "$RUNTIME_CONFIG" --seed 0 "${@:2}"
-}
-run_stage build-features --part text
+python tools/probes.py --config configs/whoweave.yaml --kind condition-swaps --split val --output /path/to/fresh/probes
 ```
 
-The CLI combines identity fitting and selection in `train-coarse`. It has no
-selection-only import of historical projections. Its resume signature includes
-the caption cache and source. An old checkpoint cannot resume across this policy
-change. The following cold-start commands are for a separately authorized new
-upstream fit only. Omit grounding when its compatible outputs are present.
-Omit both commands if valid new-policy selection artifacts already exist.
-
-```bash
-run_stage train-grounding --set 'grounding.predict_splits=[val]'
-run_stage train-coarse --resume
-```
-
-After verifying the new VAL selection, run the same-seed downstream stages.
-
-```bash
-run_stage fit-evidence
-run_stage build-evidence --part all --set 'evidence.splits=[train,val]'
-run_stage train-reranker --set ablation=null
-run_stage evaluate-reranker --split val --set ablation=null
-```
-
-`fit-evidence` builds the TRAIN bank, encodes shared sentences and fits U.
-`build-evidence` retains compatible splits and completes TRAIN/VAL.
-For the bank alone use `run_stage build-evidence --part candidate-bank` after
-the identity phase exists. `train-reranker` fits or verifies TRAIN normalization
-before optimization. New artifacts bind the selected coarse SHA and current
-source/config. Never relabel a previous `selected.yaml` or overwrite old runs.
-
-The neural checkpoints retain model/optimizer states, explicit null scheduler
-and AMP scaler states (AMP scaling is unused), all RNG states and progress,
-source/config/runtime signatures and upstream identities. Grounding and
-reranker resume at completed epoch boundaries; an interrupted partial epoch is
-replayed from its saved boundary. Coarse resumes at saved batch boundaries,
-including sampler state and planned batches. The driver resumes compatible
-completed or partial stages and refuses changed inputs. Do not overwrite output
-paths. Checkpoints from previous artifact formats require retraining.
-
-`val` evaluates each selected checkpoint with its own seed evidence and publishes
-immutable results. After all required ablations complete TRAIN/VAL, `lock` binds
-main and every registered non-exploratory variant for all three seeds. `test`
-checks the complete official manifest, extends public frozen features, predicts
-TEST membership, builds separate label-free TEST evidence and evaluates every
-locked method. TEST labels are decoded only by the evaluator after scoring and
-a fresh manifest check. No training, normalization or selection occurs here.
-See [Python guards and data boundaries](whoweave_test_boundary.md) and
-[prior TEST exposure](whoweave_test_history.md).
-`ablation` retrains each of the 15 registered replacements for all three seeds
-with the same 20-epoch selection protocol. Reranker-only arms share same-seed
-upstream inputs, shared sentences and U. Evaluate the main split first for paired deltas.
-
-Evidence builders verify provenance and hashes before reuse and skip completed
-parts/splits. Per-seed evidence is built serially; only one large scene-unit
-memmap exists at a time. TEST evidence uses separate paths and does not rewrite TRAIN/VAL files. Keep
-selection records, selected checkpoints, pipeline locks and last.pt for resume.
-No snapshots are automatically pruned; see the static audit for safe archival
-choices and disk estimates.
-
-Prepared scene-image export and missing-image listing remain available through
-`export-scene-inputs` and `build-evidence --part scene-tokens --list-missing-images`.
-Pass `--seed s` so both use the same pipeline inventory. Prepared JPEGs must use
-the configured 256-pixel letterbox and JPEG quality 95. Export and original-image
-encoding are bit-identical only with the same Pillow/libjpeg decode runtime.
-
-Run CPU tests and lint as listed in AGENTS.md. The immutable torch 2.5.1 golden
-fixtures retain the historical two-bank mathematical regression in a test-only
-adapter; production code only consumes one matching pipeline. No fixture bytes
-or tolerances changed. Exact resume is tested on CPU with dropout and shuffling;
-GPU determinism must still be verified on the pinned official runtime.
-
-See [the static audit](whoweave_pipeline_audit.md) for leakage, hashes, validation
-cost, disk usage, verification and remaining reproducibility limits.
-
-
-Scientific configuration and runtime precedence: strict `configs/whoweave.yaml`
-→ `configs/runtime/local.yaml` → optional `--runtime FILE` (driver:
-`RUNTIME_CONFIG=FILE`) → dotted `--set` (`EXTRA`) → CLI seed/split selectors.
-Runtime patches can only contain registered runtime fields. Effective internal
-snapshots carry `_resolved: true` and are validated too; they are generated
-records, not another scientific default source. Use the architecture declarations
-for shared dimensions; all seed artifacts are derived in `seed_config`.
-
-The scientific digest excludes runtime/derived fields. Provenance records the
-full resolved config and runtime override values separately. Numerical runtime
-is still bound independently: moving an image directory does not change the
-scientific digest; changing CUDA, decoder or batch arithmetic is not claimed
-numerically neutral. All encoding/retrieval/projection/normalization batch sizes
-remain scientific. W&B settings and thread/device/path controls are runtime.
-
-The populated official environment lock records both local source-file SHA-256s
-from the owner-provided verified 2026-12-12 host snapshots. Production commands
-refuse a null or mismatched lock; CPU tests explicitly monkeypatch the host check
-for synthetic configurations. No test environment variable enables production
-execution. Git provenance uses posix_spawn-compatible read-only subprocesses on
-macOS/Linux and does not need an Objective-C fork-safety environment override.
-
-See the [config audit](whoweave_pipeline_audit.md#canonical-config-and-fitted-phase-audit-2026-12-12)
-and [configuration inventory](whoweave_config_inventory.md). Resolve its Owner decisions
-needed before declaring the experiments locked. No official training was run.
-
-Control scopes and VAL-only probes are documented in [B/C controls](whoweave_bc_controls.md). Historical VAL runs have separate provenance.
-
-For synthetic reproduction, offline installation, saved table rebuilding and
-prediction re-evaluation, see [reproduction](whoweave_reproduction.md).
-These write separate reproduction outputs and never start a real TEST run.
+Use `--split train` for TRAIN pairs. These probes never fit a model or open TEST.
+See [the method](whoweave_method.md), [protocol](benchmark_protocol.md),
+[TEST boundary](whoweave_test_boundary.md), [results](whoweave_results.md) and
+[tracking](whoweave_tracking.md) for their contracts.

@@ -385,6 +385,7 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
                 "train-coarse",
                 "fit-evidence",
                 "build-evidence",
+                "train-role-reader",
                 "train-reranker",
             ]
             * 3
@@ -395,7 +396,7 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
                     "--seed" in c and c[c.index("--seed") + 1] == str(seed)
                     for c in commands
                 )
-                == 5
+                == 6
             )
     elif arguments == ["val"]:
         assert names == ["evaluate-reranker"]

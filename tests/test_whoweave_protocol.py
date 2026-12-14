@@ -79,7 +79,7 @@ def test_hand_computed_membership_f1_and_selection_ties():
     ) > selection_key("rerank", {"full_map": 0.6, "macro_full_map": 0.4}, 10)
 
 
-def test_album_query_family_fold_isolation():
+def test_identity_album_fold_isolation():
     rows = [
         {
             "sample_id": "a",
@@ -100,6 +100,17 @@ def test_album_query_family_fold_isolation():
             "positive_image_ids": ["v_3"],
         },
     ]
+    rows.extend(
+        dict(
+            sample_id=f"extra-{i}",
+            query_image_id=f"extra{i}_1",
+            target_image_id=f"extra{i}_2",
+            positive_image_ids=[f"extra{i}_2"],
+        )
+        for i in range(3)
+    )
+    for i, row in enumerate(rows):
+        row["subjects"] = [{"identity_ids": [f"person-{i}"]}]
     first, digest = grounding_folds(rows, 5)
     assert first["a"] == first["b"] and first["a"] != first["c"]
     assert grounding_folds(rows, 5) == (first, digest)
@@ -233,6 +244,11 @@ def test_coarse_validation_does_not_perturb_optimizer(tmp_path):
 def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     """Real orchestration/optimizers, synthetic frozen vectors, no image encoders."""
     from conftest import prepared_workflow
+    from reader_helpers import tiny_loader
+
+    from rcr.whoweave.reader import model as reader_model
+
+    monkeypatch.setattr(reader_model, "load_condition_text_encoder", tiny_loader)
 
     from rcr.common.config import save_config
     from rcr.common.io import sha256_file
@@ -244,7 +260,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     from rcr.whoweave.grounding import train as grounding
     from tools.run import main
 
-    cfg = prepared_workflow(tmp_path / "inputs")
+    cfg = prepared_workflow(tmp_path / "inputs", train_queries=1, identity_groups=5)
     cfg["pipeline"].update(
         seed=None,
         seeds=[0, 7, 21],
@@ -259,8 +275,9 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         matching_rank=4,
         token_length=32,
         threads=1,
-        num_folds=2,
+        num_folds=5,
     )
+    cfg["role_reader"]["epochs"] = 2
     cfg["rerank"]["train"].update(
         epochs=2,
         validation_epochs=[1, 2],
@@ -366,12 +383,19 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
             args += ["--set", *sets]
         return main(args)
 
+    from rcr.common import official
+
+    # The fixture completes explicitly shortened budgets; full schedules remain
+    # enforced by independent official-authorization tests.
+    monkeypatch.setattr(official, "validate_official_schedule", lambda cfg: None)
     hashes = []
     for seed in (0, 7, 21):
+        call("register-seed", seed)
         call("train-grounding", seed)
         call("train-coarse", seed)
         call("fit-evidence", seed)
         call("build-evidence", seed)
+        call("train-role-reader", seed)
         call("train-reranker", seed)
         bound = seed_config(cfg, seed)
         record = pipeline_lock(bound)
@@ -383,6 +407,11 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         assert phase["details"]["train_sentence_digest"] == training_sentence_digest(
             bound
         )
+        call("evaluate-reranker", seed, "val")
+        call("lock-seed", seed)
+        from rcr.common.campaign import verify_seed
+
+        assert verify_seed(bound)["methods"] == ["main"]
         hashes.append(sha256_file(bound["grounding"]["predictions_path"]))
         call("train-grounding", seed)  # compatible reuse
         call("build-evidence", seed)  # provenance checked, no rebuild
@@ -514,11 +543,20 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     assert len(collect(cfg, "test")["grounding"]) == 4
     monkeypatch.delenv("WHOWEAVE_TEST_GATE")
     monkeypatch.delenv("ALLOW_TEST")
-    assert all(
-        path.read_bytes() == original for path, original in control_states.items()
-    )
+    for path, original in control_states.items():
+        assert path.read_bytes() == original, path
     summary = json.loads((tmp_path / "official/published/summary.json").read_text())
     assert any(row["row_type"] == "paired_seed_delta" for row in summary["rows"])
+    main_summary = call("seeds-report")
+    assert all(
+        r["configuration"] in ("WhoWeave", "Initial retrieval")
+        or (
+            r["configuration"].startswith("WhoWeave − ")
+            and r["row_type"] == "binding_diagnostic"
+        )
+        for r in main_summary["rows"]
+    )
+    assert {r["split"] for r in main_summary["rows"]} == {"val", "test"}
     # Every fitted phase must remain present and byte-identical during inference.
     from rcr.whoweave.evidence.fitted import phase_path
 
@@ -528,6 +566,7 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         "identity",
         "pretrained",
         "scene-basis",
+        "role-reader",
         "normalization",
     ):
         path = phase_path(bound, phase)

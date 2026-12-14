@@ -14,22 +14,37 @@ def condition_body(text: str) -> str:
     return PREFIX.sub("", normalized).rstrip(" .;!?")
 
 
-def canonical_condition(sample: dict) -> str:
-    """Apply the original retrieval wording independently of predicted membership."""
+def condition_spans(sample: dict) -> tuple[str, list[tuple[int, int, int]]]:
+    """Anonymize public mentions and retain character spans in Subject list order."""
     subjects = sample["subjects"]
-    ids = {str(s["subject_id"]) for s in subjects}
-    if len(ids) != len(subjects) or not 1 <= len(ids) <= 2:
+    slots = {str(s["subject_id"]): k for k, s in enumerate(subjects)}
+    if len(slots) != len(subjects) or not 1 <= len(slots) <= 2:
         raise ValueError("public Subject IDs must be distinct, with one or two slots")
-
-    def anonymize(mention: re.Match) -> str:
+    body = condition_body(sample["final_change"])
+    pieces, spans, cursor, size = [], [], 0, 0
+    for mention in MENTION.finditer(body):
+        before = body[cursor : mention.start()]
+        pieces.append(before)
+        size += len(before)
         subject_id = mention["id"]
-        if subject_id not in ids:
+        if subject_id not in slots:
             raise ValueError(f"public condition mentions unknown Subject {subject_id}")
-        if mention["group"]:
-            return "a group of people"
-        return "a person" if subject_id == "1" else "another person"
+        phrase = (
+            "a group of people"
+            if mention["group"]
+            else ("a person" if subject_id == "1" else "another person")
+        )
+        spans.append((size, size + len(phrase), slots[subject_id]))
+        pieces.append(phrase)
+        size += len(phrase)
+        cursor = mention.end()
+    pieces.append(body[cursor:])
+    return "".join(pieces), spans
 
-    return MENTION.sub(anonymize, condition_body(sample["final_change"]))
+
+def canonical_condition(sample: dict) -> str:
+    """Public retrieval wording independently of predicted membership."""
+    return condition_spans(sample)[0]
 
 
 def condition_prompt(sample: dict) -> str | None:

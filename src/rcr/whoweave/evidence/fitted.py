@@ -12,7 +12,14 @@ from rcr.whoweave import IMAGE_FEATURE_NAMES, PUBLIC_TEXT_POLICY, scorer_schema
 
 FORMAT = "whoweave-fitted-phase-2"
 PHASES = frozenset(
-    {"grounding", "identity", "pretrained", "scene-basis", "normalization"}
+    {
+        "grounding",
+        "identity",
+        "pretrained",
+        "scene-basis",
+        "role-reader",
+        "normalization",
+    }
 )
 
 
@@ -147,7 +154,6 @@ def load_phase(cfg, phase, *, _seen=None):
     import json
 
     cfg = getattr(cfg, "locked_config", cfg)
-
     path = phase_path(cfg, phase)
     sidecar = path.with_suffix(".json")
     if not path.is_file() or not sidecar.is_file():

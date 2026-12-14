@@ -133,7 +133,7 @@ class SceneTokenCache:
 class RerankerEvidence:
     """Frozen inputs and packed Top-K evidence per coarse seed and split."""
 
-    def __init__(self, cfg: dict, splits, device: str):
+    def __init__(self, cfg: dict, splits, device: str, *, load_reader=True):
         from rcr.whoweave.evidence.fitted import verify_evidence_phases
 
         splits = validate_splits(cfg, splits)
@@ -212,6 +212,10 @@ class RerankerEvidence:
                         "train"
                     )
                 self.banks[split].append(self._pack(raw, ident))
+        if load_reader:
+            from rcr.whoweave.reader.views import attach_views
+
+            attach_views(cfg, self)
 
     def load_context(self, cfg: dict, det_image: Tensor) -> None:
         """Load APSI patches and geometry; alternative contexts replace this hook."""
@@ -425,6 +429,7 @@ def public_evidence(ev):
         "device",
         "dtype",
         "image_ids",
+        "condition_views",
     )
     return SimpleNamespace(
         **{key: getattr(ev, key) for key in fields if hasattr(ev, key)}

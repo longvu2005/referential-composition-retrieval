@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 import torch
 import torch.nn.functional as F
+from test_naming_contracts import GOLDEN_ABLATIONS
 
 from rcr.common.config import load_config, validate_config
 from rcr.common.protocol import selection_key
 from rcr.common.runtime import rng_state, seed_everything
 from rcr.common.torch_io import tensor_digest
 from rcr.whoweave.ablation import (
-    LEGACY_ABLATIONS,
     load_reranker_evidence,
     normalization_probe,
 )
@@ -305,7 +305,7 @@ def test_full_train_probe_order_chunk_direct_and_no_rng_sampling(production):
         fit_normalization_moments(ev, runs, pool[:2], cfg)
 
 
-@pytest.mark.parametrize("arm", [None, *LEGACY_ABLATIONS])
+@pytest.mark.parametrize("arm", [None, *GOLDEN_ABLATIONS])
 def test_production_repeat_determinism_and_stable_rankings(production, arm):
     cfg = production
     cfg["ablation"] = arm
@@ -325,7 +325,7 @@ def test_production_repeat_determinism_and_stable_rankings(production, arm):
         scores.argsort(dim=-1, descending=True, stable=True),
         chunked.argsort(dim=-1, descending=True, stable=True),
     )
-    # The removed historical diagnostics never fed the residual reader.
+    # The direct scorer accepts only the two declared image features.
     run["identity_confidence"] = torch.full_like(scores, 1e6)
     run["bound_context_scores"] = torch.full_like(scores, -1e6)
     assert torch.equal(scores, score_shortlist(ev, a, stats, run, 3))

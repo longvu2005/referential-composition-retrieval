@@ -92,12 +92,18 @@ evidence:
     max_sampled_patches: 400000
     max_crop_images: 6000
     max_sampled_crops: 100000
+role_reader:
+  epochs: 30
+  batch_size: 32
+  lr: 0.001
+  weight_decay: 0.0001
+  rank: 32
 rerank:
   model:  # APSI and direct scoring.
     person_evidence_dim: 8
     person_hidden_dim: 16
     # Direct rho takes 2 * person_evidence_dim plus [z_caption, log1p(n)].
-    residual_hidden_dim: 32
+    fusion_hidden_dim: 32
     condition_reader_rank: 16
     apsi:
       grid_size: 8

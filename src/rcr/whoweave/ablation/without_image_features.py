@@ -7,10 +7,10 @@ from torch import Tensor
 from torch.nn import Module
 
 from rcr.whoweave.ablation.shared_initialization import SharedInitializationAblation
-from rcr.whoweave.rerank.model import ResidualFusion
+from rcr.whoweave.rerank.model import DirectFusion
 
 
-class ZeroImageFeatureFusion(ResidualFusion):
+class ZeroImageFeatureFusion(DirectFusion):
     def image_features(self, run: dict, pick: Tensor, stats: dict) -> Tensor:
         """Standardized image evidence [B, K, 2]."""
         return torch.zeros_like(super().image_features(run, pick, stats))

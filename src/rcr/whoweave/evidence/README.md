@@ -42,6 +42,17 @@ binds public sample IDs to rows and records the seed, membership SHA and
 encoder contract. Missing text has no lookup row. New splits append rows.
 This cache is independent of the initial retrieval caption readout.
 
+## Frozen Subject views
+
+After TRAIN/VAL evidence is built, `train-role-reader` fits five identity/album
+fold readers for 30 epochs, selects a single E by pair-weighted held-out TRAIN
+loss, and fits full TRAIN for E epochs. `fitted/role-reader.pt` stores OOF TRAIN
+views, public VAL views, the full reader and input bindings. Every epoch snapshot
+is kept under `role-reader/inner-F/`. Crop and APSI use per-Subject vectors;
+global/image features retain the shared sentence. Public TEST views are encoded
+with the frozen full-TRAIN reader after the lock. No label bank enters this
+view computation. One Subject or a missing mention keeps the shared vector.
+
 ## Scene tokens
 
 `scene-tokens` applies the locked JPEG quality 95 round trip after a 256-pixel
@@ -67,7 +78,7 @@ absent inputs and writes `DIR/image-inventory.txt`, without models or originals.
 `export-scene-inputs --split train|val|test|all --output-dir DIR` exports originals;
 `--exclude-present-in DIR` filters by existing filenames. Export writes its
 inventory before images and requires non-null JPEG quality. See the
-[host transfer workflow](../../../../docs/whoweave_runs.md).
+[run guide](../../../../docs/whoweave_runs.md).
 
 TEST-only builds require the fitted TRAIN/VAL scene-token cache. They reuse the
 basis and retained coordinates exactly and encode only missing TEST candidates.
@@ -84,7 +95,8 @@ membership and coarse checkpoint bindings before scoring. Builders write
 numerical runtime and artifact SHA. Frozen source feature caches keep their
 original layout, keys and identities.
 
-TEST requires the complete official seed × method manifest, the driver gate record
+TEST requires the verified main-only seed or complete official matrix manifest,
+the driver gate record
 and the relevant `evidence.allow_test` / `rerank.evaluate.allow_test` flag.
 TEST bank construction also verifies each coarse
 checkpoint against the adjacent `selected.yaml`: checkpoint hash, scoring

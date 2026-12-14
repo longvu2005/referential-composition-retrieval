@@ -23,7 +23,7 @@ import torch
 
 from rcr.common.io import sha256_file
 from rcr.common.provenance import source_digest
-from rcr.whoweave.ablation import LEGACY_ABLATIONS, build_reranker
+from rcr.whoweave.ablation import build_reranker
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "whoweave-golden-trace-1"
@@ -41,6 +41,8 @@ LEGACY = {
     "without-position-logits": "no-position",
     "with-appearance-affinity": "person-term",
 }
+
+GOLDEN_ABLATIONS = tuple(k for k in LEGACY if k not in ("main", "sentence-condition"))
 
 
 def tensor_bytes(value):
@@ -154,7 +156,7 @@ class Recorder:
                 "scene_interaction",
                 "person_encoder",
                 "person_pooling",
-                "residual_fusion",
+                "fusion",
             ):
 
                 def hook(module, args, output, key=key):
@@ -357,14 +359,14 @@ def main(argv=None):
     capture = commands.add_parser("dump")
     capture.add_argument("--output", type=Path, required=True)
     capture.add_argument("--threads", type=int)
-    capture.add_argument("--arm", choices=["main", *LEGACY_ABLATIONS], action="append")
+    capture.add_argument("--arm", choices=["main", *GOLDEN_ABLATIONS], action="append")
     diff = commands.add_parser("compare")
     diff.add_argument("left", type=Path)
     diff.add_argument("right", type=Path)
-    diff.add_argument("--arm", choices=["main", *LEGACY_ABLATIONS], action="append")
+    diff.add_argument("--arm", choices=["main", *GOLDEN_ABLATIONS], action="append")
     args = parser.parse_args(argv)
     if args.command == "dump":
-        dump(args.output, args.arm or ["main", *LEGACY_ABLATIONS], args.threads)
+        dump(args.output, args.arm or ["main", *GOLDEN_ABLATIONS], args.threads)
         return 0
     result = compare(args.left, args.right, args.arm)
     print(json.dumps(result, indent=2))
