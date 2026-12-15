@@ -84,20 +84,22 @@ run_stage train-reranker --set ablation=null
 run_stage evaluate-reranker --split val --set ablation=null
 ```
 
-The existing whole-workflow entry points also remain available:
+## Extending a completed main campaign
+
+Use [the SIGIR queue](sigir_matrix.md) with the original runtime file and
+existing campaign paths. Each reranker reuses its seed's upstream artifacts.
+Standalone grounding controls stop at grounding. Complete all VAL diagnostics
+and the paper report before the matrix lock. A main-only seed lock cannot
+authorize an arm. The TEST driver reuses existing main results and evidence.
 
 ```bash
-bash scripts/whoweave.bash train
-bash scripts/whoweave.bash val
-bash scripts/whoweave.bash ablation <name|all|priority>
-bash scripts/whoweave.bash grounding-ablation <name|all>
-bash scripts/whoweave.bash lock
-ALLOW_TEST=1 bash scripts/whoweave.bash test
+python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute
+# Only after separate TEST authorization
+ALLOW_TEST=1 python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute --include-locked-test
 ```
 
-The `lock`/`test` matrix flow retains its complete registered-method requirements.
-Ablations inherit the main fitted Subject reader and use the existing registry's
-component replacements. Main-only seed locks do not authorize an ablation TEST.
+For separate exploratory VAL work, `ablation <name|all|priority>` and
+`grounding-ablation <name|all>` remain available on the driver.
 
 Published main results are `<results_root>/<val|test>/seed-<s>/` with immutable
 `metrics.json`, `per-query.npz` and `manifest.json`. VAL metrics include T/M swap

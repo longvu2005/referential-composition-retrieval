@@ -12,7 +12,7 @@ uses no reference–candidate Hungarian assignment. Grounder decoding and
 detection-to-GT alignment for supervision retain their solvers.
 The [method guide](docs/whoweave_method.md)
 maps the equations to their implementation; [ablations](src/rcr/whoweave/ablation/README.md)
-replace one component through the `ablation` key.
+select the scorer and condition evidence through the `ablation` key.
 
 ```text
 images + public text → BPJDet / frozen SigLIP 2 → crops, image globals, text
@@ -49,14 +49,14 @@ Torch kernels can round the final FP32 bits differently.
 ## Run
 
 ```bash
-ALLOW_TEST=1 bash scripts/whoweave.bash seed 0
+# For an authorized main campaign only
+for seed in 0 7 21; do ALLOW_TEST=1 bash scripts/whoweave.bash seed "$seed"; done
 bash scripts/whoweave.bash seeds-report
-bash scripts/whoweave.bash train
-bash scripts/whoweave.bash val
-bash scripts/whoweave.bash ablation <name|all>
-bash scripts/whoweave.bash lock
-# Only after explicit authorization for the locked final evaluation:
-ALLOW_TEST=1 bash scripts/whoweave.bash test
+
+# Start here for ablations of an already completed campaign
+python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute
+# After separate authorization for the final locked stage
+ALLOW_TEST=1 python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute --include-locked-test
 ```
 
 `train` prepares shared frozen features, then runs each complete independent
@@ -64,9 +64,8 @@ pipeline for seeds **[0,7,21]**, with all learned outputs in
 `runs/official/whoweave-shared-anonymized-v1/seed-<s>/`. Grounding selects at 5/10/15 of 15 epochs; coarse
 selects at 3/7/10 of 10 sampling epochs (440 updates); five 30-epoch reader
 curves select E on TRAIN, then refit full TRAIN for E epochs; reranking selects at
-5/10/15/20 of 20 epochs. Budgets always complete. TEST verifies locked models and
-config before predicting public TEST membership and extending evidence without
-refitting. The registered controls reuse the same seed-local frozen evidence.
+5/10/15/20 of 20 epochs. Budgets always complete. The main seed driver verifies its lock before
+extending public TEST evidence. The study verifies and reuses those artifacts. The registered controls reuse the same seed-local frozen evidence.
 Training is staged. Same-detection evidence is softly pooled, with no target
 one-to-one assignment or hard conjunction. A separately fitted Subject reader supplies sentence-centered role differences
 to crops and APSI; the global channel keeps the sentence vector. Five identity-
@@ -89,7 +88,7 @@ Final unified-run measurements are pending. Evaluations automatically publish
 ablations use `ablations/<name>/<split>/seed-<s>/` in that tree. Every seed evaluates its own selected upstream models. Report **Mean ± sample
 Std**, **n=3**, **ddof=1**, over independent pipeline seeds **[0,7,21]**.
 `summary.md`, `.csv` and
-`.json` are rebuilt after each evaluation. Manifests pin inputs and refuse mixed
+`.json` are rebuilt explicitly for complete cohorts. Manifests pin inputs and refuse mixed
 or overwritten runs. The [results guide](docs/whoweave_results.md) specifies
 all fields and paired album-bootstrap comparisons. Historical measurements
 remain in [results/experiments/](results/experiments/README.md).
@@ -128,4 +127,4 @@ No LICENSE file is present. Licensing terms have not yet been supplied.
 
 For the official study use the [SIGIR queue](docs/sigir_matrix.md). It fixes the three seeds, method list, VAL diagnostics and complete pre-TEST lock. The generic ablation commands include other research arms.
 
-The [control guide](docs/whoweave_controls.md) defines paired reranker and grounding ablations, TRAIN/VAL fixed-checkpoint probes. `ablation priority` is distinct from `ablation all`.
+The [control guide](docs/whoweave_controls.md) defines paired reranker arms, standalone grounding arms and fixed-checkpoint diagnostics. `ablation priority` is distinct from `ablation all`.

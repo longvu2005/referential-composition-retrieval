@@ -9,18 +9,24 @@ from pathlib import Path
 from rcr.common.io import sha256_file, write_json
 from rcr.common.runtime import numerical_runtime
 
+REPOSITORY = Path(__file__).resolve().parents[3]
+# Pin the inventory itself. Editing the exception list or a reference hash must
+# never make a changed training source look like the original campaign.
+INVENTORY_SHA256 = "b64cbb490ed949b7736a32ef31cc29753ba61bdb30aaebf3b0a5bcdaad12c5e3"
 
-@lru_cache(maxsize=1)
-def source_digest() -> str:
-    """Hash production Python sources by relative path and exact file contents."""
-    root = Path(__file__).resolve().parents[1]
-    digest = hashlib.sha256()
+
+def _inventory():
+    path = REPOSITORY / "configs/main_source.json"
+    if not path.is_file() or sha256_file(path) != INVENTORY_SHA256:
+        return None
+    return json.loads(path.read_text())
+
+
+def _sources():
+    root = REPOSITORY / "src/rcr"
     for path in sorted(root.rglob("*.py")):
-        if path.name.startswith("._") or "__pycache__" in path.parts:
-            continue
-        digest.update(str(path.relative_to(root)).encode())
-        digest.update(path.read_bytes())
-    repository = root.parents[1]
+        if not path.name.startswith("._") and "__pycache__" not in path.parts:
+            yield str(path.relative_to(root)), path
     for name in (
         "tools/run.py",
         "tools/probes.py",
@@ -33,9 +39,70 @@ def source_digest() -> str:
         "src/rcr/common/config_schema.json",
         "requirements/whoweave-environment.json",
     ):
-        digest.update(name.encode())
-        digest.update((repository / name).read_bytes())
+        yield name, REPOSITORY / name
+
+
+@lru_cache(maxsize=1)
+def source_digest() -> str:
+    """Keep the original path/byte stream as the fallback, including additions."""
+    digest = hashlib.sha256()
+    actual = {}
+    for label, path in _sources():
+        data = path.read_bytes()
+        digest.update(label.encode())
+        digest.update(data)
+        actual[str(path.relative_to(REPOSITORY))] = hashlib.sha256(data).hexdigest()
+    inventory = _inventory()
+    if inventory:
+
+        def protected(files):
+            return {
+                k: v
+                for k, v in files.items()
+                if not any(
+                    k == p or (p.endswith("/") and k.startswith(p))
+                    for p in inventory["extension"]
+                )
+            }
+
+        if protected(actual) == protected(inventory["files"]):
+            return inventory["source_digest"]
     return digest.hexdigest()
+
+
+def extension_digest():
+    inventory = _inventory()
+    if not inventory or source_digest() != inventory["source_digest"]:
+        raise ValueError("main source inventory or protected sources differ")
+    digest = hashlib.sha256()
+    for name in inventory["extension"]:
+        root = REPOSITORY / name
+        for path in sorted(root.rglob("*")) if name.endswith("/") else [root]:
+            if (
+                path.name.startswith("._")
+                or "__pycache__" in path.parts
+                or path.name == ".DS_Store"
+                or path.is_dir()
+            ):
+                continue
+            digest.update(str(path.relative_to(REPOSITORY)).encode() + b"\0")
+            digest.update(bytes.fromhex(sha256_file(path)))
+    return digest.hexdigest()
+
+
+def fit_extension(directory, *, create=False):
+    """Bind the extension before normalization/fit, never adopt an old output."""
+    directory = Path(directory)
+    path = directory / "extension.json"
+    record = {"extension_digest": extension_digest()}
+    if create and not path.exists():
+        if any(p for p in directory.glob("*") if not p.name.startswith("._")):
+            raise ValueError(f"unversioned ablation fit: {directory}")
+        directory.mkdir(parents=True, exist_ok=True)
+        write_json(path, record)
+    if not path.exists() or json.loads(path.read_text()) != record:
+        raise ValueError(f"ablation extension differs: {directory}")
+    return path
 
 
 def config_digest(cfg: dict) -> str:

@@ -16,6 +16,7 @@ from rcr.common.config import load_config
 from rcr.common.io import sha256_file, write_json
 from rcr.common.official import (
     MATRIX,
+    campaign_inputs,
     manifest_path,
     official_methods,
     validate_official_roots,
@@ -23,7 +24,7 @@ from rcr.common.official import (
     verify_official_manifest,
 )
 from rcr.common.protocol import pipeline_seeds, require_training
-from rcr.common.provenance import source_digest
+from rcr.common.provenance import extension_digest, source_digest
 from rcr.whoweave.grounding.paper import ARMS
 
 
@@ -34,53 +35,18 @@ def plan(cfg, config, runtime):
         raise ValueError("expected canonical SIGIR configuration")
     validate_official_roots(cfg)
     validate_official_schedule(cfg)
-    results = Path(cfg["pipeline"]["results_root"])
 
     def stage(name, *flags):
         return [sys.executable, "tools/run.py", name, *args, *map(str, flags)]
 
-    yield "text", stage("build-features", "--part", "text")
-    # As in the main driver, train-coarse builds TRAIN slot labels against
-    # its validated split cache and saves them for the following seeds.
     for seed in seeds:
-        for name in (
-            "train-grounding",
-            "train-coarse",
-            "fit-evidence",
-            "build-evidence",
-            "train-role-reader",
-        ):
-            yield (
-                f"{name}-{seed}",
-                stage(
-                    name,
-                    "--seed",
-                    seed,
-                    *(["--resume"] if name == "train-coarse" else []),
-                ),
-            )
-    for method in official_methods():
-        assignment = "ablation=" + ("null" if method == "main" else method)
-        for seed in seeds:
-            yield (
-                f"fit-{method}-{seed}",
-                stage("train-reranker", "--seed", seed, "--set", assignment),
-            )
-        for seed in seeds:
+        for method in official_methods()[1:]:
+            flags = ("--seed", seed, "--set", "ablation=" + method)
+            yield f"fit-{method}-{seed}", stage("train-reranker", *flags)
             yield (
                 f"val-{method}-{seed}",
-                stage(
-                    "evaluate-reranker",
-                    "--paper",
-                    "--seed",
-                    seed,
-                    "--split",
-                    "val",
-                    "--set",
-                    assignment,
-                ),
+                stage("evaluate-reranker", "--paper", "--split", "val", *flags),
             )
-    for seed in seeds:
         for arm in ARMS:
             yield (
                 f"fit-{arm}-{seed}",
@@ -90,17 +56,21 @@ def plan(cfg, config, runtime):
             f"val-grounders-{seed}",
             stage("evaluate-grounders", "--split", "val", "--seed", seed),
         )
+        yield (
+            f"interim-{seed}",
+            [
+                sys.executable,
+                "tools/sigir_report.py",
+                *args,
+                "--split",
+                "val",
+                "--seed",
+                str(seed),
+            ],
+        )
     yield (
-        "oracle-val",
-        [
-            sys.executable,
-            "tools/probes.py",
-            *args,
-            "--kind",
-            "oracle-membership",
-            "--output",
-            str(results / "oracle-val"),
-        ],
+        "diagnostics-val",
+        [sys.executable, "tools/probes.py", *args, "--kind", "study", "--split", "val"],
     )
     yield (
         "report-val",
@@ -143,12 +113,18 @@ def main():
         return
     if args.include_locked_test and os.getenv("ALLOW_TEST") != "1":
         parser.error("explicit ALLOW_TEST=1 required for the final locked stage")
-    root = Path(cfg["pipeline"]["output_root"]) / "queue"
+    from rcr.common.runtime import check_environment
+
+    check_environment(cfg)
+    campaign = campaign_inputs(cfg)
+    root = Path(cfg["pipeline"]["output_root"]) / "ablation-queue"
     root.mkdir(exist_ok=True, parents=True)
     with (root / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         signature = {
             "source": source_digest(),
+            "extension_digest": extension_digest(),
+            "main": campaign,
             "matrix": sha256_file(MATRIX),
             "runtime": sha256_file(args.runtime),
             "config": sha256_file(args.config),
@@ -164,9 +140,16 @@ def main():
             "RUNTIME_CONFIG": args.runtime,
             "PYTHON": sys.executable,
             "EXTRA": "",
+            "PYTHONPATH": "src:.",
+            "HF_HUB_OFFLINE": "1",
+            "WANDB_MODE": "disabled",
+            "WHOWEAVE_RAM_SCRATCH": "1",
         }
         env.pop("ALLOW_TEST", None)
         for i, (name, command) in enumerate(commands):
+            source_digest.cache_clear()
+            if extension_digest() != signature["extension_digest"]:
+                raise ValueError("source changed during queue")
             done = root / f"{name}.done"
             if done.is_file():
                 if json.loads(done.read_text())["command"] != command:
@@ -180,6 +163,7 @@ def main():
                 wait_for_gpu()
             now = datetime.now(UTC).isoformat()
             info = dict(
+                extension_digest=signature["extension_digest"],
                 stage=name,
                 command=command,
                 number=i + 1,

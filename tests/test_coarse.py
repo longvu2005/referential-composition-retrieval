@@ -401,11 +401,11 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
     elif arguments == ["val"]:
         assert names == ["evaluate-reranker"]
     elif arguments == ["test"]:
-        assert names == ["verify-official", "extend-test-features"] + [
-            "predict-grounding",
-            "build-evidence",
-        ] * 3 + ["evaluate-grounders"] * 3 + ["evaluate-reranker"] * len(
-            official_methods()
+        assert names == ["verify-official"] + ["evaluate-grounders"] * 3 + [
+            "evaluate-reranker"
+        ] * (len(official_methods()) - 1) + ["study-probes"]
+        assert not any(
+            c[1] == "evaluate-reranker" and "ablation=null" in c for c in commands
         )
     else:
         chosen = list(ABLATION_REGISTRY) if arguments[1] == "all" else [arguments[1]]

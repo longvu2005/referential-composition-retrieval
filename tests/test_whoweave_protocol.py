@@ -1,6 +1,5 @@
 """Official protocol invariants on tiny CPU tensors; no real models or features."""
 
-import json
 import random
 from pathlib import Path
 
@@ -298,10 +297,14 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     cfg["evidence"]["candidate_bank"].update(top_k=2, train_gallery_partitions=1)
     cfg["evidence"]["threads"] = 1
 
-    def vectors(texts, *args):
+    def vectors(texts, path, *args):
+        if not path.exists():
+            path.touch()
         return torch.nn.functional.normalize(torch.ones(len(texts), 768), dim=-1)
 
-    def tokens(texts, *args):
+    def tokens(texts, path, *args):
+        if not path.exists():
+            path.touch()
         return {
             "states": torch.ones(len(texts), 32, 768),
             "token_lengths": torch.full((len(texts),), 32),
@@ -366,6 +369,16 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
 
     monkeypatch.setattr(scene_tokens, "native_scene_units", units)
 
+    from rcr.whoweave.evidence import candidate_bank
+    from rcr.whoweave.features.encoders import PooledTextCache
+
+    prompts = PooledTextCache(cfg["data"]["pooled_text_cache"])
+
+    def caption_replay(texts, *args, **kwargs):
+        assert all(t not in prompts for t in texts)
+        return -prompts.vectors[0].expand(len(texts), -1)
+
+    monkeypatch.setattr(candidate_bank, "encode_native_text", caption_replay)
     config_path = tmp_path / "flow.yaml"
     save_config(config_path, cfg)
 
@@ -412,25 +425,32 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         from rcr.common.campaign import verify_seed
 
         assert verify_seed(bound)["methods"] == ["main"]
+        # Regression: the third VAL publication sees only two main TEST seeds.
+        with monkeypatch.context() as gate:
+            gate.setenv("ALLOW_TEST", "1")
+            gate.setenv("WHOWEAVE_TEST_GATE", "test")
+            call("predict-grounding", seed)
+            flags = ("evidence.allow_test=true", "rerank.evaluate.allow_test=true")
+            call("build-evidence", seed, "test", flags)
+            call("evaluate-reranker", seed, "test", flags)
         hashes.append(sha256_file(bound["grounding"]["predictions_path"]))
         call("train-grounding", seed)  # compatible reuse
         call("build-evidence", seed)  # provenance checked, no rebuild
         call("train-reranker", seed)  # completed resume
     assert len(set(hashes)) == 3
 
-    from rcr.common import official
     from rcr.common.official import lock_official_manifest
-
-    # Tiny smoke budgets are explicit test doubles only. Production official
-    # authorization rejects them; pass3 tests exercise that rejection separately.
-    monkeypatch.setattr(official, "validate_official_schedule", lambda cfg: None)
     from rcr.whoweave.ablation import TRAINED_METHODS
 
-    call("evaluate-reranker", split="val")
-    for name in TRAINED_METHODS:
-        for seed in (0, 7, 21):
+    before = official.campaign_inputs(cfg)
+    # SHA verification alone would not catch an identical rewrite on resume.
+    original_times = {p: Path(p).stat().st_mtime_ns for p in before}
+    for seed in (0, 7, 21):
+        for name in TRAINED_METHODS:
             call("train-reranker", seed, sets=(f"ablation={name}",))
-        call("evaluate-reranker", split="val", sets=(f"ablation={name}",))
+            # The first completed arm coexists with many partial VAL cohorts.
+            call("evaluate-reranker", seed, "val", sets=(f"ablation={name}",))
+    assert not (tmp_path / "official/published/summary.json").exists()
     # Fixed-checkpoint diagnostic CLI: source views and statistics stay frozen.
     from tools.probes import main as probes_main
 
@@ -467,22 +487,27 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
     for seed in (0, 7, 21):
         bound = seed_config(cfg, seed)
         for arm in ARMS:
-            grounding.train_grounding(bound, arm=arm)
+            main(
+                [
+                    "train-grounding",
+                    "--config",
+                    str(config_path),
+                    "--seed",
+                    str(seed),
+                    "--grounding-arm",
+                    arm,
+                ]
+            )
         evaluate_grounders(bound, "val")
-    probes_main(
-        [
-            "--config",
-            str(config_path),
-            "--kind",
-            "oracle-membership",
-            "--output",
-            str(Path(cfg["pipeline"]["results_root"]) / "oracle-val"),
-        ]
-    )
-    from tools.sigir_report import collect
+    from tools.sigir_report import collect, interim, render, render_csv
 
+    call("study-probes", split="val")
+    assert "Interim VAL" in render(interim(cfg, 0))
     paper = collect(cfg, "val")
-    assert len(paper["grounding"]) == 4
+    assert "Person-agnostic context" in render(paper)
+    assert "appendix,without-cross-fitting" in render_csv(paper)
+    assert "ap" in paper["diagnostics"]["main"]
+    assert len(paper["grounding"]) == 6
     assert "S_init" in paper["retrieval"]
     assert "main minus fixed_shortlist_full_ap" in paper["probes"]
     lock_official_manifest(cfg)
@@ -515,23 +540,11 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
         ):
             for name in names:
                 guard.setattr(module, name, never_fit)
-        call("evaluate-reranker", split="val")
-        summary = json.loads((tmp_path / "official/published/summary.json").read_text())
-        assert summary["rows"][0]["metrics"]["full_map"]["num_fit_seeds"] == 3
         monkeypatch.setenv("ALLOW_TEST", "1")
         monkeypatch.setenv("WHOWEAVE_TEST_GATE", "test")
+        call("verify-official")
         for seed in (0, 7, 21):
-            call("predict-grounding", seed)
             evaluate_grounders(seed_config(cfg, seed), "test")
-            call(
-                "build-evidence",
-                seed,
-                "test",
-                ("evidence.allow_test=true", "rerank.evaluate.allow_test=true"),
-            )
-        call(
-            "evaluate-reranker", split="test", sets=("rerank.evaluate.allow_test=true",)
-        )
         from rcr.common.official import official_methods
 
         for name in official_methods()[1:]:
@@ -540,12 +553,21 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
                 split="test",
                 sets=(f"ablation={name}", "rerank.evaluate.allow_test=true"),
             )
-    assert len(collect(cfg, "test")["grounding"]) == 4
+    call(
+        "study-probes",
+        split="test",
+        sets=("evidence.allow_test=true", "rerank.evaluate.allow_test=true"),
+    )
+    assert len(collect(cfg, "test")["grounding"]) == 6
     monkeypatch.delenv("WHOWEAVE_TEST_GATE")
     monkeypatch.delenv("ALLOW_TEST")
     for path, original in control_states.items():
         assert path.read_bytes() == original, path
-    summary = json.loads((tmp_path / "official/published/summary.json").read_text())
+    assert before == official.campaign_inputs(cfg)
+    assert original_times == {p: Path(p).stat().st_mtime_ns for p in before}
+    from rcr.whoweave.rerank.results import aggregate_results
+
+    summary = aggregate_results(tmp_path / "official/published")
     assert any(row["row_type"] == "paired_seed_delta" for row in summary["rows"])
     main_summary = call("seeds-report")
     assert all(

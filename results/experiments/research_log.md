@@ -15,6 +15,10 @@
 
   ## ▶ Tiến độ hiện tại (cập nhật mỗi mốc; giờ UTC)
 
+  **2026-12-15 03:05 · Ablation seed 0 VAL: 14/14 nhánh reranker xong.** Main − B1/B2 Full dương có ý nghĩa, hai Subject chưa; main − A1 DUAL +0,98 chưa có ý nghĩa, tương tác ngược dấu; main − C1 Full +0,91 [−0,03; 1,72]. Đang chạy nhánh grounding, rồi seed 7 và 21. Chi tiết ở cuối file.
+
+  **2026-12-14 23:54 · WhoWeave với bộ đọc vai (v = s ± d): main xong ba seed, VAL + TEST.** TEST Full 76,19 ± 0,39, Macro 72,51 ± 0,50, DUAL 67,75 ± 0,59. So với main cũ: DUAL **+1,17 [0,13; 2,18]**, Full −0,09 [−0,38; 0,16], IND **−0,41 [−0,67; −0,22]** (từ seed 21). Tiếp theo: ablation ba seed theo đăng ký. Chi tiết ở cuối file.
+
   **2026-12-12 · Thống nhất coarse grounding bằng SetMembership (WhoWeave).** RTX 4060; chỉ VAL; coarse seed 0/21, fit seed 0; `samples.jsonl` MD5 `0cbfa66ce9835ecb71021169ba24aef3`. Cùng file membership, cùng model/trọng số và giải mã tập cho coarse và stage 2: TRAIN ngoài fold theo album (5 fold), VAL/TEST từ model toàn TRAIN; checkpoint khóa `membership_sha256`.
 
   Stage-2 VAL mới / selector coarse cũ: Full **71,204 / 71,203**, Macro 65,057 / 65,052, IND 74,606 / 74,608, GROUP 64,149 / 64,059, DUAL 64,519 / 64,584, REL 56,953 / 56,956, Same-ID AP 79,863 / 79,859, ID-R@1 86,354 / 86,381. Bootstrap ghép cặp theo album (5.000 lượt): ΔFull **+0,001 [−0,027; +0,046]**; 177/1.799 query đổi (101 tăng, 76 giảm). Moved Full 67,079 / 67,089; swapped Full 70,997 / 70,981; bank S_D VAL Full 61,153 giữ nguyên.
@@ -3911,3 +3915,113 @@ Kết quả (14:27 UTC; VAL, 1.799 query, 80 nhóm album; script tái tạo đú
 - Đạt cả ba tiêu chí đã đăng ký. Một seed; đây là lần đọc VAL thứ hai của công thức này.
 
 **Đính chính và chốt trước khi chạy main mới (16:48 UTC, 14-12-2026).** Thứ tự xếp các thành phần bằng nhau dùng khoá cố định (album nhỏ nhất rồi danh tính). Số query mỗi fold vẫn 979/979/979/978/978 và không trùng danh tính, album hay ảnh; theo loại: DUAL 71/51/129/75/68, REL 86/71/95/134/79 (thay cho 66/68/111/78/71 và 87/75/114/119/70 ghi trước đó, vốn lấy từ script đo nhanh có khoá tuỳ ý). Không dò khoá theo kết quả. Code A–E, các bản bộ đọc thử nghiệm và tài liệu giao thức cũ đã gỡ; patch lưu tại `/Volumes/T9/whoweave-idtok/archive`.
+
+**Bắt đầu chạy chính thức main mới (17:48 UTC, 14-12-2026, GPU7).** Source `31ab364d809f…`, fold digest `a347d4e81a5a…`, cấu hình khoá trong `campaign.json`. Trước khi chạy: full test trên server 723 qua, 2 bỏ qua (cả hai chạy riêng đều qua: một trên CUDA, một trên TRAIN thật, đúng 778 mẫu); chạy thử 1 epoch qua hết TRAIN và VAL, không mở TEST, kết quả đã xoá. Server đã được dọn sau khi sao lưu về `/Volumes/T9/gpu7-backup-20261214`. Seed 0 → 7 → 21, không ablation.
+
+**Đăng ký ablation cuối (18:40 UTC, 14-12-2026, trước khi có VAL/TEST của main mới hoặc của bất kỳ ablation nào; người dùng duyệt).** Cả ba seed, dùng lại upstream và checkpoint của main cùng seed, chỉ train lại reranker; chọn trên VAL, khoá toàn bộ, rồi chấm TEST một lần.
+- **Bảng chính:** A1 shared condition (v1 = v2 = s); A3 unanchored role representation (v_k = r_k, cùng bộ đọc và fold); B1 independent pooling; B2 unbound pooling; B3 = A1 + B1; C1 w/o APSI; C2 person-agnostic context (bỏ vị trí tương đối, mọi người trong ảnh nhận cùng ngữ cảnh); D1 w/o bilinear reader; D3 image-level fusion (baseline).
+- **Phụ lục:** A4 w/o cross-fitting, B4 w/o max pooling, B5 subject-balanced pooling, C4 global crop share, D2 w/o image features; năm ablation grounding (chỉ chấm grounding).
+- **Checkpoint cố định:** M (swap Subject–điều kiện; swap v1/v2 và swap membership là một phép), T (swap câu), W (tráo bằng chứng điều kiện giữa đúng hai người trên ảnh positive: ngữ cảnh, crop, cả hai), J (đổi nhãn Subject đồng thời ở selection và condition), tráo người ngẫu nhiên, K = 100/250/500, oracle membership. T, M theo cặp, W và oracle chỉ trên VAL.
+- **Luận điểm và so sánh quyết định:** (1) identity–condition correspondence: main − B2, main − B1 (Full, query hai Subject). (2) Subject-specific binding: main − A1 (DUAL); interaction I = (main − A1) − (B1 − B3) trên AP; M và T của main > 50%. (3) Ngữ cảnh mà không mất đúng người: main − C1, main − C2 (Full); W-ngữ cảnh > 50%; ID-filtered Full và ID-R@1 không thấp hơn C1. Chỉ kết luận khi CI 95% theo album loại 0 (hoặc 50%) và cả ba seed cùng dấu. Các so sánh còn lại là mô tả.
+- **Ràng buộc cấu trúc biết trước, không tính là bằng chứng:** M của A1 và B3 luôn 50%; M của B1 bằng 50% khi hai Subject có số người bằng nhau; W-ngữ cảnh của C1 và C2 luôn 50%.
+- **Dữ liệu:** không có cặp ảnh "cùng danh tính, cùng nội dung, khác người thỏa mãn" đã xác minh trong VAL (dò chuỗi không thấy cặp đảo vai khớp hoàn toàn), nên W là can thiệp ở mức đặc trưng.
+- **Biết trước từ main cũ (QA6, VAL 3 seed):** C2 −0,19 Full và C4 −0,15 Full, chưa kết luận; B2 −0,56 Full; B1 −3,09 DUAL; D1 −3,8 Full.
+
+**Soát luồng chính (18:39 UTC).** Codex gpt-6.3-astra soát độc lập source `31ab364d809f`: không có lỗi làm đổi số liệu trong luồng chính thức. Lỗi luồng: seed 21 dừng sau VAL vì bước tổng hợp tự động đọc cả TEST chưa đủ seed; xử lý bằng cách chạy tiếp đúng các bước khoá/TEST còn lại của driver (`finish21.sh`), không sửa source, không fit lại. Trên dữ liệu thật seed 0: 0/1.071 danh tính, 0/814 album, 0/10.612 ảnh trùng giữa các fold hoặc giữa TRAIN và VAL.
+
+**Làm rõ đăng ký (19:33 UTC, 14-12-2026; viết SAU khi đọc VAL seed 0 của main mới, trước mọi ablation).** (a) Điều kiện "M và T của main > 50%" lấy trên cặp chỉ đổi vai, gộp DUAL và RELATIONAL; luôn báo kèm từng loại. (b) "ID-filtered Full và ID-R@1 không thấp hơn C1": CI 95% của hiệu không nằm hoàn toàn dưới 0; đây là kiểm tra yếu, không phải chứng minh tương đương.
+
+**Main mới, VAL seed 0** (so với main cũ cùng seed, ghép cặp 1.799 query, 80 nhóm album): Full 71,32 → 71,25 (−0,07 [−0,40; 0,27]); Macro +0,09 [−0,65; 0,70]; IND −0,14; GROUP −1,00 [−3,12; 0,13]; **DUAL 60,82 → 62,31 (+1,49 [0,38; 2,87])**; REL 0,00 [−1,32; 1,11]. Cặp chỉ đổi vai: M gộp 66,2 [58,5; 74,9], DUAL 75,2, REL 55,3; T gộp 49,3 [43,6; 60,3], DUAL 54,9, REL 42,7. Bộ đọc: E = 17, role accuracy ngoài fold 64,6%. Chênh lệch gồm cả cách chia fold mới và grounding train lại; phần riêng của bộ đọc vai do ablation A1 đo.
+
+**Main mới, TEST seed 0** (xong 19:49 UTC, 14-12-2026; checkpoint khoá trước TEST; so với main cũ cùng seed, ghép cặp 2.307 query, 107 nhóm album): Full 76,41 → 76,64 (+0,22 [−0,01; 0,46]); Macro 72,64 → 73,05 (**+0,41 [0,06; 0,82]**); IND −0,02 [−0,17; 0,15]; GROUP +0,22 [−0,40; 0,90]; DUAL 67,22 → 68,20 (**+0,97 [0,10; 2,01]**); REL +0,45 [−0,30; 1,73]; query hai Subject **+0,71 [0,17; 1,40]**; ID-R@1 +0,13. Một seed. Từ đây mọi lựa chọn sau thời điểm này phải ghi là đã thấy TEST seed 0; danh sách ablation và quy tắc kết luận đã khoá lúc 18:40 UTC, trước số này. Bản sao: `/Volumes/T9/whoweave-idtok/official-main`.
+
+**Thử code ablation trên dữ liệu thật, main seed 0, VAL (20:36 UTC, 14-12-2026; thư mục tạm, không phải kết quả chính thức; checkpoint main đã khoá).** Bốn ablation mới đúng: query một Subject không đổi; A3 giữ nguyên v1 − v2 (sai lệch 6e-8); A4 chỉ đổi TRAIN. Chấm lại khớp tuyệt đối điểm đã lưu. Hai lỗi của phép đo J (đường dẫn ảnh VAL; tự kiểm đòi thứ tự đuôi ngoài top 500 trùng tuyệt đối) giao Codex sửa. Đã nhìn thấy: W (252 cặp hợp lệ) ngữ cảnh DUAL 42,5 / REL 41,6; crop DUAL 66,9 / REL 38,4; cả hai DUAL 66,9 / REL 44,0. J (311 query): giữ top-1 92,9% (reranker) và 92,6% (toàn hệ thống), ΔAP trung bình +0,05 và +0,32 điểm. **W-ngữ cảnh ở seed 0 không ủng hộ điều kiện > 50% của luận điểm 3**; không đổi định nghĩa hay điều kiện vì số này.
+
+**Main mới, seed 7** (xong 21:51 UTC, 14-12-2026; checkpoint khoá trước TEST; so với main cũ cùng seed, ghép cặp, CI 95% theo album). Reranker chọn epoch 20; bộ đọc E = 22, role accuracy ngoài fold trung bình 64,8% (0,674; 0,658; 0,659; 0,649; 0,598). Hash dữ liệu trong manifest trùng seed 0.
+
+| | VAL seed 7 | TEST seed 7 | TEST trung bình seed 0 và 7 |
+|---|---|---|---|
+| Full | 70,65 → 70,99 (+0,35 [−0,10; 0,74]) | 75,94 → 76,02 (+0,08 [−0,24; 0,38]) | 76,17 → 76,33 (+0,15 [−0,08; 0,37]) |
+| Macro | 64,44 → 65,08 (+0,64 [−0,23; 1,14]) | 71,92 → 72,08 (+0,16 [−0,29; 0,57]) | 72,28 → 72,56 (+0,28 [−0,04; 0,61]) |
+| IND | +0,20 [−0,16; 0,52] | −0,01 [−0,32; 0,24] | −0,01 [−0,18; 0,14] |
+| GROUP | +0,46 [−0,82; 1,65] | −0,54 [−1,09; 0,17] | −0,16 [−0,68; 0,42] |
+| DUAL | +1,67 [−1,25; 3,31] | **+1,08 [0,07; 1,96]** | **+1,03 [0,23; 1,81]** |
+| REL | +0,22 [−1,38; 1,42] | +0,11 [−1,13; 0,71] | +0,28 [−0,34; 0,76] |
+| Hai Subject | +0,92 [−0,75; 1,69] | +0,58 [−0,15; 1,16] | **+0,64 [0,15; 1,08]** |
+| ID-R@1 | −0,06 [−0,52; 0,24] | −0,39 [−0,95; 0,19] | −0,13 [−0,48; 0,23] |
+
+Cặp chỉ đổi vai, VAL seed 7 (226 cặp): M gộp 66,2 [59,6; 70,0], DUAL 70,3 [64,0; 79,8], REL 61,2 [47,8; 67,0]; T gộp 56,9 [51,6; 64,3], DUAL 58,9 [51,8; 69,0], REL 54,4 [44,4; 65,4]. T gộp khác dấu so với mốc 50% giữa hai seed (49,3 ở seed 0), nên theo quy tắc đã đăng ký "cả ba seed cùng dấu" phần T của luận điểm 2 **đã không thể đạt**, bất kể seed 21.
+
+**Main mới, đủ ba seed** (seed 21 xong 23:54 UTC, 14-12-2026; `ALL DONE` 23:54:06; mỗi seed có khoá riêng trước TEST). Kết quả: `results/official/whoweave-main`, bản sao `/Volumes/T9/whoweave-idtok/official-main`. Seed 21 dừng sau VAL đúng lỗi tổng hợp đã biết và chạy tiếp bằng `finish21.sh`, không fit lại. Epoch reranker theo VAL: 20 / 20 / 10 (seed 21: 66,589; 68,120; 68,090; 67,851 tại 5/10/15/20). E của bộ đọc: 17 / 22 / 22.
+
+| Trung bình ± SD ba seed | VAL | TEST |
+|---|---:|---:|
+| Full | 71,07 ± 0,15 | 76,19 ± 0,39 |
+| Macro | 65,28 ± 0,21 | 72,51 ± 0,50 |
+| IND | 74,25 ± 0,16 | 81,03 ± 0,44 |
+| GROUP | 62,63 ± 1,26 | 69,54 ± 0,62 |
+| DUAL | 62,15 ± 1,10 | 67,75 ± 0,59 |
+| REL | 62,10 ± 0,38 | 71,72 ± 0,95 |
+| ID-R@1 | 86,03 ± 0,42 | 86,03 ± 0,54 |
+
+| Mới − cũ (QA6), ghép cặp, ba seed | VAL | TEST |
+|---|---|---|
+| Full | +0,04 [−0,25; 0,27] | −0,09 [−0,38; 0,16] |
+| Macro | +0,33 [−0,33; 0,70] | +0,16 [−0,21; 0,56] |
+| IND | −0,11 [−0,34; 0,19] | **−0,41 [−0,67; −0,22]** |
+| GROUP | 0,00 [−1,19; 0,71] | −0,04 [−0,63; 0,76] |
+| DUAL | **+1,67 [0,16; 3,04]** | **+1,17 [0,13; 2,18]** |
+| REL | −0,23 [−1,57; 0,76] | −0,08 [−0,88; 0,71] |
+| Hai Subject | +0,68 [−0,23; 1,28] | +0,53 [−0,05; 1,05] |
+
+- DUAL tăng ở cả ba seed trên cả hai split (VAL +1,49; +1,67; +1,85. TEST +0,97; +1,08; +1,45).
+- IND trên TEST giảm, gần như toàn bộ từ seed 21: −1,21 [−1,81; −0,75]; seed 0 và 7 là −0,02 và −0,01. Bộ đọc không đổi biểu diễn của query một Subject (v = s), nên thay đổi ở IND đến từ phần khác của lượt train mới (fold, grounding, coarse, epoch được chọn, reranker chung). Chưa tách được nguyên nhân; A1 cho phép so khi giữ nguyên upstream.
+- Cặp chỉ đổi vai, VAL, seed 0 / 7 / 21: M gộp 66,2 / 66,2 / 67,0, cận dưới CI từng seed đều > 50 (58,5; 59,6; 62,5); T gộp 49,3 / 56,9 / 54,2. T không đạt quy tắc "cả ba seed cùng dấu".
+- Can thiệp trên cùng checkpoint, main − tráo membership, TEST: DUAL **+1,44 [0,73; 2,59]**, REL +0,45 [−0,07; 0,89], Full **+0,27 [0,17; 0,38]**. VAL: DUAL +1,86 [−0,01; 3,32], Full +0,15 [0,01; 0,32].
+- Lượt TEST này là lần chấm TEST thêm sau QA6, đã khai báo. Số TEST của main đã được thấy trước khi chạy ablation; danh sách và điều kiện ablation khoá trước đó (18:40 UTC).
+
+**Code ablation sẵn sàng** (23:24 UTC, 14-12-2026): test Mac và server đều 819 qua, 2 bỏ qua. J dùng lại vector caption đã lưu cho câu không đổi nên tự kiểm được trả về mức trùng tuyệt đối. Extension digest `9cdc75711492…`, main digest không đổi.
+
+**Chạy thử ablation trên dữ liệu thật, không can thiệp (00:05 UTC, 15-12-2026; main seed 0 và 7, VAL, thư mục tạm đã xoá).** Chạy đúng code đã triển khai, không vá tạm. Chấm lại khớp tuyệt đối điểm đã lưu (302 cặp, sai lệch 0); J no-op sai lệch 0, membership giống hệt 100%. J đổi nhãn Subject, giữ top-1: 92,9% / 90,0% (seed 0 / 7). W, tỉ lệ đúng người (252 cặp; ngẫu nhiên 50%):
+
+| W | DUAL seed 0 / 7 | REL seed 0 / 7 |
+|---|---|---|
+| Ngữ cảnh | 42,5 / 42,5 | 41,6 / 38,4 |
+| Crop | 66,9 / 68,5 | 38,4 / 56,8 |
+| Cả hai | 66,9 / 69,3 | 44,0 / 60,0 |
+
+W-ngữ cảnh dưới 50% ở cả hai seed; vế "giữ đúng người" của luận điểm 3 nhiều khả năng không đạt. Không đổi định nghĩa hay điều kiện.
+
+**Bắt đầu hàng đợi ablation (00:10 UTC, 15-12-2026, GPU7).** `tools/sigir.py --execute` từ `/workspace/ww-ablation`, extension `9cdc75711492…`, 108 bước tới khoá ma trận; log `/workspace/official/ablation-logs`.
+
+**Ablation tạm, seed 0, VAL (03:05 UTC, 15-12-2026; 14/14 nhánh reranker xong, nhánh grounding đang fit).** Main − nhánh, CI95 bootstrap theo album (8000, seed 94); một seed nên chưa áp quy tắc ba seed.
+
+| Nhánh | Full | IND | DUAL | REL | Hai Subject |
+|---|---|---|---|---|---|
+| B2 unbound-pooling | **+0,64 [0,03; 1,48]** | **+0,71** | +1,01 | −0,41 | +0,27 [−0,74; 1,99] |
+| B1 independent-pooling | **+0,88 [0,21; 1,89]** | **+1,00** | **+2,89** | −0,65 | +1,05 [−0,38; 2,21] |
+| B3 shared-independent | **+1,05** | **+0,98** | **+4,87** | +0,06 | **+2,36** |
+| A1 shared-condition | +0,01 | −0,04 | +0,98 [−0,57; 2,27] | −0,14 | +0,39 |
+| A3 unanchored-roles | −0,02 | −0,06 | −1,04 | +0,91 | −0,02 |
+| C1 without-apsi | +0,91 [−0,03; 1,72] | **+1,25** | +1,52 | +0,27 | +0,87 |
+| C2 without-position-logits | +0,14 [−0,23; 0,36] | −0,02 | +0,68 | +0,91 | +0,80 |
+| D1 without-bilinear-reader | **+4,02** | **+3,63** | **+7,18** | **+5,67** | **+6,39** |
+| D3 image-level-fusion | **+8,54** | **+8,36** | **+13,49** | **+10,71** | **+12,04** |
+| A4 without-cross-fitting | −0,04 | −0,12 | −0,07 | **+0,48** | +0,21 |
+| B4 without-max-pooling | **+2,71** | **+2,57** | +4,08 | +4,26 | +4,18 |
+| B5 subject-balanced | −0,09 | −0,08 | −0,20 | +0,25 | +0,04 |
+| C4 global-crop-share | +0,13 | +0,27 | −0,05 | +0,25 | +0,11 |
+| D2 without-image-features | **+3,87** | **+3,94** | +4,65 | **+4,05** | **+4,34** |
+
+Tương tác luận điểm 2, I = Main − A1 − B1 + B3: DUAL −1,00 [−4,58; 0,73], REL −0,85 [−2,56; 0,00], hai Subject −0,92 [−2,99; 0,08]; ngược dấu kỳ vọng. Luận điểm 3, kiểm yếu với C1: ID-filtered Full +0,57 [0,08; 1,16], ID-R@1 +0,39 [−1,20; 1,57], đều có cận trên ≥ 0.
+
+**Seed 0 xong toàn bộ (03:28 UTC, 15-12-2026), gồm grounding-only; seed 7 bắt đầu 03:28.** Báo cáo tạm `paper-val-seed-0.md` trên server khớp bảng trên. Grounding VAL seed 0, main / nhánh (identity F1 đầy đủ; exact):
+
+| Nhánh | F1 | Exact |
+|---|---|---|
+| Main | 88,78 | 85,74 |
+| without-learned-matching | 85,89 | 83,16 |
+| without-count-prior | 87,54 | 77,24 |
+| without-person-context | 87,64 | 84,53 |
+| without-text-geometry | 87,72 | 84,37 |
+| without-within-set-contrast | 87,50 | 84,64 |

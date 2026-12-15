@@ -243,7 +243,9 @@ def test_all_readers_empty_mixed_reverse_and_backward(reranker_case, ablation, e
             model.fusion.output_layer.weight.normal_(0, 0.15)
     case.model = model
     width = (
-        3 if ablation == "independent-pooling" else model.person_encoder[0].in_features
+        3
+        if isinstance(model.person_encoder, torch.nn.ModuleDict)
+        else model.person_encoder[0].in_features
     )
     case.stats["pair_features"] = (torch.zeros(width), torch.ones(width))
     run, ev = case.run_data, case.ev

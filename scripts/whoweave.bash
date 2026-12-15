@@ -53,12 +53,6 @@ from rcr.common.protocol import pipeline_seeds
 cfg = override_config(load_config(sys.argv[1], sys.argv[2]), parse_overrides(sys.argv[3:]))
 print(" ".join(map(str, pipeline_seeds(cfg))))
 ' "$config" "$runtime" ${extra[@]+"${extra[@]}"})"
-test_evidence() {
-    for seed in "${seeds[@]}"; do
-        run predict-grounding --seed "$seed" ablation=null
-        run build-evidence --seed "$seed" --split test evidence.allow_test=true rerank.evaluate.allow_test=true
-    done
-}
 case "$stage" in
     seed)
         selected="$2"
@@ -104,16 +98,14 @@ case "$stage" in
         ;;
     test)
         run verify-official ablation=null pipeline.seed=null
-        run extend-test-features ablation=null pipeline.seed=null
-        test_evidence
         for seed in "${seeds[@]}"; do
             run evaluate-grounders --seed "$seed" --split test ablation=null evidence.allow_test=true rerank.evaluate.allow_test=true
         done
-        run evaluate-reranker --split test ablation=null pipeline.seed=null evidence.allow_test=true rerank.evaluate.allow_test=true
         read -r -a registered <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.common.official import official_methods; print(" ".join(official_methods()[1:]))')"
         for name in "${registered[@]}"; do
             run evaluate-reranker --split test "ablation=$name" pipeline.seed=null evidence.allow_test=true rerank.evaluate.allow_test=true
         done
+        run study-probes --split test ablation=null pipeline.seed=null evidence.allow_test=true rerank.evaluate.allow_test=true
         ;;
     lock)
         run lock-official ablation=null pipeline.seed=null
@@ -126,23 +118,14 @@ case "$stage" in
         for name in "${names[@]}"; do
             for seed in "${seeds[@]}"; do
                 run train-grounding --grounding-arm "$name" --seed "$seed" ablation=null 'grounding.predict_splits=[val]'
-                if [[ "$name" != without-person-context ]]; then continue; fi
-                run train-coarse --grounding-arm "$name" --seed "$seed" --resume ablation=null
-                run fit-evidence --grounding-arm "$name" --seed "$seed" ablation=null
-                run build-evidence --grounding-arm "$name" --seed "$seed" ablation=null 'evidence.splits=[train,val]' evidence.allow_test=false rerank.evaluate.allow_test=false
-                run train-role-reader --grounding-arm "$name" --seed "$seed" ablation=null
-                run train-reranker --grounding-arm "$name" --seed "$seed" ablation=null
             done
-            if [[ "$name" == without-person-context ]]; then
-                run evaluate-reranker --grounding-arm "$name" --split val ablation=null pipeline.seed=null
-            fi
         done
         ;;
     ablation)
         read -r -a registered <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.whoweave.ablation import ABLATION_REGISTRY; print(" ".join(ABLATION_REGISTRY))')"
         if [[ "$2" == all ]]; then names=("${registered[@]}")
         elif [[ "$2" == priority ]]; then
-            read -r -a names <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.whoweave.ablation import PRIORITY_ABLATIONS; print(" ".join(PRIORITY_ABLATIONS))')"
+            read -r -a names <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.common.official import official_methods; print(" ".join(official_methods()[1:]))')"
         elif [[ " ${registered[*]} " == *" $2 "* ]]; then names=("$2")
         else echo "Unknown ablation: $2" >&2; exit 2; fi
         for name in "${names[@]}"; do

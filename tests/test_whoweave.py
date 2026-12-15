@@ -562,7 +562,7 @@ def _train_and_evaluate(cfg, tmp_path):
     assert manifest["membership_sha256"] == sha256_file(
         cfg["grounding"]["predictions_path"]
     )
-    assert (tmp_path / "results" / "whoweave" / "summary.json").is_file()
+    assert not (tmp_path / "results" / "whoweave" / "summary.json").exists()
     with np.load(output / "val-per-query.npz") as per_query:
         assert {
             "full_ap",

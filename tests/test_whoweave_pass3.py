@@ -456,7 +456,9 @@ def test_fixed_grounder_and_coarse_ignore_all_annotation_perturbations(saved_pip
 
 
 @pytest.mark.parametrize("variant", [None, *official.official_methods()[1:]])
-def test_fixed_reranker_scoring_interface_and_ranking_ignore_labels(tmp_path, variant):
+def test_fixed_reranker_scoring_interface_and_ranking_ignore_labels(
+    tmp_path, variant, monkeypatch
+):
     from test_whoweave import config as synthetic_config
 
     from rcr.whoweave.ablation import build_reranker, load_reranker_evidence
@@ -467,6 +469,38 @@ def test_fixed_reranker_scoring_interface_and_ranking_ignore_labels(tmp_path, va
 
     cfg = synthetic_config.__wrapped__(tmp_path)
     cfg["ablation"] = variant
+    if variant in ("without-cross-fitting", "unanchored-roles"):
+        from reader_helpers import tiny_loader
+
+        from rcr.whoweave.ablation import views
+        from rcr.whoweave.reader import model as reader_model
+
+        monkeypatch.setattr(reader_model, "load_condition_text_encoder", tiny_loader)
+        # Supply selected fold snapshots absent from the equal-slot fixture.
+        load = views.load_phase
+
+        def with_snapshots(config, phase):
+            record = load(config, phase)
+            values = record["values"]
+            root = views.phase_path(config, phase).parent.parent / "role-reader"
+            for entry in values["selection"]["inner"]:
+                fold = entry["fold"]
+                path = root / f"inner-{fold}/epoch-1.pt"
+                torch.save(
+                    {
+                        "epoch": 1,
+                        "signature": entry["signature"],
+                        "model_state_dict": values["outer_state"],
+                    },
+                    path,
+                )
+                entry.update(
+                    epoch_sha256={"1": sha256_file(path)},
+                    held_out_ids=values["sample_ids"][fold::5],
+                )
+            return record
+
+        monkeypatch.setattr(views, "load_phase", with_snapshots)
     ev = load_reranker_evidence(cfg, ("train", "val"), "cpu")
     train, run = ev.banks["train"][0], ev.banks["val"][0]
     stats = fit_normalization_moments(

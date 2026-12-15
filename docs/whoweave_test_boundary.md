@@ -1,7 +1,7 @@
 # Locked training and evaluator boundaries
 
 The production entry point is `tools/run.py`; Python guards also protect direct
-stage functions. `ALLOW_TEST=1` never authorizes fitting. TRAIN/VAL works without a
+stage functions. `ALLOW_TEST=1` never authorizes fitting. Main TRAIN/VAL works without a
 TEST annotation export or TEST split file. Canonical cache splits remain
 `[train, val]`; even detection extraction follows these splits.
 
@@ -35,7 +35,12 @@ check; each evaluator-label boundary performs a fresh check. Runtime environment
 comparison excludes transient in-process thread/determinism switches; their
 stage-specific configurations and actual checkpoint runtimes remain locked.
 
-Both manifest scopes enforce this TEST sequence:
+The main-only seed driver prepares TEST evidence in this order. The
+ablation queue instead requires all these artifacts and binds their hashes
+before any fit. Its final driver verifies the official manifest, uses the
+existing seed-local public feature parent, scores only new arms and writes
+diagnostics outside the original bundles. The seed lock alone cannot
+authorize an ablation. Verified pairs and oracle membership never enter TEST.
 
 ```text
 verify the main-only seed or complete official matrix manifest
@@ -77,23 +82,10 @@ roots. Historical `results/experiments` and `runs/proposed` remain historical;
 copying a metric file does not create a compatible official lock. An oracle
 membership diagnostic remains VAL-only and cannot be promoted to an official arm.
 
-Commands below are templates for later owner authorization, not permission to
-open real TEST in the review session:
-
-```bash
-bash scripts/whoweave.bash train
-bash scripts/whoweave.bash val
-bash scripts/whoweave.bash ablation all
-bash scripts/whoweave.bash lock
-ALLOW_TEST=1 bash scripts/whoweave.bash test
-```
-
-`ablation` always trains and evaluates VAL, including if `ALLOW_TEST=1` was left in
-the shell. `test` evaluates main and all required variants after verification; it
-never calls train, fit, normalization or selection. Direct Python TEST calls need
-the gate and the verified main-only seed or complete official matrix manifest. Use `lock-official`,
-`verify-official` and `extend-test-features` for explicit CLI stages. Read
-[TEST history](whoweave_test_history.md) before making any independence claim.
+See [the queue commands](sigir_matrix.md) for explicit authorization and
+the [exposure history](whoweave_test_history.md) before making any
+independence claim. The driver rejects a TEST stage without `ALLOW_TEST=1`.
+A direct TEST call also requires the matching driver gate and verified lock.
 
 For `seed <s>`, TEST requires that seed's main-only manifest, verified pipeline
 closure, immutable campaign source/config/runtime and the driver gate. The

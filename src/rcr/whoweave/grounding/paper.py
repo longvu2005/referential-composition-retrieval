@@ -9,6 +9,7 @@ import torch
 from rcr.common.albums import album_components
 from rcr.common.data import load_rcr_data, split_samples
 from rcr.common.io import sha256_file
+from rcr.common.official import study
 from rcr.common.protocol import (
     _selection_key,
     pipeline_seed,
@@ -17,7 +18,12 @@ from rcr.common.protocol import (
     test_access_scope,
     test_gate_record,
 )
-from rcr.common.provenance import artifact_provenance, source_digest
+from rcr.common.provenance import (
+    artifact_provenance,
+    extension_digest,
+    fit_extension,
+    source_digest,
+)
 from rcr.whoweave.features.store import GalleryCache, gallery_cache_options
 from rcr.whoweave.grounding.ablation import build_grounder, grounding_variant_config
 from rcr.whoweave.grounding.train import (
@@ -27,12 +33,29 @@ from rcr.whoweave.grounding.train import (
 )
 from rcr.whoweave.rerank import results
 
-ARMS = ("without-learned-matching", "without-person-context", "without-count-prior")
+ARMS = tuple(study()["grounding_only"])
 
 
 def folder(cfg, arm):
     config = grounding_variant_config(cfg, arm) if arm else cfg
     return Path(config["grounding"]["predictions_path"]).parent
+
+
+def prepare_grounding_arm(main, variant):
+    """Make the grounder's existing cache lookup read the main descriptions."""
+    require_training(variant)
+    if pipeline_seed(main) != pipeline_seed(variant):
+        raise ValueError("standalone grounding requires the matching main seed")
+    source = folder(main, None)
+    destination = folder(variant, None)
+    fit_extension(destination, create=True)
+    for name in ("description-vectors.pt", "description-token-states.pt"):
+        original = (source / name).resolve(strict=True)
+        target = destination / name
+        if not target.exists():
+            target.symlink_to(original)
+        if not target.samefile(original):
+            raise ValueError("grounding arm must reuse the main description cache")
 
 
 def ground_files(cfg, arm, *, validate):
@@ -131,6 +154,8 @@ def evaluate_grounders(cfg, split):
     seed = pipeline_seed(cfg)
     predictions = {}
     if split == "test":
+        # A main seed lock alone cannot authorize the five control predictions.
+        require_test_access({**cfg, "pipeline": {**cfg["pipeline"], "seed": None}})
         require_test_access(cfg)
         from rcr.whoweave.features.test_inputs import (
             test_input_config,
@@ -142,7 +167,14 @@ def evaluate_grounders(cfg, split):
         verify_test_features(view)
         _, items, public, _, tokens, device = _grounding_items(view, test_only=True)
         ids = [s["sample_id"] for s in public[split]]
-        for arm in (None, *ARMS):
+        predictions[None] = torch.load(
+            folder(cfg, None) / "reference-memberships-test.pt",
+            map_location="cpu",
+            weights_only=True,
+        )["predictions"]
+        if set(predictions[None]) != set(ids):
+            raise ValueError("locked main TEST grounding cohort differs")
+        for arm in ARMS:
             model = build_grounder(cfg["grounding"], arm).to(device)
             saved = torch.load(
                 folder(cfg, arm) / "reference-grounder.pt",
@@ -154,13 +186,6 @@ def evaluate_grounders(cfg, split):
                 model.eval(), [items[i] for i in ids], cfg["grounding"], tokens, device
             )
             predictions[arm] = dict(zip(ids, rows, strict=True))
-        main = torch.load(
-            folder(cfg, None) / "reference-memberships-test.pt",
-            map_location="cpu",
-            weights_only=True,
-        )
-        if predictions[None] != main["predictions"]:
-            raise ValueError("locked main TEST grounding predictions disagree")
     elif split == "val":
         require_training(cfg)
         view = cfg
@@ -206,6 +231,7 @@ def evaluate_grounders(cfg, split):
                     seeds={"pipeline": seed},
                     membership_sha256=sha256_file(root / "reference-memberships.pt"),
                 ),
+                "extension_digest": extension_digest(),
                 "arm": arm,
                 "split": split,
                 "fit_seed": seed,

@@ -151,20 +151,30 @@ def test_queue_is_closed_and_ordered():
     pairs = list(plan(cfg, "configs/whoweave.yaml", "configs/runtime/local.yaml"))
     steps = dict(pairs)
     assert len(steps) == len(pairs)
-    assert list(steps)[:3] == ["text", "train-grounding-0", "train-coarse-0"]
     assert list(steps)[-4:] == ["report-val", "lock", "test", "report-test"]
-    assert sum("train-reranker" in command for command in steps.values()) == 27
+    assert sum("train-reranker" in command for command in steps.values()) == 42
+    assert not any(
+        set(command)
+        & {
+            "train-coarse",
+            "train-role-reader",
+            "build-evidence",
+            "fit-evidence",
+            "build-features",
+        }
+        for command in steps.values()
+    )
+    expected = []
     for seed in (0, 7, 21):
-        names = list(steps)
-        assert (
-            names.index(f"build-evidence-{seed}")
-            < names.index(f"train-role-reader-{seed}")
-            < names.index(f"fit-main-{seed}")
-        )
+        for method in official_methods()[1:]:
+            expected.extend([f"fit-{method}-{seed}", f"val-{method}-{seed}"])
+        expected.extend(f"fit-{arm}-{seed}" for arm in ARMS)
+        expected.extend([f"val-grounders-{seed}", f"interim-{seed}"])
+    assert list(steps)[:-5] == expected
     for arm in ARMS:
         commands = [c for c in steps.values() if arm in c]
         assert len(commands) == 3 and all("train-grounding" in c for c in commands)
-    for method in official_methods():
+    for method in official_methods()[1:]:
         assert all(f"val-{method}-{seed}" in steps for seed in (0, 7, 21))
     assert not any("test" in command for _, command in pairs[:-2])
 

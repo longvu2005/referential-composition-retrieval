@@ -260,7 +260,15 @@ def test_grounder_state_mapping_is_byte_exact_bijection(seed):
 
 def test_ablation_identities_and_labels_have_one_order():
     assert list(ABLATION_LABELS) == list(ABLATION_REGISTRY)
+    from rcr.whoweave.rerank.model import IdentityBoundReranker
+
     for name, cls in ABLATION_REGISTRY.items():
+        if name in ("shared-condition", "unanchored-roles", "without-cross-fitting"):
+            assert cls is IdentityBoundReranker
+            continue
+        if name == "shared-independent-pooling":
+            assert cls is ABLATION_REGISTRY["independent-pooling"]
+            continue
         assert cls.__module__.rsplit(".", 1)[-1] == name.replace("-", "_")
         assert cls.__name__ == "".join(word.capitalize() for word in name.split("-"))
 

@@ -48,7 +48,7 @@ one component; the driver only sequences stages.
 | Complete-gallery metrics, reassigned and membership-swap probes | [rerank/evaluate.py](../src/rcr/whoweave/rerank/evaluate.py):`score_shortlist`, `evaluate_reranker`; [rerank/metrics.py](../src/rcr/whoweave/rerank/metrics.py):`per_query_gallery_metrics` |
 | Fit-seed Mean ± sample Std and paired album-bootstrap confidence interval (CI) | [rerank/results.py](../src/rcr/whoweave/rerank/results.py):`seed_statistics`, `paired_delta`, `aggregate_results` |
 | Consumed-value provenance and manifest | [rerank/provenance.py](../src/rcr/whoweave/rerank/provenance.py):`evidence_fingerprint`; [rerank/results.py](../src/rcr/whoweave/rerank/results.py):`evaluation_manifest` |
-| One module replacement per ablation | [ablation/__init__.py](../src/rcr/whoweave/ablation/__init__.py):`ABLATION_REGISTRY`, `build_reranker`, `load_reranker_evidence` |
+| Scorer and condition evidence per arm | [ablation/__init__.py](../src/rcr/whoweave/ablation/__init__.py):`ABLATION_REGISTRY`, `build_reranker`, `load_reranker_evidence` |
 
 Architecture constants such as geometry bins, projection dimensions
 and the reserved APSI initialization draw are fixed.
@@ -321,8 +321,9 @@ including partial final batches: 51 updates/epoch for 4,893 TRAIN queries.
 Select the unrounded `(Full-mAP + Macro Full-mAP)/2`, ties choosing the earliest
 checkpoint. Validation loads frozen TRAIN/VAL evidence once, never runs binding
 diagnostics, and restores every training RNG and module mode. No early stopping.
-Only the selected checkpoint receives condition reassignment and singleton membership
-swap diagnostics. Complete-gallery AP retains the coarse tail; K=500 limits
+The final study measures reassignment and the M swap of all members'
+Subject slots on selected checkpoints. The [controls](whoweave_controls.md)
+specify the verified-pair and joint relabeling populations. Complete-gallery AP retains the coarse tail; K=500 limits
 reranking only. TRAIN bank galleries are partitioned, so official TRAIN
 complete-gallery evaluation refuses.
 
@@ -336,9 +337,14 @@ The scene basis uses a TRAIN-only seeded sample and FP64 eigendecomposition.
 
 Stage-2 model, training and evaluation settings live in `rerank.model`,
 `rerank.train` and `rerank.evaluate`; frozen input paths live in `evidence`.
-One top-level `ablation` selects a module replacement under
+The top-level `ablation` selects a scorer and frozen view policy under
 `src/rcr/whoweave/ablation/`; `null` selects the main model. See the
-[ablation list](../src/rcr/whoweave/ablation/README.md).
+[ablation list](../src/rcr/whoweave/ablation/README.md). The
+[study registration](../configs/sigir_matrix.json) defines the comparison
+set. A1 shares the sentence across slots, A3 replays unanchored normalized
+reader outputs, A4 replaces TRAIN cross-fitted views with full-reader views,
+and B3 combines A1 with independent pooling. Each uses its own TRAIN moments.
+The fitted reader, coarse model and scene basis stay fixed within each seed.
 
 ## Fitted phases and provenance
 

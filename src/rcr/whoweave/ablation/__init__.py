@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 from torch.nn import Module
 
+from rcr.common.official import study
 from rcr.whoweave.ablation.fixed_crop_share import FixedCropShare
 from rcr.whoweave.ablation.global_crop_share import GlobalCropShare
 from rcr.whoweave.ablation.image_level_fusion import ImageLevelFusion
@@ -46,35 +47,26 @@ ABLATION_REGISTRY.update(
         "fixed-crop-share": FixedCropShare,
         "unbound-pooling": UnboundPooling,
         "independent-pooling": IndependentPooling,
+        "shared-condition": IdentityBoundReranker,
+        "unanchored-roles": IdentityBoundReranker,
+        "shared-independent-pooling": IndependentPooling,
+        "without-cross-fitting": IdentityBoundReranker,
     }
 )
 TRAINED_METHODS = {**ABLATION_REGISTRY, "image-level-fusion": ImageLevelFusion}
 
-PRIORITY_ABLATIONS = (
-    "unbound-pooling",
-    "without-apsi",
-    "without-position-logits",
-    "global-crop-share",
-    "without-bilinear-reader",
-    "subject-balanced-pooling",
-)
-
-
-ABLATION_LABELS = {
-    "without-apsi": "w/o APSI",
+_OTHER_LABELS = {
     "image-sentence-context": "APSI → image–sentence score",
-    "without-bilinear-reader": "w/o bilinear condition reader",
-    "without-max-pooling": "w/o max pooling",
-    "without-image-features": "w/o image features in fusion",
     "reassigned-conditions": "conditions → reassigned detection",
     "next-candidate-scene": "own scene → next candidate's scene",
     "separate-scene-channel": "crop–scene mixture → separate channel",
-    "without-position-logits": "w/o relative-position logits",
     "with-appearance-affinity": "+ appearance-conditioned affinity",
 }
-ABLATION_LABELS.update(
-    {name: name for name in ABLATION_REGISTRY if name not in ABLATION_LABELS}
-)
+_STUDY_LABELS = {name: entry[2] for name, entry in study()["retrieval"].items()}
+ABLATION_LABELS = {
+    name: _STUDY_LABELS.get(name, _OTHER_LABELS.get(name, name))
+    for name in ABLATION_REGISTRY
+}
 
 
 def reranker_class(cfg: dict) -> type[Module]:
@@ -117,6 +109,15 @@ def build_reranker(cfg: dict) -> Module:
 
 def reranker_evidence_class(cfg: dict) -> type[RerankerEvidence]:
     """Resolve the frozen input loader paired with the selected model."""
+    if cfg["ablation"] in {
+        "shared-condition",
+        "shared-independent-pooling",
+        "unanchored-roles",
+        "without-cross-fitting",
+    }:
+        from rcr.whoweave.ablation.views import ConditionEvidence
+
+        return ConditionEvidence
     return getattr(reranker_class(cfg), "reranker_evidence_class", RerankerEvidence)
 
 
@@ -124,6 +125,10 @@ def load_reranker_evidence(
     cfg: dict, splits: tuple[str, ...] | list[str], device: str | torch.device
 ) -> RerankerEvidence:
     """Load only the inputs required by the selected architecture."""
+    if cfg["ablation"] is not None and "train" in splits and "val" in splits:
+        from rcr.common.provenance import fit_extension
+
+        fit_extension(cfg["rerank"]["output_dir"], create=True)
     return reranker_evidence_class(cfg)(cfg, splits, device)
 
 

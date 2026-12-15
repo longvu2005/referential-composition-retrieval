@@ -64,6 +64,7 @@ def main(argv=None):
         "seeds-report",
         "evaluate-reranker",
         "evaluate-grounders",
+        "study-probes",
     ):
         command = commands.add_parser(name, parents=[shared])
         if name == "build-evidence":
@@ -114,7 +115,7 @@ def main(argv=None):
                 default="all",
                 choices=("all", "detections", "crops", "image-features", "text"),
             )
-        if name == "evaluate-grounders":
+        if name in ("evaluate-grounders", "study-probes"):
             command.add_argument("--split", required=True, choices=("val", "test"))
         if name == "evaluate-reranker":
             command.add_argument(
@@ -165,6 +166,7 @@ def main(argv=None):
             parser.error(
                 "grounding arms are TRAIN/VAL experiments; TEST is not authorized"
             )
+        main_seed = cfg
         cfg = grounding_variant_config(cfg, args.grounding_arm)
     # Resolve the effective split before runtime checks or stage imports.
     if getattr(args, "split", None) in ("train", "val", "test"):
@@ -232,17 +234,26 @@ def main(argv=None):
         "predict-grounding",
         "evaluate-reranker",
         "evaluate-grounders",
+        "study-probes",
     ):
         from rcr.common.runtime import check_environment
 
         check_environment(cfg)
     if command in ("train-grounding", "train-reranker"):
         validate_training_schedule(cfg)
+        if args.grounding_arm or cfg["ablation"]:
+            # The frozen tracker passes an explicit mode to the SDK, which
+            # takes precedence over WANDB_MODE. Arm fits use local logs only.
+            cfg["wandb"]["enabled"] = False
     if command == "fit-evidence":
         validate_training_schedule(cfg)
         from rcr.whoweave.evidence import fit_evidence
 
         return fit_evidence(cfg)
+    if command == "study-probes":
+        from rcr.whoweave.diagnostics import run_study
+
+        return run_study(cfg, args.split)
     if command == "evaluate-grounders":
         if cfg["ablation"] or args.grounding_arm or args.seed is None:
             parser.error("evaluate-grounders requires one main seed")
@@ -275,11 +286,12 @@ def main(argv=None):
     if command == "train-grounding":
         from rcr.whoweave.grounding.train import train_grounding
 
-        return (
-            train_grounding(cfg, arm=args.grounding_arm)
-            if args.grounding_arm
-            else train_grounding(cfg)
-        )
+        if args.grounding_arm:
+            from rcr.whoweave.grounding.paper import prepare_grounding_arm
+
+            prepare_grounding_arm(main_seed, cfg)
+            return train_grounding(cfg, arm=args.grounding_arm)
+        return train_grounding(cfg)
     if command == "train-reranker":
         from rcr.whoweave.rerank.train import train_reranker
 

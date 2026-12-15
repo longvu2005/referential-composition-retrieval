@@ -6,13 +6,14 @@ component replacements live in the reranker and grounding registries.
 ## Scope and invariants
 
 `rcr.whoweave.ablation.ABLATION_REGISTRY` defines reranker component replacements,
-including the controls below. `PRIORITY_ABLATIONS` is a separate ordered shortlist;
-`ablation all` still means every registered reranker experiment, including
-secondary controls. Grounding table labels identify the registered component interventions.
+including secondary experiments such as `image-sentence-context`. The
+[registration](../configs/sigir_matrix.json) defines the final study and
+`ablation priority`. Other registry entries remain available separately
+through `ablation all`. The study includes the image-level fusion baseline.
 
 Every reranker-only experiment shares the same-seed predicted membership,
 identity checkpoint, candidate IDs/order, S_init tail and public frozen
-crops. It fits its own full-TRAIN moments with the frozen Subject-view input, then
+crops. It fits its own full-TRAIN moments using the arm's condition views, then
 trains a fresh reranker for the same 20 epochs and selects at 5/10/15/20 using
 the main criterion. Shared parameters start byte-identically, normalization
 probes advance the same initialization RNG, and an isolated sampler gives the
@@ -63,143 +64,94 @@ only for valid same-query member/detection pairs actually used by pooling and
 reports scene coverage, quantiles and missing-head rows. Missing heads fall back
 to body. Gate variation by itself is not evidence of benefit.
 
-## Fixed-checkpoint probes
+## Subject views and factorial design
 
-`tools/probes.py` uses VAL, with the TRAIN-only extension for `condition-swaps`,
-and verifies selected checkpoints and TRAIN
-statistics, never fits, and writes a fresh diagnostic bundle with checksums.
-It reports per-seed arrays and paired deltas averaged over seeds before the
-8,000-draw connected-album bootstrap (seed 94). Macro intervals exclude draws
-missing any of the four cases and report the excluded fraction. The three-seed
-eligible population is the intersection across seeds, with per-seed coverage
-also retained. Training-seed variation is distinct from this conditional CI.
+A1 sends the sentence s to both crop and scene readers for each Subject.
+A3 uses the reader's unit roles directly. On TRAIN it replays the selected
+epoch E from each held-out fold. On VAL and TEST it uses the full TRAIN
+reader. Reconstructing s ± (r1 − r2)/2 must match the saved main vectors
+with absolute tolerance 1e-5 and zero relative tolerance. A single Subject
+or missing mention keeps s. A4 uses the full reader's anchored views on TRAIN
+only. B3 joins A1 views to B1 independent pooling. Re-encoded texts use
+each arm's own policy. No reader is refitted.
 
-* `reassign-condition-rows`: one nonzero cyclic shift per query/candidate image
-  for n>=2, otherwise identity. SHA-256 of probe seed, sample_id and gallery
-  image_id sets the shift; no Python hash, batch offset, chunk or query-order
-  dependence. The mapping is bijective, without fixed points. Body, head and
-  detection-anchored APSI move together, identity and image features stay fixed.
-  Structural and actual evidence-change coverage are reported separately.
-* `membership-swap` exchanges the two Subject assignments only when each
-  has one predicted member and a sentence is available. Keep the set of
-  identities and the sentence fixed. Report the changed score count and
-  maximum absolute change alongside paired AP. The views stay attached to
-  their Subject slots, so this measures membership sensitivity.
-  No relevance label is fabricated for symmetric relations.
-* `collision`: for each eligible candidate image with at least two detections,
-  use the mean phi channel activation, averaged over reference members of each
-  role, to choose one detection per role. Ties select the first packed detection
-  position. Report collisions / eligible candidate images and the records. This
-  is a soft-reader proxy, not a distinct-person or directed-relation guarantee.
-* `oracle-membership`: map VAL identities to existing reference detections;
-  add no GT box. Keep coarse/reranker checkpoints, sentences, basis and statistics
-  fixed. Recompute S_init shortlist, membership-dependent bank and scoring
-  evidence in memory. Apply the frozen basis to additional public VAL patches
-  if needed; do not refit it. Compare predicted/oracle AP on the same fully
-  ID-aligned population and report detector coverage. Oracle is never used for
-  selection. No claim that every possible oracle crop configuration improves AP.
+The registered interaction is (main − A1) − (B1 − B3) on per-query AP.
+Report DUAL, RELATIONAL, their query-weighted union TWO-SUBJECT, Full and
+the INDIVIDUAL negative control. A swap accuracy interaction has no role
+in this comparison.
 
-* `condition-swaps`: TRAIN/VAL original versus verified negative text (T), and
-  original versus swapped memberships (M), on the same positive image. Report
-  role-only and edited pairs separately with missing-member coverage.
+## Fixed-checkpoint diagnostics
 
-The reader pools evidence over all candidate detections. Report S_init and
-direct rho rankings separately, with the complete gallery and untouched tail.
+The [queue](sigir_matrix.md) writes independent bundles under
+`diagnostics/<method>/<split>/seed-S/`. Scoring uses selected checkpoints
+and saved TRAIN moments. Image-level fusion lacks person-level binding and
+is excluded. Pair diagnostics never read TEST pairs.
 
-## Grounding registry
+* **M** exchanges both Subject slots across all reference members on
+  two-Subject queries. Exchanging the corresponding condition vectors gives
+  the same scorer inputs and equivalent scores (atol 1e-6, rtol 1e-5). Report changed minus original
+  AP, and on VAL verified targets also original minus exchanged score,
+  accuracy and pair AP change. Shared views (A1, B3) force ties. Independent
+  pooling (B1) forces ties for equal member counts. Show the unequal subset.
+* **T** substitutes the verified negative change text and recomputes
+  sentence and arm-specific views with fixed image features. VAL reports role-only and edited
+  pairs separately. The standalone `condition-swaps` command also accepts TRAIN.
+* **W** deduplicates verified VAL query–target pairs. Each Subject must have
+  one identity mapped to exactly one distinct target crop. Exclude missing
+  shortlist targets and failed strict alignments. Exchange APSI value and
+  log-partition before the gate, body and head evidence, or both for these
+  two rows of this query only. Keep identities and image features fixed.
+  Context exchange ties by construction for C1 and C2. C2 removes position
+  logits, so every person in one image shares context, partition and gate
+  for the same condition slot. Report coverage and reasons for exclusions.
+* **J** jointly relabels both public Subject slots and both text fields in
+  clause order for every two-Subject query in main and A1. The anonymizer
+  assigns wording by slot, so re-encode the sentence and views. First keep
+  the shortlist fixed and update the caption and reranker. Then recompute
+  grounding, retrieval, tail and reranking in memory. Compare restored
+  member sets, shortlist and top-ten overlap, top-one agreement, Kendall
+  tau-b on the original top 100, absolute score changes on shared candidates
+  in original score SDs and AP change by case. Both levels use the original
+  bank and checkpoint scores as the baseline. Reuse cached caption vectors
+  and encode only new prompts in memory. The original-text control must
+  reproduce every membership and the full initial ranking exactly, including
+  the tail. Both score matrices must agree with the baseline within 1e-4
+  absolute tolerance and zero relative tolerance.
+  The main bundles lack a full shortlist score matrix. Replay AP must
+  match the stored AP exactly for every query. Main VAL also checks the
+  stored original scores on verified targets with absolute tolerance 1e-4.
+  Diagnostic bundles retain the complete replay scores.
+* **Reassignment** shifts condition rows together after APSI within each
+  candidate with at least two detections. The identity evidence stays fixed.
+  **Prefix** measures main at K = 100, 250 and 500 with the remaining tail
+  in initial order. **Oracle** uses only VAL identities aligned to existing
+  reference detections, recomputes the shortlist and uses the frozen basis
+  for additional patches. It never enters model selection.
 
-`grounding/ablation.py` implements G1–G5 through subclasses of the single main
-forward/loss path. `--grounding-arm` routes every stage to a distinct dependency
-root; it cannot be combined with a reranker arm or used for TEST/official lock.
+M, J, reassignment and prefix AP can run in the locked TEST flow. M pair
+accuracy, T, W and oracle are absent there. Accuracy gives half credit
+within 1e-6 of a zero score margin. Structural ties are controls.
 
-| Owner label / key | Exact intervention | Planned scope |
-| --- | --- | --- |
-| G1 `without-learned-matching` | Remove learned text-person matching; keep body/head native cosine | Grounding |
-| G2 `without-text-geometry` | Remove direct token/text geometry; keep relative person geometry | Grounding |
-| G3 `without-person-context` | Remove only person-person context | Grounding and full retrieval |
-| G4 `without-count-prior` | Remove count NLL and prior in decoding; retain exclusivity and nonempty roles when feasible | Grounding |
-| G5 `without-within-set-contrast` | Remove within-set contrast; retain membership CE and count | Grounding |
+## Grounding appendix and inference
 
-Each grounding arm trains full + five identity-and-album-disjoint OOF folds with the same
-15-epoch budget, VAL selection at 5/10/15 and OOF prediction at that selected
-epoch. Retrieval for G3 rebuilds membership, identity/coarse bank, shared sentences, Subject reader,
-joint basis, patches, moments and reranker. It shares only verified independent
-public frozen inputs. The driver runs grounding alone for G1/G2/G4/G5 and the
-complete dependent chain for G3. Report detector-aware grounding metrics from
-`evaluate-grounders`, plus CandidateRecall@K, Full/Macro for the retrieval arm.
+All five grounding interventions remove one component each from the same
+grounder. Each runs five folds and a full fit for 15 epochs with VAL at
+5/10/15. Reuse same-seed frozen descriptions. Report existing grounding
+metrics for each selected model. No grounding arm trains a retrieval chain.
 
-G6 is **not implemented**: the current grounding input contract contains text,
-body/head crops and detection geometry, without an independent person-anchored
-reference scene representation. Reusing the downstream fitted basis would create
-a dependency cycle. G6 is optional; no person-person > person-scene claim is made.
+Report the mean and sample SD across fit seeds. For paired comparisons
+align queries, average paired differences over seeds, then draw 8,000
+connected-album bootstrap samples with seed 94. Report arm minus main for
+descriptive rows. The registered claims use main minus arm, the AP interaction
+and main accuracy against 50%. For M and T, pool matched role-only pairs
+from DUAL and RELATIONAL, weighting each pair equally. Always report each
+case separately alongside the pooled estimate. Only the pooled estimate
+enters the support check. Edited and all-pair summaries are descriptive.
 
-## Commands and status
-
-All real commands below are **CHƯA CHẠY**; real training is outside current
-permission. Use a newly configured runtime/output root and pinned environment
-before executing them. Default scripts do not chain into TEST.
-
-```bash
-# Main, all three independent seeds; must precede paired arms.
-bash scripts/whoweave.bash train
-bash scripts/whoweave.bash val
-# Priority is separate from all. Each name has one result ID.
-bash scripts/whoweave.bash ablation priority
-# Secondary controls.
-bash scripts/whoweave.bash ablation fixed-crop-share
-bash scripts/whoweave.bash ablation subject-nonempty-pooling
-# Complete registry, if all registered arms are needed (includes priority).
-bash scripts/whoweave.bash ablation all
-# G1–G5; only G3 continues through dependent retrieval training and VAL.
-bash scripts/whoweave.bash grounding-ablation all
-# Fixed selected checkpoints, no training, fresh diagnostic output roots.
-PYTHONPATH=src:. python tools/probes.py --config configs/whoweave.yaml --kind all --output /Volumes/T9/whoweave-sigir-work/val-diagnostics-main
-```
-
-For explicit individual jobs (CHƯA CHẠY), the registry name can be passed directly:
-
-```bash
-for seed in 0 7 21; do
-  python tools/run.py train-reranker --config configs/whoweave.yaml --seed "$seed" --set ablation=fixed-crop-share
-done
-python tools/run.py evaluate-reranker --config configs/whoweave.yaml --split val --set ablation=fixed-crop-share pipeline.seed=null
-```
-
-Synthetic checks that may run now:
-
-```bash
-PYTHONPATH=src:. python -m pytest -q -p no:cacheprovider tests/test_whoweave_pass4.py
-PYTHONPATH=src:. python tools/audit/unbound_pooling.py --output /Volumes/T9/whoweave-sigir-work/unbound-cpu-cost-new.json
-bash -n scripts/whoweave.bash
-```
-
-Banks record public S, and fitted bases include an immutable digest of their
-consumed TRAIN sentences. Appending VAL sentences does not change that digest.
-Source digests reject incompatible fitted artifacts; official comparisons require
-the main and paired arms to share the same verified upstream artifacts.
-
-After official VAL bundles and the population probe exist, the paired full and
-affected-population report can be generated without fitting (CHƯA CHẠY):
-
-```bash
-PYTHONPATH=src:. python tools/audit/compare_controls.py --main-results results/official/whoweave-shared-anonymized-v1/val --variant-results results/official/whoweave-shared-anonymized-v1/ablations/subject-balanced-pooling/val --population-probes /Volumes/T9/whoweave-sigir-work/val-diagnostics-main --output /Volumes/T9/whoweave-sigir-work/val-subject-balanced-comparison.json
-```
-
-The comparison verifies immutable result hashes, same-seed upstream provenance,
-query/case/album alignment and the population probe's checkpoint SHA and AP. It
-reports per-seed coverage and delta SD (`ddof=1`), all queries, unequal sets,
-empty Subjects, missing sentences, and their DUAL/RELATIONAL/GROUP subsets. A query
-is affected if any paired seed marks it; its delta still averages all three seeds
-before bootstrapping. The shared sentences, basis, candidate banks,
-identity projections, crops and image features remain fixed.
-
-## Conditional main-component diagnostics
-
-`tools/probes.py --kind main-components` runs the four evaluation-only input
-interventions in `rerank/probes.py:COMPONENT_PROBES`, also included in `--kind all`.
-They zero reader body/head identity, zero projected scene coordinates, or replace moments by
-(0,1) without fitting. Each reports main-minus-perturbed AP and album CI over
-paired seeds. They are sensitivity diagnostics; they do not isolate coarse
-projection training, the full-gallery caption mixture, an alternative assignment
-solver, or the quality of each joint-basis source. Such claims still need VAL
-experiments and owner decisions. See the [inventory](whoweave_component_inventory.md).
+Directional support requires a 95% interval above the null and positive
+differences for all three seeds. Claim 3 uses a separate weak check for
+ID-filtered Full and ID-R@1. Each endpoint meets “not lower than C1” when
+the upper bound of the 95% interval for main minus C1 is at least zero,
+regardless of seed signs. This cannot establish non-inferiority. An interval
+containing zero cannot establish superiority or equivalence. Full against
+C1 and C2 and W-context accuracy retain the directional rule.

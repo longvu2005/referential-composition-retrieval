@@ -11,42 +11,200 @@ from rcr.common.protocol import (
     require_training,
     seed_config,
 )
-from rcr.common.provenance import source_digest
+from rcr.common.provenance import extension_digest, fit_extension, source_digest
 
-FORMAT = "whoweave-official-sigir-2"
+FORMAT = "whoweave-official-sigir-3"
 OUTPUT_NAMESPACES = ("historical", "exploratory", "oracle", "reproduction", "official")
 
 
 MATRIX = Path(__file__).resolve().parents[3] / "configs/sigir_matrix.json"
 
 
+def study():
+    return json.loads(MATRIX.read_text())
+
+
 def official_methods():
     from rcr.whoweave import PUBLIC_TEXT_POLICY
     from rcr.whoweave.ablation import TRAINED_METHODS
-    from rcr.whoweave.grounding.paper import ARMS
+    from rcr.whoweave.grounding.ablation import GROUNDING_ABLATIONS
 
-    plan = json.loads(MATRIX.read_text())
-    methods = plan["trained_retrieval"]
+    plan = study()
+    methods = list(plan["retrieval"])
+    entries = list(plan["retrieval"].values())
+    codes = {code for _, code, _ in entries}
     if (
-        methods
-        != [
-            "main",
-            "image-level-fusion",
-            "independent-pooling",
-            "unbound-pooling",
-            "without-apsi",
-            "without-position-logits",
-            "global-crop-share",
-            "without-bilinear-reader",
-            "without-image-features",
-        ]
+        methods[0] != "main"
         or not set(methods[1:]) <= TRAINED_METHODS.keys()
+        or len(codes) != len(entries)
+        or any(
+            table not in ("main", "appendix") or not label
+            for table, _, label in entries
+        )
+        or not plan["interaction"].keys() <= codes
         or plan["seeds"] != [0, 7, 21]
-        or plan["grounding_only"] != list(ARMS)
+        or list(plan["grounding_only"]) != list(GROUNDING_ABLATIONS)
         or plan["text_policy"] != PUBLIC_TEXT_POLICY
+        or sha256_file(MATRIX)
+        != "2625d6d1ef1682ff05090e14dbf03c970508bce00d6e8ec04919539917e6bcd8"
     ):
         raise ValueError("official SIGIR registration differs")
     return methods
+
+
+def campaign_inputs(cfg, *, validate=True):
+    """Verify the completed campaign without opening TEST inputs or predictions."""
+    from rcr.common.campaign import campaign_path, main_manifest_path, verify_seed
+    from rcr.common.provenance import config_digest
+    from rcr.whoweave.rerank.results import comparison_config, fit_seed_directory
+
+    extension_digest()
+    validate_official_roots(cfg)
+    validate_official_schedule(cfg)
+    if pipeline_seeds(cfg) != study()["seeds"]:
+        raise ValueError("the main campaign requires all registered seeds")
+    if cfg["rerank"]["evaluate"]["checkpoints"]:
+        raise ValueError("official evaluation requires the selected checkpoints")
+    results = Path(cfg["pipeline"]["results_root"])
+    files = {}
+
+    def bind(path, expected=None):
+        digest = sha256_file(path)
+        if expected is not None and digest != expected:
+            raise ValueError(f"main campaign file SHA differs: {path}")
+        files[str(path)] = digest
+
+    bind(campaign_path(cfg))
+    for seed in pipeline_seeds(cfg):
+        run = method_config(cfg, seed, "main")
+        path = main_manifest_path(run)
+        bind(path)
+        saved = verify_seed(run) if validate else json.loads(path.read_text())
+        ground = Path(run["grounding"]["predictions_path"]).parent
+        root = ground.parent
+        bind(root / "pipeline-lock.json")
+        membership = saved["lock"]["artifacts"][
+            str(ground / "reference-memberships.pt")
+        ]
+        for prefix in ("", "test-"):
+            for suffix in ("vectors", "token-states"):
+                bind(ground / f"{prefix}description-{suffix}.pt")
+        output = Path(run["rerank"]["output_dir"])
+        checkpoint = output / f"seed-{seed}.pt"
+        for split in ("val", "test"):
+            dest = fit_seed_directory(results, None, split, seed)
+            manifest = dest / "manifest.json"
+            bind(
+                manifest, saved["val_files"][str(manifest)] if split == "val" else None
+            )
+            record = json.loads(manifest.read_text())
+            hashes = {
+                **record["dataset_files_sha256"],
+                "samples.jsonl": record["data_snapshot"]["sha256"],
+            }
+            if not saved["dataset_files"].items() <= hashes.items():
+                raise ValueError("main evaluation dataset differs from its seed lock")
+            if any(
+                record.get(key) != value
+                for key, value in {
+                    "format": "whoweave-evaluation-5",
+                    "fit_seed": seed,
+                    "pipeline_seed": seed,
+                    "split": split,
+                    "ablation": None,
+                    "source_digest": source_digest(),
+                    "comparison_config_digest": config_digest(comparison_config(run)),
+                    "reranker_checkpoint_sha256": saved["lock"]["artifacts"][
+                        str(checkpoint)
+                    ],
+                    "membership_sha256": membership,
+                    "coarse_checkpoint_sha256": {
+                        str(seed): saved["lock"]["artifacts"][
+                            run["coarse"]["checkpoint"]
+                        ]
+                    },
+                    "expected_fit_seeds": pipeline_seeds(cfg),
+                    "test_gate": {
+                        "allow_test": True,
+                        "driver": "scripts/whoweave.bash",
+                        "stage": "test",
+                    }
+                    if split == "test"
+                    else None,
+                }.items()
+            ):
+                raise ValueError("incomplete or incompatible main campaign bundle")
+            for name in ("metrics.json", "per-query.npz"):
+                bind(dest / name, record["artifacts"][name])
+        # TEST banks are independent of the TRAIN/VAL evidence-state record.
+        bank = Path(run["evidence"]["candidate_bank_dir"])
+        state = bank / "evidence-state.json"
+        bind(state)
+        evidence = json.loads(state.read_text())
+        expected = {
+            bank / "test/gallery-geometry.pt",
+            bank / f"test/candidate-bank-seed-{seed}-test.pt",
+        }
+        for key in (
+            "scene_tokens_path",
+            "condition_sentences_path",
+            "condition_sentence_index_path",
+            "detection_patch_boxes_path",
+        ):
+            p = Path(run["evidence"][key])
+            expected.add(p.with_name(p.stem + "-test" + p.suffix))
+        if any(
+            evidence["completed"].get(part) != ["test"]
+            for part in ("candidate-bank", "condition-sentences", "scene-tokens")
+        ):
+            raise ValueError("incomplete main TEST evidence")
+        public = root / "public-test-features"
+        for p in expected | {ground / "reference-memberships-test.pt"}:
+            sidecar = p.with_name(p.name + ".provenance.json")
+            bind(sidecar)
+            meta = json.loads(sidecar.read_text())
+            if (
+                meta["source_digest"] != source_digest()
+                or meta["membership_sha256"] != membership
+                or meta["resolved_config"]["pipeline"]["seed"] != seed
+                or meta["test_gate"] != record["test_gate"]
+            ):
+                raise ValueError("main TEST evidence provenance differs")
+            bind(p, meta["artifact_sha256"])
+            if p in expected:
+                if evidence["files"][str(p)] != files[str(p)] or meta["splits"] != [
+                    "test"
+                ]:
+                    raise ValueError("main TEST evidence state SHA or split differs")
+                detection = Path(meta["resolved_config"]["data"]["detection_cache"])
+                if detection != Path(run["data"]["detection_cache"]) and (
+                    detection != public / "detections" or not public.is_dir()
+                ):
+                    raise ValueError("missing seed-local public TEST features")
+        if public.exists():
+            extension = public / "extension.json"
+            bind(extension)
+            record = json.loads(extension.read_text())
+            inventory = {
+                str(p.relative_to(public))
+                for p in public.rglob("*.pt")
+                if not p.name.startswith("._")
+            }
+            if (
+                record["parent_manifest_sha256"] != files[str(path)]
+                or record["split"] != "test"
+                or record["fit"] is not False
+                or not {
+                    f"{part}/index.pt"
+                    for part in ("detections", "crops", "images", "text")
+                }
+                <= inventory
+                or inventory != record["files"].keys()
+            ):
+                raise ValueError("public TEST feature parent or inventory differs")
+            for name, digest in record["files"].items():
+                bind(public / name, digest)
+    return files
 
 
 def paper_inputs(cfg, *, validate):
@@ -55,13 +213,17 @@ def paper_inputs(cfg, *, validate):
     from rcr.whoweave.rerank.results import fit_seed_directory
 
     results = Path(cfg["pipeline"]["results_root"])
-    paths = [MATRIX, MATRIX.parents[1] / "docs/whoweave_test_history.md"]
+    paths = [MATRIX, MATRIX.parents[1] / study()["exposure_history"]]
+    extension = extension_digest()
+    campaign = campaign_inputs(cfg, validate=validate)
 
     def bundle(directory, checkpoint, seed, method, *, ground=False):
         manifest = directory / "manifest.json"
         record = json.loads(manifest.read_text())
         if (
             record["source_digest"] != source_digest()
+            or (ground or method is not None)
+            and record.get("extension_digest") != extension
             or record["fit_seed"] != seed
             or record["split"] != "val"
             or record["arm" if ground else "ablation"] != method
@@ -87,8 +249,36 @@ def paper_inputs(cfg, *, validate):
                 seed,
                 run["ablation"],
             )
-            paths.append(output / "val-cost.json")
+            if method != "main":
+                paths.append(
+                    fit_extension(output) if validate else output / "extension.json"
+                )
+            if method not in study()["diagnostics"]["exclude"]:
+                from rcr.whoweave.diagnostics import (
+                    diagnostic_directory,
+                    verify_diagnostic,
+                )
+
+                dest = (
+                    verify_diagnostic(run, "val")
+                    if validate
+                    else diagnostic_directory(run, "val")
+                )
+                bundle(dest, output / f"seed-{seed}.pt", seed, run["ablation"])
+                if (
+                    json.loads((dest / "manifest.json").read_text()).get(
+                        "extension_digest"
+                    )
+                    != extension
+                ):
+                    raise ValueError("VAL diagnostic extension differs")
         for arm in (None, *ARMS):
+            if arm:
+                paths.append(
+                    fit_extension(folder(bound, arm))
+                    if validate
+                    else folder(bound, arm) / "extension.json"
+                )
             paths.extend(ground_files(bound, arm, validate=validate))
             bundle(
                 results / "grounding" / (arm or "main") / "val" / f"seed-{seed}",
@@ -97,31 +287,7 @@ def paper_inputs(cfg, *, validate):
                 arm,
                 ground=True,
             )
-    oracle = results / "oracle-val"
-    manifest = json.loads((oracle / "manifest.json").read_text())
-    paths.append(oracle / "manifest.json")
-    summary = json.loads((oracle / "report.json").read_text())
-    if (
-        manifest["source_digest"] != source_digest()
-        or summary["ablation"] is not None
-        or summary["split"] != "val"
-    ):
-        raise ValueError("official oracle VAL provenance mismatch")
-    for seed in pipeline_seeds(cfg):
-        run = method_config(cfg, seed, "main")
-        output = Path(run["rerank"]["output_dir"])
-        if summary["seeds"][str(seed)]["checkpoint_sha256"] != sha256_file(
-            output / f"seed-{seed}.pt"
-        ):
-            raise ValueError("official oracle checkpoint mismatch")
-    for name in (
-        "report.json",
-        *[f"oracle-membership-seed-{s}.npz" for s in pipeline_seeds(cfg)],
-    ):
-        if sha256_file(oracle / name) != manifest["artifacts"][name]:
-            raise ValueError("official oracle VAL artifact mismatch")
-        paths.append(oracle / name)
-    return {str(p): sha256_file(p) for p in paths}
+    return {**campaign, **{str(p): sha256_file(p) for p in paths}}
 
 
 def method_config(cfg, seed, method):
@@ -137,10 +303,16 @@ def method_config(cfg, seed, method):
 def manifest_path(cfg):
     from rcr.common.campaign import main_manifest_path
 
-    if cfg["pipeline"]["seed"] is not None and cfg["ablation"] is None:
+    # test_input_config and verify_test_features must resolve the parent of
+    # the existing seed-local TEST extension even for a matrix-authorized arm.
+    if cfg["pipeline"]["seed"] is not None:
         path = main_manifest_path(cfg)
         if path.exists():
             return path
+    return matrix_path(cfg)
+
+
+def matrix_path(cfg):
     return Path(cfg["pipeline"]["output_root"]) / "official-manifest.json"
 
 
@@ -159,10 +331,14 @@ def dataset_hashes(cfg):
 
 
 def locked_runtime_config(cfg):
-    """Pure runtime controls for a single matrix, independent of seed/method."""
+    """Runtime controls and the authorization scope used by require_test_access."""
     from rcr.common.config import runtime_config
 
     runtime = runtime_config(cfg)
+    # Main and arms share a feature parent and comparison_config. Distinguish
+    # their access-scope cache keys so a seed check cannot authorize an arm.
+    if cfg["ablation"] is not None:
+        runtime["authorization"] = "matrix"
     runtime["pipeline"]["seed"] = None
     runtime.pop("split", None)
     runtime.get("evidence", {}).pop("splits", None)
@@ -175,7 +351,7 @@ def locked_runtime(cfg):
     """Bind environment and configured stage runtimes, not transient torch state."""
     from rcr.common.runtime import numerical_runtime, resolve_device
 
-    runtime = locked_runtime_config(cfg)
+    runtime = locked_runtime_config({**cfg, "ablation": None})
     numerical = numerical_runtime(resolve_device(cfg))
     # Thread/determinism state changes between the declared grounding/evidence
     # stages. Actual stage runtimes are hashed inside their checkpoints; compare
@@ -216,12 +392,15 @@ def _record(cfg, *, write_locks=False):
     records = []
     for seed in pipeline_seeds(cfg):
         for method in methods:
-            lock = pipeline_lock(method_config(cfg, seed, method), write=write_locks)
+            lock = pipeline_lock(
+                method_config(cfg, seed, method), write=write_locks and method != "main"
+            )
             records.append(
                 {"seed": seed, "method": method, "split": "test", "lock": lock}
             )
     return {
         "format": FORMAT,
+        "extension_digest": extension_digest(),
         "split": "test",
         "fit_split": "train",
         "selection_split": "val",
@@ -244,8 +423,10 @@ def lock_official_manifest(cfg):
     from rcr.common.runtime import check_environment
 
     check_environment(cfg)
+    if cfg["pipeline"]["seed"] is not None or cfg["ablation"] is not None:
+        raise ValueError("lock the complete unbound matrix")
     record = _record(cfg, write_locks=True)
-    path = manifest_path(cfg)
+    path = matrix_path(cfg)
     if path.exists():
         if json.loads(path.read_text()) != record:
             raise ValueError("official manifest already locked with different content")
@@ -258,7 +439,7 @@ def verify_official_manifest(cfg):
     """Fail closed before TEST decoding; missing arms never trigger fitting."""
     validate_official_roots(cfg)
     validate_official_schedule(cfg)
-    path = manifest_path(cfg)
+    path = matrix_path(cfg)
     if not path.is_file():
         raise ValueError(
             "TEST requires the completed official manifest for all seeds and methods"
@@ -272,6 +453,7 @@ def verify_official_manifest(cfg):
         saved.get(k) != v
         for k, v in {
             "format": FORMAT,
+            "extension_digest": extension_digest(),
             "split": "test",
             "fit_split": "train",
             "selection_split": "val",

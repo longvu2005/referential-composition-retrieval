@@ -36,15 +36,14 @@ Complete the manual annotation stage between preparation steps. See the
 ## WhoWeave
 
 ```bash
-ALLOW_TEST=1 bash scripts/whoweave.bash seed 0
+# For an authorized main campaign only
+for seed in 0 7 21; do ALLOW_TEST=1 bash scripts/whoweave.bash seed "$seed"; done
 bash scripts/whoweave.bash seeds-report
-bash scripts/whoweave.bash train
-bash scripts/whoweave.bash val
-bash scripts/whoweave.bash ablation without-apsi
-bash scripts/whoweave.bash ablation all
-bash scripts/whoweave.bash lock
-# Requires later owner authorization:
-ALLOW_TEST=1 bash scripts/whoweave.bash test
+
+# Start here for ablations of an already completed campaign
+python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute
+# After separate authorization for the final locked stage
+ALLOW_TEST=1 python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute --include-locked-test
 ```
 
 `seed <0|7|21>` completes one main-only train → VAL → seed lock → gated TEST
@@ -54,10 +53,10 @@ The driver separates TRAIN/VAL ablations, locking and final TEST. `train` prepar
 completes each independent pipeline in `pipeline.seeds: [0,7,21]`. Grounding,
 coarse, scene basis, Subject reader and reranker all use the same seed and separate directories
 under `runs/official/whoweave-shared-anonymized-v1/seed-<s>/`. `val` evaluates selected models. Gated `test`
-verifies the all-seed/all-method manifest, extracts public TEST features,
-predicts membership, builds label-free evidence and evaluates all locked methods. All 15 reranker arms use the same
-20-epoch selection protocol and share the main frozen evidence.
-Grounding controls require separate upstream chains.
+verifies the matrix lock and reuses completed main bundles and TEST evidence.
+The [study queue](../docs/sigir_matrix.md) fits 14 reranker arms per seed,
+each with the same 20-epoch protocol, then five standalone grounding arms.
+Generic `ablation` and `grounding-ablation` commands remain available for VAL.
 
 `PYTHON` defaults to `.venv-whoweave/bin/python`, `CONFIG` to
 `configs/whoweave.yaml`, and `EXTRA` accepts dotted overrides such as

@@ -1,15 +1,19 @@
-"""Fixed-checkpoint VAL diagnostics and TRAIN/VAL condition swaps; never fit or TEST."""
+"""Fixed checkpoints. Only the registered public study may use locked TEST."""
 
 import argparse
 import json
+import os
+import sys
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
 from rcr.common.config import load_config, override_config, parse_overrides
 from rcr.common.io import sha256_file, write_json
 from rcr.common.protocol import pipeline_seeds, seed_config
-from rcr.common.provenance import source_digest
+from rcr.common.provenance import extension_digest, source_digest
 from rcr.common.runtime import resolve_device
 from rcr.whoweave.ablation import load_reranker_evidence
 from rcr.whoweave.evidence.fitted import phase_path
@@ -30,11 +34,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--runtime")
-    parser.add_argument("--split", choices=("train", "val"), default="val")
+    parser.add_argument("--split", choices=("train", "val", "test"), default="val")
     parser.add_argument("--set", nargs="+", default=[])
     parser.add_argument(
         "--kind",
         choices=(
+            "study",
             "membership-swap",
             "condition-swaps",
             "reassign-condition-rows",
@@ -46,13 +51,25 @@ def main(argv=None):
         ),
         default="all",
     )
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     if args.split == "train" and args.kind != "condition-swaps":
         parser.error("TRAIN is available only for fixed-checkpoint condition swaps")
     cfg = override_config(
         load_config(args.config, args.runtime), parse_overrides(args.set)
     )
+    if cfg["runtime"]["hf_home"]:
+        os.environ["HF_HOME"] = cfg["runtime"]["hf_home"]
+    if args.kind == "study":
+        from rcr.common.runtime import check_environment
+        from rcr.whoweave.diagnostics import run_study
+
+        if args.output is not None:
+            parser.error("study uses the configured diagnostics directory")
+        check_environment(cfg)
+        return run_study(cfg, args.split)
+    if args.split == "test" or args.output is None:
+        parser.error("TRAIN/VAL diagnostics require --output and refuse TEST")
     if (
         cfg["split"] == "test"
         or cfg["rerank"]["evaluate"]["split"] == "test"
@@ -139,6 +156,7 @@ def main(argv=None):
     summary = {
         "split": args.split,
         "source_digest": source_digest(),
+        "extension_digest": extension_digest(),
         "ablation": cfg["ablation"],
         "seeds": reports,
     }
@@ -219,6 +237,7 @@ def main(argv=None):
         {
             "format": "whoweave-val-probes-1",
             "source_digest": source_digest(),
+            "extension_digest": extension_digest(),
             "artifacts": {
                 p.name: sha256_file(p) for p in args.output.iterdir() if p.is_file()
             },

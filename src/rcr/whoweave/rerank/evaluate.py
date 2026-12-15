@@ -28,7 +28,6 @@ from rcr.whoweave.rerank.metrics import (
     summarize,
 )
 from rcr.whoweave.rerank.results import (
-    aggregate_results,
     evaluation_manifest,
     fit_seed_directory,
     write_bundle,
@@ -234,7 +233,6 @@ def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> di
             evaluate_reranker(seed_config(cfg, s), split, paper=paper)
             for s in pipeline_seeds(cfg)
         ]
-        aggregate_results(Path(cfg["pipeline"]["results_root"]), tracking_cfg=cfg)
         return {"split": split, "by_seed": reports}
     if split == "train":
         raise ValueError(
@@ -249,6 +247,10 @@ def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> di
         )
     if split == "test":
         require_test_access(cfg)
+    if cfg["ablation"] is not None:
+        from rcr.common.provenance import fit_extension
+
+        fit_extension(cfg["rerank"]["output_dir"])
     expected = active_seeds(cfg)
     paths = _checkpoints(cfg)
     seeds = [
@@ -341,6 +343,10 @@ def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> di
     manifest = evaluation_manifest(
         cfg, split, torch.device(device), evidence_fingerprint(cfg, (split,))
     )
+    if cfg["ablation"] is not None:
+        from rcr.common.provenance import extension_digest
+
+        manifest["extension_digest"] = extension_digest()
     from rcr.evaluation.provenance import digest_json
 
     manifest["gallery_ids_sha256"] = digest_json(
@@ -474,12 +480,6 @@ def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> di
         {**manifest, "reranker_checkpoint_sha256": checkpoint_shas},
         prefix=f"{split}-",
     )
-    root = Path(cfg["pipeline"]["results_root"])
-    cohort = fit_seed_directory(root, cfg["ablation"], split, seed).parent
-    if all(
-        (cohort / f"seed-{s}" / "manifest.json").exists() for s in pipeline_seeds(cfg)
-    ):
-        aggregate_results(root, tracking_cfg=cfg)
     print(json.dumps(report["metrics"]), flush=True)
     return report
 

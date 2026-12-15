@@ -579,7 +579,7 @@ def test_architecture_does_not_require_preparation():
 def test_preregistration_and_priority_match_registries():
     import yaml
 
-    from rcr.whoweave.ablation import PRIORITY_ABLATIONS
+    from rcr.common.official import official_methods
 
     plan = yaml.safe_load(Path("tests/data/whoweave_preregistration.yaml").read_text())
     # This research plan is an immutable historical record.
@@ -592,12 +592,11 @@ def test_preregistration_and_priority_match_registries():
     assert set(plan["reranker"]) - set(ABLATION_REGISTRY) == retired
     assert [arm for arm in plan["reranker"] if arm not in retired] + [
         "independent-pooling"
-    ] == list(ABLATION_REGISTRY)
+    ] == list(ABLATION_REGISTRY)[:-4]
     assert list(plan["grounding"]) == list(GROUNDING_ABLATIONS)
-    assert (
-        tuple(arm for arm in plan["priority"] if arm not in retired)
-        == PRIORITY_ABLATIONS
-    )
+    assert set(official_methods()[1:]) - ABLATION_REGISTRY.keys() == {
+        "image-level-fusion"
+    }
     assert plan["equivalence_margin"] is None and plan["status"] == "no-real-val-runs"
 
 
@@ -652,9 +651,11 @@ with Path(os.environ['RCR_DRIVER_CALLS']).open('a') as f:
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert not any("test" in row or "predict-grounding" in row for row in calls)
     if stage == "ablation":
-        from rcr.whoweave.ablation import PRIORITY_ABLATIONS
+        from rcr.common.official import official_methods
 
-        names = PRIORITY_ABLATIONS if name == "priority" else tuple(ABLATION_REGISTRY)
+        names = (
+            official_methods()[1:] if name == "priority" else tuple(ABLATION_REGISTRY)
+        )
         for arm in names:
             selected = [row for row in calls if f"ablation={arm}" in row]
             assert [row[1] for row in selected] == [
@@ -663,20 +664,7 @@ with Path(os.environ['RCR_DRIVER_CALLS']).open('a') as f:
     else:
         for arm in GROUNDING_ABLATIONS:
             selected = [row for row in calls if arm in row]
-            expected = (
-                [
-                    "train-grounding",
-                    "train-coarse",
-                    "fit-evidence",
-                    "build-evidence",
-                    "train-role-reader",
-                    "train-reranker",
-                ]
-                * 3
-                + ["evaluate-reranker"]
-                if arm == "without-person-context"
-                else ["train-grounding"] * 3
-            )
+            expected = ["train-grounding"] * 3
             assert [row[1] for row in selected] == expected
 
 

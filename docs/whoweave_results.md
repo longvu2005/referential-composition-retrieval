@@ -13,6 +13,14 @@ indicator. Initial retrieval inherits fitted upstream models and has one
 reference row per actual seed. It reuses the S_init order
 on head and tail. Its identity/recall metrics are never copied from final scores.
 
+Publishing one evaluation never aggregates partial cohorts. Use
+`seeds-report` for completed main seeds. The [study queue](sigir_matrix.md)
+writes separate diagnostic bundles and calls `tools/sigir_report.py` for
+interim VAL, complete VAL and locked TEST reports. Its main and appendix
+tables include the query mean over DUAL and RELATIONAL, paired seed signs
+and registered contrasts. An arm manifest must include the matching
+extension digest. Main bundles retain their original provenance.
+
 `rerank/results.py:aggregate_results` exports main/variant seed rows, mean ± sample
 SD (ddof=1), paired deltas and summary Markdown/CSV/JSON. Per-query seed AP is
 aligned before seed averaging and album bootstrap. JSON records full precision,
