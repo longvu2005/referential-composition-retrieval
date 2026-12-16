@@ -7,7 +7,7 @@ config="${CONFIG:-configs/whoweave.yaml}"
 runtime="${RUNTIME_CONFIG:-configs/runtime/local.yaml}"
 extra=()
 read -r -a extra <<< "${EXTRA:-}"
-usage() { echo "Usage: $0 {train|val|lock|test|seed <0|7|21>|seeds-report|ablation <name|all|priority>|grounding-ablation <name|all>}" >&2; exit 2; }
+usage() { echo "Usage: $0 {train|val|lock|test|seed <0|7|21>|seeds-report|ablation <name|all>|grounding-ablation <name|all>}" >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 stage="$1"
 case "$stage" in
@@ -122,10 +122,8 @@ case "$stage" in
         done
         ;;
     ablation)
-        read -r -a registered <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.whoweave.ablation import ABLATION_REGISTRY; print(" ".join(ABLATION_REGISTRY))')"
+        read -r -a registered <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.common.official import official_methods; print(" ".join(official_methods()[1:]))')"
         if [[ "$2" == all ]]; then names=("${registered[@]}")
-        elif [[ "$2" == priority ]]; then
-            read -r -a names <<< "$("$python_bin" -c 'import sys; sys.path.insert(0,"src"); from rcr.common.official import official_methods; print(" ".join(official_methods()[1:]))')"
         elif [[ " ${registered[*]} " == *" $2 "* ]]; then names=("$2")
         else echo "Unknown ablation: $2" >&2; exit 2; fi
         for name in "${names[@]}"; do

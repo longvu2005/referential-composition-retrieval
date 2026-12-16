@@ -24,14 +24,5 @@ class SharedInitializationAblation(IdentityBoundReranker):
         with torch.no_grad():
             for name, parameter in self.named_parameters():
                 original = shared.get(name)
-                if original is None:
-                    continue
-                if parameter.shape == original.shape:
+                if original is not None and parameter.shape == original.shape:
                     parameter.copy_(original)
-                elif (
-                    parameter.ndim == 2
-                    and parameter.shape[0] == original.shape[0]
-                    and parameter.shape[1] == original.shape[1] + 1
-                ):
-                    # Expanded phi/rho keep all existing input columns unchanged.
-                    parameter[:, : original.shape[1]].copy_(original)

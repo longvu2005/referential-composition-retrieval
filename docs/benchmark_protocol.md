@@ -62,21 +62,14 @@ training SD measures a different source of variability. Few clusters, many
 invalid draws or small affected populations limit inference.
 
 Ablation Δ = variant − main; fixed-checkpoint probe Δ = main − perturbed. A CI
-containing zero is not evidence of equivalence. The equivalence margin remains
-an owner decision before seeing real VAL.
+containing zero is not evidence of equivalence. No equivalence margin was registered.
 
-The reusable audit command accepts TRAIN/VAL only. It checks structure,
-TRAIN/VAL identity disjointness, Full ⊆ ID and review scope per query; evaluator
-tests cover duplicates, self exclusion, ties, tail and denominators. Without
-review catalog/decisions, semantic coverage is unknown. Catalog completeness
-does not prove every semantic judgment correct. No code infers or edits labels.
-
-TEST requires explicit later permission, driver gate and a verified main-only seed manifest for the `seed` driver, or the complete official
+TEST requires explicit permission, the driver gate and a verified main-only seed manifest for the `seed` driver, or the complete official
 seed × required-method manifest for the matrix workflow, frozen budgets, checkpoint selections and SHA
 closure, before public extension or evaluator labels. No fit or selection runs
 in TEST. Neither `all` nor default training/smoke opens real TEST. Disclose both
 [prior exposures](whoweave_test_history.md); locks do not restore an unseen holdout.
-Historical measurements remain outside the current fitted campaign. Current result paths
+Current result paths
 and exports are in the [results guide](whoweave_results.md).
 
 Cross-fit components join Subject identities and the reference/all-positive image
@@ -91,5 +84,5 @@ when targets are outside Top-K. A tie is |margin| <= 1e-6 and earns half credit.
 M is role correctness only on role-only pairs. No verified-pair probe opens TEST.
 
 The main-only campaign pins source/config/runtime before the first seed and
-refuses changes across seeds or resume. This evaluation follows QA6 TEST and
-seed-0 VAL exposure; reporting must disclose that additional TEST evaluation.
+refuses changes across seeds or resume. Earlier TEST evaluations are listed
+in the [TEST history](whoweave_test_history.md) and must be disclosed.

@@ -1,0 +1,384 @@
+{
+  "created_at": "2026-12-15T14:41:46.036695+00:00",
+  "git_commit": null,
+  "git_dirty": null,
+  "runtime": {
+    "python": "3.12.16",
+    "packages": {
+      "numpy": "1.26.4",
+      "Pillow": "11.3.0",
+      "torchvision": "0.29.1+cu132",
+      "transformers": "4.57.6",
+      "scipy": "1.15.2",
+      "PyYAML": "6.0.2",
+      "huggingface-hub": "0.36.2",
+      "wandb": "0.31.3",
+      "tqdm": "4.67.1"
+    },
+    "driver": [
+      "615.71.09"
+    ],
+    "device": "cuda",
+    "torch": "2.14.1+cu132",
+    "cpu_threads": 4,
+    "matmul_precision": "highest",
+    "deterministic_algorithms": true,
+    "gpu": "NVIDIA GeForce RTX 4060",
+    "cuda": "13.2",
+    "cudnn": 92400,
+    "cublas_workspace_config": ":4096:8"
+  },
+  "resolved_config": {
+    "schema": "whoweave-config-5",
+    "pipeline": {
+      "seeds": [
+        0,
+        7,
+        21
+      ],
+      "seed": 7,
+      "output_root": "/workspace/official/whoweave-main/runs",
+      "results_root": "/workspace/ww-main/results/official/whoweave-main"
+    },
+    "method": "whoweave",
+    "detector": {
+      "model": "BPJDet-S-CrowdHuman-head",
+      "image_size": 1536,
+      "body_threshold": 0.3,
+      "head_threshold": 0.1,
+      "body_iou": 0.6,
+      "head_iou": 0.3,
+      "head_inside": 0.6
+    },
+    "image_encoder": {
+      "model": "google/siglip2-base-patch16-256",
+      "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+      "input_size": [
+        256,
+        256
+      ]
+    },
+    "cache": {
+      "image_storage_dtype": "float16",
+      "splits": [
+        "train",
+        "val"
+      ],
+      "crop_batch_size": 48,
+      "image_batch_size": 16,
+      "text_batch_size": 48,
+      "crop_sources": []
+    },
+    "supervision": {
+      "head_iou_threshold": 0.5,
+      "unmatched_score_offset": 0.3,
+      "cache_path": "/workspace/sigir-24d06fc/qa6/cache/train-supervision.json"
+    },
+    "coarse": {
+      "scoring": {
+        "shortlist_size": 500,
+        "initial_weights": [
+          0.25,
+          0.75
+        ]
+      },
+      "train": {
+        "identity": {
+          "epochs": 10,
+          "validation_epochs": [
+            3,
+            7,
+            10
+          ],
+          "lr": 0.001,
+          "temperature": 0.14,
+          "weight_decay": 0.02,
+          "max_identities_per_step": 32,
+          "crops_per_identity": 4
+        }
+      },
+      "validation": {
+        "enabled": true,
+        "selection": [
+          "candidate_recall",
+          "earliest_epoch"
+        ]
+      },
+      "checkpointing": {
+        "interval_steps": 50
+      },
+      "output_dir": "/workspace/official/whoweave-main/runs/seed-7/coarse",
+      "checkpoint": "/workspace/official/whoweave-main/runs/seed-7/coarse/best.pt"
+    },
+    "grounding": {
+      "num_folds": 5,
+      "epochs": 15,
+      "validation_epochs": [
+        5,
+        10,
+        15
+      ],
+      "selection": [
+        "aligned_subject_mean_f1",
+        "earliest_epoch"
+      ],
+      "batch_size": 32,
+      "lr": 0.001,
+      "weight_decay": 0.0001,
+      "matching_weight_decay": 0.025,
+      "matching_rank": 48,
+      "matching_logit_scale": 4.0,
+      "matching_dropout": 0.15,
+      "geometry_dropout": 0.1,
+      "device": "cuda",
+      "threads": 4,
+      "predict_splits": [
+        "val"
+      ],
+      "token_length": 64,
+      "predictions_path": "/workspace/official/whoweave-main/runs/seed-7/grounding/reference-memberships.pt"
+    },
+    "evidence": {
+      "candidate_bank": {
+        "train_gallery_partitions": 3,
+        "query_chunk_size": 400,
+        "reference_capacity": 128,
+        "text_batch_size": 48,
+        "top_k": 500
+      },
+      "condition_sentences": {
+        "batch_size": 128,
+        "token_length": 64
+      },
+      "scene_tokens": {
+        "basis_source": "joint",
+        "jpeg_quality": 95,
+        "batch_size": 32,
+        "projection_batch_size": 512,
+        "image_sampling_draws": 4000,
+        "max_sampled_patches": 400000,
+        "max_crop_images": 6000,
+        "max_sampled_crops": 100000,
+        "prepared_image_dir": null,
+        "basis_rank": 128,
+        "image_size": 256,
+        "patch_size": 16,
+        "native_grid_size": 16
+      },
+      "splits": [
+        "train",
+        "val"
+      ],
+      "allow_test": true,
+      "threads": 3,
+      "comparison": {
+        "crop_vectors_path": null,
+        "detection_patch_boxes_path": null
+      },
+      "image_vectors_path": "/workspace/whoweave/cache/scene-siglip2-roi/index.pt",
+      "candidate_bank_dir": "/workspace/official/whoweave-main/runs/seed-7/evidence/candidate-banks",
+      "crop_vectors_path": "/workspace/whoweave/cache/crops-siglip2/index.pt",
+      "condition_sentences_path": "/workspace/official/whoweave-main/runs/seed-7/evidence/condition-sentences.pt",
+      "condition_sentence_index_path": "/workspace/official/whoweave-main/runs/seed-7/evidence/condition-sentence-index.json",
+      "scene_tokens_path": "/workspace/official/whoweave-main/runs/seed-7/evidence/scene-tokens.pt",
+      "detection_patch_boxes_path": "/workspace/official/whoweave-main/runs/seed-7/evidence/detection-patch-boxes.pt",
+      "coarse_checkpoint_template": "/workspace/official/whoweave-main/runs/seed-7/coarse/best.pt"
+    },
+    "role_reader": {
+      "epochs": 30,
+      "batch_size": 32,
+      "lr": 0.001,
+      "weight_decay": 0.0001,
+      "rank": 32
+    },
+    "rerank": {
+      "model": {
+        "person_evidence_dim": 8,
+        "person_hidden_dim": 16,
+        "fusion_hidden_dim": 32,
+        "condition_reader_rank": 16,
+        "apsi": {
+          "grid_size": 8,
+          "appearance_rank": 16,
+          "initial_position_decay": 1.0,
+          "initial_text_scale": 0.5,
+          "initial_crop_share": 0.9,
+          "basis_rank": 128
+        }
+      },
+      "train": {
+        "epochs": 20,
+        "validation_epochs": [
+          5,
+          10,
+          15,
+          20
+        ],
+        "selection": [
+          "mean_full_macro_map",
+          "earliest_epoch"
+        ],
+        "batch_size": 96,
+        "lr": 0.003,
+        "condition_reader_lr": 3e-05,
+        "weight_decay": 0.001,
+        "normalization_batch_size": 64
+      },
+      "evaluate": {
+        "batch_size": 48,
+        "diagnostics": [
+          "reassigned",
+          "membership-swap"
+        ],
+        "split": "val",
+        "checkpoints": [],
+        "reference_npz": null,
+        "allow_test": true
+      },
+      "output_dir": "/workspace/official/whoweave-main/runs/seed-7/rerank/main"
+    },
+    "ablation": null,
+    "architecture": {
+      "token_length": 64,
+      "scene_basis_rank": 128
+    },
+    "split": "val",
+    "data": {
+      "final_dir": "/workspace/whoweave/dataset/data/final",
+      "image_root": "/workspace/whoweave-images",
+      "detection_cache": "/workspace/whoweave/cache/detections",
+      "crop_cache": "/workspace/whoweave/cache/crops-siglip2",
+      "image_feature_cache": "/workspace/whoweave/cache/scene-siglip2-roi",
+      "pooled_text_cache": "/workspace/sigir-24d06fc/qa6/cache/native-text-siglip2-whoweave-shared-anonymized-v1"
+    },
+    "wandb": {
+      "enabled": false,
+      "project": "referential-composition-retrieval",
+      "group": "whoweave-main",
+      "mode": "disabled",
+      "log_every_steps": 20
+    },
+    "runtime": {
+      "shared_features_read_only": true,
+      "environment_lock": "/workspace/whoweave-ops/pass6/environment-server.json",
+      "device": "cuda",
+      "deterministic": true,
+      "hf_home": "/workspace/.hf_home"
+    },
+    "text_encoder": {
+      "model": "google/siglip2-base-patch16-256",
+      "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
+    }
+  },
+  "runtime_overrides": {
+    "pipeline": {
+      "seed": 7,
+      "output_root": "/workspace/official/whoweave-main/runs",
+      "results_root": "/workspace/ww-main/results/official/whoweave-main"
+    },
+    "split": "val",
+    "data": {
+      "final_dir": "/workspace/whoweave/dataset/data/final",
+      "image_root": "/workspace/whoweave-images",
+      "detection_cache": "/workspace/whoweave/cache/detections",
+      "crop_cache": "/workspace/whoweave/cache/crops-siglip2",
+      "image_feature_cache": "/workspace/whoweave/cache/scene-siglip2-roi",
+      "pooled_text_cache": "/workspace/sigir-24d06fc/qa6/cache/native-text-siglip2-whoweave-shared-anonymized-v1"
+    },
+    "supervision": {
+      "cache_path": "/workspace/sigir-24d06fc/qa6/cache/train-supervision.json"
+    },
+    "coarse": {
+      "checkpointing": {
+        "interval_steps": 50
+      }
+    },
+    "wandb": {
+      "enabled": false,
+      "project": "referential-composition-retrieval",
+      "group": "whoweave-main",
+      "mode": "disabled",
+      "log_every_steps": 20
+    },
+    "runtime": {
+      "environment_lock": "/workspace/whoweave-ops/pass6/environment-server.json",
+      "device": "cuda",
+      "deterministic": true,
+      "hf_home": "/workspace/.hf_home",
+      "shared_features_read_only": true
+    },
+    "grounding": {
+      "device": "cuda",
+      "threads": 4,
+      "predict_splits": [
+        "val"
+      ]
+    },
+    "evidence": {
+      "splits": [
+        "train",
+        "val"
+      ],
+      "allow_test": true,
+      "threads": 3,
+      "scene_tokens": {
+        "prepared_image_dir": null
+      },
+      "comparison": {
+        "crop_vectors_path": null,
+        "detection_patch_boxes_path": null
+      }
+    },
+    "rerank": {
+      "evaluate": {
+        "split": "val",
+        "checkpoints": [],
+        "reference_npz": null,
+        "allow_test": true
+      }
+    },
+    "cache": {
+      "crop_sources": []
+    }
+  },
+  "config_digest": "d8d9b4fafb11102394e32da9fe6e527fcdeb976a13f936aabe6dd9a5e562eb2e",
+  "data_snapshot": {
+    "sha256": "4142b88507755442059dcda4a5d041a5a2728fa3403ec79767981c0e52be3249",
+    "md5": "0cbfa66ce9835ecb71021169ba24aef3"
+  },
+  "source_digest": "31ab364d809fafb8fde1576d61bfc55caf6d922dd83d4b19d9081f6f3e071a5d",
+  "dataset_files_sha256": {
+    "manifest.json": "30b9d0f017a09b586116de774a3b2056b1146850078b64de10b9739a26b641af",
+    "images.jsonl": "a5a61ae481fd863e03552c9e797959d5c4b479f95af222f733016798e9d49b74",
+    "gallery.jsonl": "af8027c41fb2f1bba4d35ed4de46ce3e653c809efec34ff0cbd5a96285ceb5e1",
+    "head_boxes.jsonl": "275493613b983a54547d6aaaccdc2de0dbffcaa326a06704c334e4b206723495",
+    "splits/test.txt": "f0c358ddc39d6b5d2e4c8546905f02e38767d41793ffca6725bb56ea7d08a3f3",
+    "splits/train.txt": "235b9aea63901d79c59116e6ad917318c93cae5629048d183fdd9f66b43453de",
+    "splits/val.txt": "3590200aedfa101d93a0a6cb32ef13aa0024974da8d9633f34b06729e264bde3"
+  },
+  "pretrained": {
+    "bpjdet_revision": "06821caaeb3daa7fc28867abd32685135ad2cbaf",
+    "bpjdet_weights_sha256": "07fc13937ae8c530ebe45ec78e1646f7edd298796c7b84f33a87f8c3c83affa0",
+    "siglip_revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+    "siglip_files_sha256": {}
+  },
+  "membership_sha256": "11b48e41d991934bbd00412403aa4d775c6e241d7046ff79838bdf27db969bba",
+  "seeds": {
+    "pipeline": 7
+  },
+  "deterministic": true,
+  "extension_digest": "9cdc757114923e76ad3e217370571b3db6cc03f62cc8c0f02105322c3e24fac2",
+  "arm": "without-text-geometry",
+  "split": "test",
+  "fit_seed": 7,
+  "checkpoint": "454f162d723b9b8f4f0e159671c5208605ab78e6bd09d94c8668f415f14b874d",
+  "test_gate": {
+    "allow_test": true,
+    "driver": "scripts/whoweave.bash",
+    "stage": "test"
+  },
+  "artifacts": {
+    "metrics.json": "6cbf5fd2dd05fbaf0e384dda128ce192054d517eea62271ea5651e2b223c0c74",
+    "per-query.npz": "ea52bcd6b9e19c7669a558210e94ce46b9c016a35238745e12e717b7ad81c387"
+  }
+}

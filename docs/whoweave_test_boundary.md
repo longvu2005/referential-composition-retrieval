@@ -22,7 +22,7 @@ publish a checkpoint or invoke a fit function.
 
 After every required arm has completed TRAIN/VAL, run the separate `lock` stage.
 `official_methods()` checks the exact retrieval list in [the SIGIR registration](../configs/sigir_matrix.json).
-The [paper queue](sigir_matrix.md) also binds all standalone grounders and VAL bundles. Neither an evaluation subset nor `ablation all` can shrink this list.
+The [paper queue](sigir_matrix.md) also binds all standalone grounders and VAL bundles. An evaluation subset cannot shrink this list.
 A pipeline lock binds the variant, seed, scientific configuration, source,
 selected checkpoints, full selection tables, complete full/OOF epoch budgets,
 fitted phases and their recursively validated input closure. The official
@@ -40,7 +40,8 @@ ablation queue instead requires all these artifacts and binds their hashes
 before any fit. Its final driver verifies the official manifest, uses the
 existing seed-local public feature parent, scores only new arms and writes
 diagnostics outside the original bundles. The seed lock alone cannot
-authorize an ablation. Verified pairs and oracle membership never enter TEST.
+authorize an ablation. Verified pairs and oracle membership never enter
+the registered TEST workflow.
 
 ```text
 verify the main-only seed or complete official matrix manifest
@@ -75,11 +76,9 @@ file provenance for the pure scoring comparison; a separate test confirms that
 edited source annotation bytes are rejected by official provenance.
 
 Output namespaces have distinct roots. The defaults are
-`runs/official/whoweave-shared-anonymized-v1` and `results/official/whoweave-shared-anonymized-v1`. Custom reproduction,
-exploratory, oracle and historical work must use corresponding separate root
-components. The official lock rejects a different namespace or nested run/result
-roots. Historical `results/experiments` and `runs/proposed` remain historical;
-copying a metric file does not create a compatible official lock. An oracle
+`runs/official/whoweave-shared-anonymized-v1` and `results/official/whoweave-shared-anonymized-v1`. Other work must use separate roots. The official lock rejects a different namespace or nested run/result
+roots.
+Copying a metric file does not create a compatible official lock. An oracle
 membership diagnostic remains VAL-only and cannot be promoted to an official arm.
 
 See [the queue commands](sigir_matrix.md) for explicit authorization and

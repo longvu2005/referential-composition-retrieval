@@ -217,18 +217,19 @@ if __name__ == "__main__":
 
 
 @pytest.fixture
-def reranker_case(request, monkeypatch):
+def reranker_case():
     case = RerankingTest()
     case.setUp()
-    run, ev = case.run_data, case.ev
+    run = case.run_data
     run["within_candidate_position"] = torch.tensor([0, 1] * 4)
     run["flat_detection_counts"] = torch.full((4,), 2)
-    ev.image_vectors = unit_vectors(2, 768)
-    ev.scene_tokens.affinity = torch.zeros(10, ev.scene_tokens.token_count)
     return case
 
 
-@pytest.mark.parametrize("ablation", [None, *ABLATION_REGISTRY])
+@pytest.mark.parametrize(
+    "ablation",
+    [None, *(arm for arm in ABLATION_REGISTRY if arm != "image-level-fusion")],
+)
 @pytest.mark.parametrize(
     "empty", ["members", "views", "detections", "view-table", "reference-width", None]
 )
@@ -378,47 +379,14 @@ def test_corrupt_view_cache_is_not_missing_signal(tmp_path, bad):
         load_sentences(cfg)
 
 
-@pytest.mark.parametrize("ablation", [None, "separate-scene-channel"])
-def test_empty_features_preserve_model_dtype(reranker_case, ablation):
+def test_empty_features_preserve_model_dtype(reranker_case):
     case = reranker_case
-    cfg = settings()
-    cfg["ablation"] = ablation
-    case.model = build_reranker(cfg).double()
+    case.model = build_reranker(settings()).double()
     case.run_data["reference_detection_rows"].fill_(-1)
     width = case.model.person_encoder[0].in_features
     case.stats["pair_features"] = (torch.zeros(width), torch.ones(width))
     result = case.scores([0, 1])
     assert result.dtype == torch.float64
-
-
-def test_image_sentence_single_candidate_is_finite(reranker_case):
-    case = reranker_case
-    cfg = settings()
-    cfg["ablation"] = "image-sentence-context"
-    case.model = build_reranker(cfg)
-    with torch.no_grad():
-        case.model.fusion.output_layer.weight.fill_(0.1)
-    run = case.run_data
-    for key in (
-        "candidate_image_indices",
-        "image_features",
-    ):
-        run[key] = run[key][:, :1]
-    run.update(
-        query_detection_offsets=torch.tensor([0, 2, 4]),
-        candidate_detection_rows=torch.tensor([2, 3, 4, 5]),
-        candidate_segments=torch.tensor([0, 0, 1, 1]),
-        within_candidate_position=torch.tensor([0, 1, 0, 1]),
-        flat_detection_counts=torch.tensor([2, 2]),
-    )
-    result = case.model(case.ev, run, torch.tensor([0, 1]), case.stats)
-    assert torch.isfinite(result).all() and result.abs().sum() > 0
-    result.sum().backward()
-    assert all(
-        torch.isfinite(p.grad).all()
-        for p in case.model.parameters()
-        if p.grad is not None
-    )
 
 
 def test_corrupt_fractional_view_index_raises(reranker_case):

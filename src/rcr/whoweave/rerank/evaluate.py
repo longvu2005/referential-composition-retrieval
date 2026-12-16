@@ -385,10 +385,17 @@ def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> di
             )
         print(path.name, json.dumps(report["by_checkpoint"][-1]), flush=True)
         checkpoint_shas[str(seed)] = sha256_file(path)
-        selected = torch.load(path, weights_only=True, map_location="cpu")
+        epoch = torch.load(path, weights_only=True, map_location="cpu").get("epoch")
+        selection = manifest["selection_tables"]["rerank"]
+        selected_epoch = selection["selected"]["epoch"]
+        if epoch != selected_epoch:
+            raise ValueError(
+                f"{path}: checkpoint epoch {epoch} differs from "
+                f"selection.json (selected epoch {selected_epoch})"
+            )
         seed_metrics = {
-            "selection_table": selected.get("selection_table"),
-            "selected_epoch": selected.get("epoch"),
+            "selection_table": selection["table"],
+            "selected_epoch": epoch,
             "split": split,
             "fit_seed": seed,
             "ablation": cfg["ablation"],

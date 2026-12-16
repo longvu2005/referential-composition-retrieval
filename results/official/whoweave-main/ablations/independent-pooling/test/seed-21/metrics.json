@@ -1,0 +1,71 @@
+{
+ "selection_table": [
+  {
+   "epoch": 5,
+   "full_map": 69.34084337612006,
+   "id_filtered_full_map": 79.59376423634777,
+   "id_r1": 83.32406892718177,
+   "id_map": 32.84762025399574,
+   "full_r1": 66.9260700389105,
+   "full_r5": 87.43746525847693,
+   "full_r10": 92.16231239577543,
+   "id_r5": 95.49749861033908,
+   "id_r10": 97.55419677598665,
+   "INDIVIDUAL": 73.28926586409231,
+   "GROUP": 59.34997354734654,
+   "DUAL": 56.39224764628518,
+   "RELATIONAL": 59.4389249246137,
+   "macro_full_map": 62.117602995584434,
+   "candidate_recall": 98.11025194082825,
+   "candidate_success_at_k": 99.38854919399667,
+   "id_negative_subset_n": 1794,
+   "id_negative_subset_full_map": 69.35932863264955
+  },
+  {
+   "epoch": 10,
+   "full_map": 70.15024978732242,
+   "id_filtered_full_map": 79.02988311071196,
+   "id_r1": 85.88104502501389,
+   "id_map": 34.32589933180729,
+   "full_r1": 67.982212340189,
+   "full_r5": 87.82657031684269,
+   "full_r10": 92.71817676486937,
+   "id_r5": 96.1645358532518,
+   "id_r10": 98.0544747081712,
+   "INDIVIDUAL": 73.22400202482224,
+   "GROUP": 62.476485404162865,
+   "DUAL": 59.36707737966738,
+   "RELATIONAL": 62.9806951676412,
+   "macro_full_map": 64.51206499407343,
+   "candidate_recall": 98.11025194082825,
+   "candidate_success_at_k": 99.38854919399667,
+   "id_negative_subset_n": 1794,
+   "id_negative_subset_full_map": 70.16460388371964
+  }
+ ],
+ "selected_epoch": 10,
+ "split": "test",
+ "fit_seed": 21,
+ "ablation": "independent-pooling",
+ "metrics": {
+  "full_map": 75.392,
+  "id_filtered_full_map": 85.283,
+  "full_r1": 72.432,
+  "id_r1": 85.652,
+  "id_map": 28.258,
+  "full_r5": 89.987,
+  "full_r10": 94.538,
+  "id_r5": 96.446,
+  "id_r10": 98.396,
+  "INDIVIDUAL": 80.352,
+  "GROUP": 68.858,
+  "DUAL": 66.764,
+  "RELATIONAL": 70.529,
+  "macro_full_map": 71.626
+ },
+ "main_minus_reassigned_ci": [
+  0.0,
+  0.0,
+  0.0
+ ]
+}

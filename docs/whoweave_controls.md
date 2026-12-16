@@ -5,11 +5,10 @@ component replacements live in the reranker and grounding registries.
 
 ## Scope and invariants
 
-`rcr.whoweave.ablation.ABLATION_REGISTRY` defines reranker component replacements,
-including secondary experiments such as `image-sentence-context`. The
-[registration](../configs/sigir_matrix.json) defines the final study and
-`ablation priority`. Other registry entries remain available separately
-through `ablation all`. The study includes the image-level fusion baseline.
+`rcr.whoweave.ablation.ABLATION_REGISTRY` defines the reranker arms. The
+[registration](../configs/sigir_matrix.json) fixes the study, its labels and its
+comparisons. `ablation all` runs the same 14 reranker arms on VAL, including the
+image-level fusion baseline.
 
 Every reranker-only experiment shares the same-seed predicted membership,
 identity checkpoint, candidate IDs/order, S_init tail and public frozen
@@ -24,9 +23,7 @@ at seeds 0/7/21, with finite gradients after the output layer begins learning.
 | Key | Mechanism | Fit/rebuild beyond reranker and moments |
 | --- | --- | --- |
 | `subject-balanced-pooling` | Average each role's member vectors, then divide by public S; empty roles contribute zero | None |
-| `subject-nonempty-pooling` | Secondary control divides by the number of predicted nonempty roles | None |
 | `global-crop-share` | One learned sigmoid(b), initialized at main's share | None |
-| `fixed-crop-share` | Same scalar fixed at initialization | None |
 | `unbound-pooling` | Every within-image identity/condition combination for each fixed reference member | None |
 
 All current reranker controls consume the same sentence cache and TRAIN
@@ -41,8 +38,7 @@ encoded by the same phi and pooled into
 Subject balancing averages `u_i` within each predicted role, then over public S.
 The bank stores `public_subject_counts`, which remains two when a predicted role
 is empty. Missing views produce zero person evidence. S=1 or equal nonempty
-sets gives the same formula. The secondary nonempty control separates the effect
-of an empty-role penalty from balancing unequal nonempty sets.
+sets gives the same formula.
 
 Unbound pooling computes `phi(a_ij, body_ik, head_ik)` for all j,k, including j=k,
 within the same image and fixed member. The normalized body-after-APSI and head
@@ -53,11 +49,9 @@ processes one candidate/member with bounded chunks and checkpointed phi; it
 does not build a batch-wide Cartesian tensor. Brute-force forward/backward,
 padding, multiple members, n=0/1/2/3+ and independent condition permutations are
 tested. Its larger max search must be interpreted alongside reassignment and
-membership-swap probes. Synthetic CPU time/native peak RSS can be reproduced with
-`tools/audit/unbound_pooling.py`; it includes framework/checkpoint overhead and
-is not an RCR throughput measurement.
+membership-swap probes.
 
-Global/fixed gates retain position and text selection, bilinear reader, head
+The global gate retains position and text selection, bilinear reader, head
 channel and missing-scene crop fallback. Only the gate's text and partition
 inputs are removed. APSI still mixes **body only**. `gate_probe` counts shares
 only for valid same-query member/detection pairs actually used by pooling and
@@ -85,7 +79,7 @@ in this comparison.
 The [queue](sigir_matrix.md) writes independent bundles under
 `diagnostics/<method>/<split>/seed-S/`. Scoring uses selected checkpoints
 and saved TRAIN moments. Image-level fusion lacks person-level binding and
-is excluded. Pair diagnostics never read TEST pairs.
+is excluded. The registered diagnostics never read TEST pairs.
 
 * **M** exchanges both Subject slots across all reference members on
   two-Subject queries. Exchanging the corresponding condition vectors gives

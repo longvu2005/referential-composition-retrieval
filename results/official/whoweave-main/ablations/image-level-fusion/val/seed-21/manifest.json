@@ -1,0 +1,623 @@
+{
+  "created_at": "2026-12-15T08:20:38.050831+00:00",
+  "git_commit": null,
+  "git_dirty": null,
+  "runtime": {
+    "python": "3.12.16",
+    "packages": {
+      "numpy": "1.26.4",
+      "Pillow": "11.3.0",
+      "torchvision": "0.29.1+cu132",
+      "transformers": "4.57.6",
+      "scipy": "1.15.2",
+      "PyYAML": "6.0.2",
+      "huggingface-hub": "0.36.2",
+      "wandb": "0.31.3",
+      "tqdm": "4.67.1"
+    },
+    "driver": [
+      "615.71.09"
+    ],
+    "device": "cuda",
+    "torch": "2.14.1+cu132",
+    "cpu_threads": 4,
+    "matmul_precision": "highest",
+    "deterministic_algorithms": true,
+    "gpu": "NVIDIA GeForce RTX 4060",
+    "cuda": "13.2",
+    "cudnn": 92400,
+    "cublas_workspace_config": ":4096:8"
+  },
+  "resolved_config": {
+    "schema": "whoweave-config-5",
+    "pipeline": {
+      "seeds": [
+        0,
+        7,
+        21
+      ],
+      "seed": 21,
+      "output_root": "/workspace/official/whoweave-main/runs",
+      "results_root": "/workspace/ww-main/results/official/whoweave-main"
+    },
+    "method": "whoweave",
+    "detector": {
+      "model": "BPJDet-S-CrowdHuman-head",
+      "image_size": 1536,
+      "body_threshold": 0.3,
+      "head_threshold": 0.1,
+      "body_iou": 0.6,
+      "head_iou": 0.3,
+      "head_inside": 0.6
+    },
+    "image_encoder": {
+      "model": "google/siglip2-base-patch16-256",
+      "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+      "input_size": [
+        256,
+        256
+      ]
+    },
+    "cache": {
+      "image_storage_dtype": "float16",
+      "splits": [
+        "train",
+        "val"
+      ],
+      "crop_batch_size": 48,
+      "image_batch_size": 16,
+      "text_batch_size": 48,
+      "crop_sources": []
+    },
+    "supervision": {
+      "head_iou_threshold": 0.5,
+      "unmatched_score_offset": 0.3,
+      "cache_path": "/workspace/sigir-24d06fc/qa6/cache/train-supervision.json"
+    },
+    "coarse": {
+      "scoring": {
+        "shortlist_size": 500,
+        "initial_weights": [
+          0.25,
+          0.75
+        ]
+      },
+      "train": {
+        "identity": {
+          "epochs": 10,
+          "validation_epochs": [
+            3,
+            7,
+            10
+          ],
+          "lr": 0.001,
+          "temperature": 0.14,
+          "weight_decay": 0.02,
+          "max_identities_per_step": 32,
+          "crops_per_identity": 4
+        }
+      },
+      "validation": {
+        "enabled": true,
+        "selection": [
+          "candidate_recall",
+          "earliest_epoch"
+        ]
+      },
+      "checkpointing": {
+        "interval_steps": 50
+      },
+      "output_dir": "/workspace/official/whoweave-main/runs/seed-21/coarse",
+      "checkpoint": "/workspace/official/whoweave-main/runs/seed-21/coarse/best.pt"
+    },
+    "grounding": {
+      "num_folds": 5,
+      "epochs": 15,
+      "validation_epochs": [
+        5,
+        10,
+        15
+      ],
+      "selection": [
+        "aligned_subject_mean_f1",
+        "earliest_epoch"
+      ],
+      "batch_size": 32,
+      "lr": 0.001,
+      "weight_decay": 0.0001,
+      "matching_weight_decay": 0.025,
+      "matching_rank": 48,
+      "matching_logit_scale": 4.0,
+      "matching_dropout": 0.15,
+      "geometry_dropout": 0.1,
+      "device": "cuda",
+      "threads": 4,
+      "predict_splits": [
+        "val"
+      ],
+      "token_length": 64,
+      "predictions_path": "/workspace/official/whoweave-main/runs/seed-21/grounding/reference-memberships.pt"
+    },
+    "evidence": {
+      "candidate_bank": {
+        "train_gallery_partitions": 3,
+        "query_chunk_size": 400,
+        "reference_capacity": 128,
+        "text_batch_size": 48,
+        "top_k": 500
+      },
+      "condition_sentences": {
+        "batch_size": 128,
+        "token_length": 64
+      },
+      "scene_tokens": {
+        "basis_source": "joint",
+        "jpeg_quality": 95,
+        "batch_size": 32,
+        "projection_batch_size": 512,
+        "image_sampling_draws": 4000,
+        "max_sampled_patches": 400000,
+        "max_crop_images": 6000,
+        "max_sampled_crops": 100000,
+        "prepared_image_dir": null,
+        "basis_rank": 128,
+        "image_size": 256,
+        "patch_size": 16,
+        "native_grid_size": 16
+      },
+      "splits": [
+        "train",
+        "val"
+      ],
+      "allow_test": false,
+      "threads": 3,
+      "comparison": {
+        "crop_vectors_path": null,
+        "detection_patch_boxes_path": null
+      },
+      "image_vectors_path": "/workspace/whoweave/cache/scene-siglip2-roi/index.pt",
+      "candidate_bank_dir": "/workspace/official/whoweave-main/runs/seed-21/evidence/candidate-banks",
+      "crop_vectors_path": "/workspace/whoweave/cache/crops-siglip2/index.pt",
+      "condition_sentences_path": "/workspace/official/whoweave-main/runs/seed-21/evidence/condition-sentences.pt",
+      "condition_sentence_index_path": "/workspace/official/whoweave-main/runs/seed-21/evidence/condition-sentence-index.json",
+      "scene_tokens_path": "/workspace/official/whoweave-main/runs/seed-21/evidence/scene-tokens.pt",
+      "detection_patch_boxes_path": "/workspace/official/whoweave-main/runs/seed-21/evidence/detection-patch-boxes.pt",
+      "coarse_checkpoint_template": "/workspace/official/whoweave-main/runs/seed-21/coarse/best.pt"
+    },
+    "role_reader": {
+      "epochs": 30,
+      "batch_size": 32,
+      "lr": 0.001,
+      "weight_decay": 0.0001,
+      "rank": 32
+    },
+    "rerank": {
+      "model": {
+        "person_evidence_dim": 8,
+        "person_hidden_dim": 16,
+        "fusion_hidden_dim": 32,
+        "condition_reader_rank": 16,
+        "apsi": {
+          "grid_size": 8,
+          "appearance_rank": 16,
+          "initial_position_decay": 1.0,
+          "initial_text_scale": 0.5,
+          "initial_crop_share": 0.9,
+          "basis_rank": 128
+        }
+      },
+      "train": {
+        "epochs": 20,
+        "validation_epochs": [
+          5,
+          10,
+          15,
+          20
+        ],
+        "selection": [
+          "mean_full_macro_map",
+          "earliest_epoch"
+        ],
+        "batch_size": 96,
+        "lr": 0.003,
+        "condition_reader_lr": 3e-05,
+        "weight_decay": 0.001,
+        "normalization_batch_size": 64
+      },
+      "evaluate": {
+        "batch_size": 48,
+        "diagnostics": [
+          "reassigned",
+          "membership-swap"
+        ],
+        "split": "val",
+        "checkpoints": [],
+        "reference_npz": null,
+        "allow_test": false
+      },
+      "output_dir": "/workspace/official/whoweave-main/runs/seed-21/rerank/image-level-fusion"
+    },
+    "ablation": "image-level-fusion",
+    "architecture": {
+      "token_length": 64,
+      "scene_basis_rank": 128
+    },
+    "split": "val",
+    "data": {
+      "final_dir": "/workspace/whoweave/dataset/data/final",
+      "image_root": "/workspace/whoweave-images",
+      "detection_cache": "/workspace/whoweave/cache/detections",
+      "crop_cache": "/workspace/whoweave/cache/crops-siglip2",
+      "image_feature_cache": "/workspace/whoweave/cache/scene-siglip2-roi",
+      "pooled_text_cache": "/workspace/sigir-24d06fc/qa6/cache/native-text-siglip2-whoweave-shared-anonymized-v1"
+    },
+    "wandb": {
+      "enabled": false,
+      "project": "referential-composition-retrieval",
+      "group": "whoweave-main",
+      "mode": "disabled",
+      "log_every_steps": 20
+    },
+    "runtime": {
+      "shared_features_read_only": true,
+      "environment_lock": "/workspace/whoweave-ops/pass6/environment-server.json",
+      "device": "cuda",
+      "deterministic": true,
+      "hf_home": "/workspace/.hf_home"
+    },
+    "text_encoder": {
+      "model": "google/siglip2-base-patch16-256",
+      "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
+    }
+  },
+  "runtime_overrides": {
+    "pipeline": {
+      "seed": 21,
+      "output_root": "/workspace/official/whoweave-main/runs",
+      "results_root": "/workspace/ww-main/results/official/whoweave-main"
+    },
+    "split": "val",
+    "data": {
+      "final_dir": "/workspace/whoweave/dataset/data/final",
+      "image_root": "/workspace/whoweave-images",
+      "detection_cache": "/workspace/whoweave/cache/detections",
+      "crop_cache": "/workspace/whoweave/cache/crops-siglip2",
+      "image_feature_cache": "/workspace/whoweave/cache/scene-siglip2-roi",
+      "pooled_text_cache": "/workspace/sigir-24d06fc/qa6/cache/native-text-siglip2-whoweave-shared-anonymized-v1"
+    },
+    "supervision": {
+      "cache_path": "/workspace/sigir-24d06fc/qa6/cache/train-supervision.json"
+    },
+    "coarse": {
+      "checkpointing": {
+        "interval_steps": 50
+      }
+    },
+    "wandb": {
+      "enabled": false,
+      "project": "referential-composition-retrieval",
+      "group": "whoweave-main",
+      "mode": "disabled",
+      "log_every_steps": 20
+    },
+    "runtime": {
+      "environment_lock": "/workspace/whoweave-ops/pass6/environment-server.json",
+      "device": "cuda",
+      "deterministic": true,
+      "hf_home": "/workspace/.hf_home",
+      "shared_features_read_only": true
+    },
+    "grounding": {
+      "device": "cuda",
+      "threads": 4,
+      "predict_splits": [
+        "val"
+      ]
+    },
+    "evidence": {
+      "splits": [
+        "train",
+        "val"
+      ],
+      "allow_test": false,
+      "threads": 3,
+      "scene_tokens": {
+        "prepared_image_dir": null
+      },
+      "comparison": {
+        "crop_vectors_path": null,
+        "detection_patch_boxes_path": null
+      }
+    },
+    "rerank": {
+      "evaluate": {
+        "split": "val",
+        "checkpoints": [],
+        "reference_npz": null,
+        "allow_test": false
+      }
+    },
+    "cache": {
+      "crop_sources": []
+    }
+  },
+  "config_digest": "724b58fc6f15ef339540335127fd4985dd3ae5c08ddfd1529d0f2765aea88dad",
+  "data_snapshot": {
+    "sha256": "4142b88507755442059dcda4a5d041a5a2728fa3403ec79767981c0e52be3249",
+    "md5": "0cbfa66ce9835ecb71021169ba24aef3"
+  },
+  "source_digest": "31ab364d809fafb8fde1576d61bfc55caf6d922dd83d4b19d9081f6f3e071a5d",
+  "dataset_files_sha256": {
+    "manifest.json": "30b9d0f017a09b586116de774a3b2056b1146850078b64de10b9739a26b641af",
+    "images.jsonl": "a5a61ae481fd863e03552c9e797959d5c4b479f95af222f733016798e9d49b74",
+    "gallery.jsonl": "af8027c41fb2f1bba4d35ed4de46ce3e653c809efec34ff0cbd5a96285ceb5e1",
+    "head_boxes.jsonl": "275493613b983a54547d6aaaccdc2de0dbffcaa326a06704c334e4b206723495",
+    "splits/test.txt": "f0c358ddc39d6b5d2e4c8546905f02e38767d41793ffca6725bb56ea7d08a3f3",
+    "splits/train.txt": "235b9aea63901d79c59116e6ad917318c93cae5629048d183fdd9f66b43453de",
+    "splits/val.txt": "3590200aedfa101d93a0a6cb32ef13aa0024974da8d9633f34b06729e264bde3"
+  },
+  "pretrained": {
+    "bpjdet_revision": "06821caaeb3daa7fc28867abd32685135ad2cbaf",
+    "bpjdet_weights_sha256": "07fc13937ae8c530ebe45ec78e1646f7edd298796c7b84f33a87f8c3c83affa0",
+    "siglip_revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+    "siglip_files_sha256": {}
+  },
+  "membership_sha256": "541745bdebd8d6ad796c8b6c44150cba32fddad27a9ddc232ec93c1d650bf2dd",
+  "seeds": {
+    "pipeline": [
+      0,
+      7,
+      21
+    ]
+  },
+  "deterministic": true,
+  "format": "whoweave-evaluation-5",
+  "scorer_schema": {
+    "architecture": "whoweave-subject-conditioned-direct",
+    "condition": {
+      "text_policy": "whoweave-shared-anonymized-v1",
+      "wrapper": "a photo where",
+      "format": "whoweave-shared-sentence-1",
+      "encoder": {
+        "model": "google/siglip2-base-patch16-256",
+        "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
+      },
+      "length": 64,
+      "preprocessing": "eos-zero-pad-v1",
+      "readout": "unmasked-last-position-head-l2-fp16",
+      "subject_views": "sentence-plus-half-role-difference",
+      "reader": {
+        "epochs": 30,
+        "batch_size": 32,
+        "lr": 0.001,
+        "weight_decay": 0.0001,
+        "rank": 32
+      }
+    },
+    "initialization": "paired-rho3-image-only-v1",
+    "baseline_features": [
+      "z_id",
+      "z_caption",
+      "log1p(n)"
+    ],
+    "bank": {
+      "text_policy": "whoweave-shared-anonymized-v1",
+      "format": "whoweave-candidate-bank-2",
+      "image_feature_names": [
+        "z_caption",
+        "log1p(n)"
+      ],
+      "image_feature_dim": 2
+    },
+    "normalization": {
+      "split": "train",
+      "width": 2,
+      "correction": 1
+    },
+    "z_person_dim": 0,
+    "rho_input_dim": 3,
+    "score": "rho(ablation_inputs)"
+  },
+  "shortlist_size": 500,
+  "split": "val",
+  "ablation": "image-level-fusion",
+  "comparison_config_digest": "d8d9b4fafb11102394e32da9fe6e527fcdeb976a13f936aabe6dd9a5e562eb2e",
+  "coarse_checkpoint_sha256": {
+    "21": "15e2131124103b7f3cf2388a815a796977abd6c60154e4e9611559eead9ad5d0"
+  },
+  "evidence_fingerprint": {
+    "splits": [
+      "val"
+    ],
+    "candidate_banks": {
+      "21/val": "67fb5939719e3b92c5c029f262f46c10ed5d57ef4612684734cb6cb65b3f13b7"
+    },
+    "identity_projections": {
+      "21": "0a5c8a92e4c1bafd16f8c38b59d050ea58234294d3403ae6d9fde6804b671036"
+    },
+    "gallery_geometry": "c67957f98a5adc6d9288d873cb483f4fcd1828d2e0ee9fedcc8ff0a905fee050",
+    "crop_vectors": "5eb71a6efca041cb7eebed2aa0d0ac5753bbae29cbf03cfc62ad88d3a378f080",
+    "condition_sentences": "885dbf564df27eda6871dbc3c46bf9e0ddb6aed1b9c49696d1baa6689fd996ad",
+    "role_reader": "8ec28adbd291467744cf678a7ee2abdd9a6e35f910643615a4534206ddcd2628"
+  },
+  "expected_fit_seeds": [
+    0,
+    7,
+    21
+  ],
+  "pipeline_seed": 21,
+  "selection_tables": {
+    "grounding": {
+      "selected_epoch": 15,
+      "checkpoint_sha256": "abfb2a2ea0ba860c40947a5d778579151814304e3e3d9c233589b48f7b325cb3",
+      "table": [
+        {
+          "epoch": 5,
+          "aligned_subject_mean_f1": 0.8702294146825397,
+          "eligible_queries": 1652,
+          "total_queries": 1799
+        },
+        {
+          "epoch": 10,
+          "aligned_subject_mean_f1": 0.8701686507936508,
+          "eligible_queries": 1652,
+          "total_queries": 1799
+        },
+        {
+          "epoch": 15,
+          "aligned_subject_mean_f1": 0.8732762896825397,
+          "eligible_queries": 1652,
+          "total_queries": 1799
+        }
+      ],
+      "fold_sha256": "a347d4e81a5a378bbff1dd9e49a80b01d77db29b73f7294969cce03b071ddcdd"
+    },
+    "coarse": [
+      {
+        "epoch": 3,
+        "full_map": 0.5861563752319677,
+        "macro_full_map": 0.4808107837057522,
+        "shortlist_size": 500,
+        "candidate_recall": 0.9805832344130444,
+        "checkpoint_fingerprint": "f08fc2e1510b976c45152301067673a95df6ef6beaf1cf02de7b9bc2be6032ea",
+        "checkpoint_sha256": "5b1f0b0935c1681087bdb1d0178224c4bd4cc877317076bd579199a0096e54b8"
+      },
+      {
+        "epoch": 7,
+        "full_map": 0.5883013092382996,
+        "macro_full_map": 0.4845458248993392,
+        "shortlist_size": 500,
+        "candidate_recall": 0.9811025194082825,
+        "checkpoint_fingerprint": "319fa7724283dcdabdc9e08eb8471d4945e81bde48046a24e1bc5d1adac2e29a",
+        "checkpoint_sha256": "cd7a858494383865171a2ed3a67236866b3fa72c2275fc0236312494fbefc8e9"
+      },
+      {
+        "epoch": 10,
+        "full_map": 0.5871218979398805,
+        "macro_full_map": 0.48320131695642027,
+        "shortlist_size": 500,
+        "candidate_recall": 0.9808609229465638,
+        "checkpoint_fingerprint": "ec4f3204186d1c16bf81ab126cae2f2ad16f23a3179558925dd114a2ab649018",
+        "checkpoint_sha256": "d298cd63913d717cab26d10701cf15413dfa66e48447dc6d44e8ae77b9b97e16"
+      }
+    ],
+    "rerank": {
+      "selected": {
+        "epoch": 20,
+        "full_map": 62.93155148592291,
+        "id_filtered_full_map": 72.64176964288627,
+        "id_r1": 82.49027237354085,
+        "id_map": 36.2682264761958,
+        "full_r1": 59.81100611450806,
+        "full_r5": 82.26792662590327,
+        "full_r10": 88.88271261812118,
+        "id_r5": 94.99722067815452,
+        "id_r10": 97.88771539744302,
+        "INDIVIDUAL": 66.64062139264014,
+        "GROUP": 56.70849740443796,
+        "DUAL": 48.83864275841213,
+        "RELATIONAL": 52.12503425889717,
+        "macro_full_map": 56.07819895359685,
+        "candidate_recall": 98.11025194082825,
+        "candidate_success_at_k": 99.38854919399667,
+        "id_negative_subset_n": 1794,
+        "id_negative_subset_full_map": 62.92950266992307
+      },
+      "table": [
+        {
+          "epoch": 5,
+          "full_map": 62.64705632244145,
+          "id_filtered_full_map": 72.5678425039062,
+          "id_r1": 82.21234018899388,
+          "id_map": 35.89588227457553,
+          "full_r1": 59.4774874930517,
+          "full_r5": 82.0455808782657,
+          "full_r10": 88.82712618121178,
+          "id_r5": 94.94163424124513,
+          "id_r10": 97.60978321289605,
+          "INDIVIDUAL": 66.27512928780601,
+          "GROUP": 56.83893086581635,
+          "DUAL": 48.36084062727127,
+          "RELATIONAL": 52.248012501528784,
+          "macro_full_map": 55.9307283206056,
+          "candidate_recall": 98.11025194082825,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 62.64421459907405
+        },
+        {
+          "epoch": 10,
+          "full_map": 62.571045454656456,
+          "id_filtered_full_map": 72.06462543645303,
+          "id_r1": 83.15730961645359,
+          "id_map": 36.68685060691889,
+          "full_r1": 59.4219010561423,
+          "full_r5": 82.60144524735964,
+          "full_r10": 88.49360755975542,
+          "id_r5": 95.27515286270149,
+          "id_r10": 97.83212896053362,
+          "INDIVIDUAL": 66.0226781228589,
+          "GROUP": 56.86135200677851,
+          "DUAL": 48.88287593176591,
+          "RELATIONAL": 52.95753086284747,
+          "macro_full_map": 56.1811092310627,
+          "candidate_recall": 98.11025194082825,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 62.55870165714993
+        },
+        {
+          "epoch": 15,
+          "full_map": 62.84965394135248,
+          "id_filtered_full_map": 72.62578901184135,
+          "id_r1": 82.43468593663145,
+          "id_map": 36.044465851393454,
+          "full_r1": 59.75541967759867,
+          "full_r5": 82.0455808782657,
+          "full_r10": 88.88271261812118,
+          "id_r5": 94.88604780433573,
+          "id_r10": 97.60978321289605,
+          "INDIVIDUAL": 66.47528903848445,
+          "GROUP": 57.091661341666466,
+          "DUAL": 48.396474556979726,
+          "RELATIONAL": 52.57204997101045,
+          "macro_full_map": 56.13386872703527,
+          "candidate_recall": 98.11025194082825,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 62.847376871326524
+        },
+        {
+          "epoch": 20,
+          "full_map": 62.93155148592291,
+          "id_filtered_full_map": 72.64176964288627,
+          "id_r1": 82.49027237354085,
+          "id_map": 36.2682264761958,
+          "full_r1": 59.81100611450806,
+          "full_r5": 82.26792662590327,
+          "full_r10": 88.88271261812118,
+          "id_r5": 94.99722067815452,
+          "id_r10": 97.88771539744302,
+          "INDIVIDUAL": 66.64062139264014,
+          "GROUP": 56.70849740443796,
+          "DUAL": 48.83864275841213,
+          "RELATIONAL": 52.12503425889717,
+          "macro_full_map": 56.07819895359685,
+          "candidate_recall": 98.11025194082825,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 62.92950266992307
+        }
+      ]
+    }
+  },
+  "test_gate": null,
+  "extension_digest": "9cdc757114923e76ad3e217370571b3db6cc03f62cc8c0f02105322c3e24fac2",
+  "gallery_ids_sha256": "6950a307164d154931a88b54d82995aefb173b1256dd403a5c11050311a117be",
+  "fit_seed": 21,
+  "reranker_checkpoint_sha256": "55df2099f0ef3af082538f44e6d692b964044ee6144dfa9e26943c074a333ac5",
+  "artifacts": {
+    "metrics.json": "bbf80bcc76e7d590284b6d4f47000b920ec8467f991bc5338f775fd9ab4e4d14",
+    "per-query.npz": "514b0a86d62201d5d4f37aacfde429e5ff76d79c05c3ee29a7d8289bfa539873"
+  }
+}

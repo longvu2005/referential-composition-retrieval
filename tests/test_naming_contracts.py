@@ -25,15 +25,10 @@ from rcr.whoweave.grounding.model import BINS, GEOMETRY, ReferenceSetGrounder
 
 GOLDEN_ABLATIONS = (
     "without-apsi",
-    "image-sentence-context",
     "without-bilinear-reader",
     "without-max-pooling",
     "without-image-features",
-    "reassigned-conditions",
-    "next-candidate-scene",
-    "separate-scene-channel",
     "without-position-logits",
-    "with-appearance-affinity",
 )
 
 # Legacy state-key map, test only. Sequential indices and parameter order are fixed.
@@ -51,9 +46,6 @@ RERANK_PATHS = {
     "scene.a_w0": "scene_interaction.crop_gate_weight",
     "scene.a_b0": "scene_interaction.crop_gate_bias",
     "scene.a_kappa": "scene_interaction.partition_gate_weight",
-    "scene.a_W1": "scene_interaction.appearance_text_projection",
-    "scene.a_W2": "scene_interaction.appearance_patch_projection",
-    "scene.a_eta": "scene_interaction.appearance_affinity_scale",
 }
 GROUNDING_PATHS = {
     "kappa": "matching_logit_scale",
@@ -118,7 +110,7 @@ class _OriginalReranker(nn.Module):
         hidden = cfg["person_hidden_dim"]
         width = cfg["person_evidence_dim"]
         self.phi = nn.Sequential(
-            nn.Linear(4 if name == "separate-scene-channel" else 3, hidden),
+            nn.Linear(3, hidden),
             nn.GELU(),
             nn.Linear(hidden, width),
             nn.GELU(),
@@ -126,14 +118,8 @@ class _OriginalReranker(nn.Module):
         self.scene = nn.Module()
         scene = self.scene
         p = cfg["apsi"]
-        if name not in ("without-apsi", "image-sentence-context"):
-            if name == "with-appearance-affinity":
-                rank, basis = p["appearance_rank"], p["basis_rank"]
-                scene.a_W1 = nn.Parameter(torch.zeros(768, rank))
-                scene.a_W2 = nn.Parameter(torch.randn(basis, rank) / basis**0.5)
-                scene.a_eta = nn.Parameter(torch.zeros(()))
-            else:
-                torch.randn(p["basis_rank"], p["appearance_rank"])
+        if name != "without-apsi":
+            torch.randn(p["basis_rank"], p["appearance_rank"])
             scene.a_E = nn.Parameter(torch.zeros(33, 8))
             scene.a_D = nn.Parameter(torch.randn(768, 8) / 8**0.5)
             scene.a_e0 = nn.Parameter(torch.zeros(33))
@@ -158,7 +144,7 @@ class _OriginalReranker(nn.Module):
         self.fusion = nn.Module()
         fusion_width = cfg["fusion_hidden_dim"]
         self.fusion.rho = nn.Sequential(
-            nn.Linear(2 * width + 5 + (name == "image-sentence-context"), fusion_width),
+            nn.Linear(2 * width + 5, fusion_width),
             nn.GELU(),
             nn.Linear(fusion_width, fusion_width),
             nn.GELU(),
@@ -166,7 +152,7 @@ class _OriginalReranker(nn.Module):
         # Historical initialization projected onto the two retained inputs.
         layer = self.fusion.rho[0]
         p = 2 * width
-        cols = [*range(p), p + 1, p + 4, *range(p + 5, layer.in_features)]
+        cols = [*range(p), p + 1, p + 4]
         layer.weight = nn.Parameter(layer.weight.detach()[:, cols])
         layer.in_features = len(cols)
         self.fusion.out = nn.Linear(fusion_width, 1)
@@ -192,17 +178,7 @@ def _original_reranker(cfg, name):
     shared = dict(reference.named_parameters())
     with torch.no_grad():
         for key, parameter in model.named_parameters():
-            original = shared.get(key)
-            if original is None:
-                continue
-            if parameter.shape == original.shape:
-                parameter.copy_(original)
-            elif (
-                parameter.ndim == 2
-                and parameter.shape[0] == original.shape[0]
-                and parameter.shape[1] == original.shape[1] + 1
-            ):
-                parameter[:, : original.shape[1]].copy_(original)
+            parameter.copy_(shared[key])
     return model
 
 
@@ -259,10 +235,13 @@ def test_grounder_state_mapping_is_byte_exact_bijection(seed):
 
 
 def test_ablation_identities_and_labels_have_one_order():
-    assert list(ABLATION_LABELS) == list(ABLATION_REGISTRY)
+    from rcr.common.official import study
     from rcr.whoweave.rerank.model import IdentityBoundReranker
 
+    assert list(ABLATION_LABELS) == list(ABLATION_REGISTRY)
+    registration = study()["retrieval"]
     for name, cls in ABLATION_REGISTRY.items():
+        assert ABLATION_LABELS[name] == registration[name][2]
         if name in ("shared-condition", "unanchored-roles", "without-cross-fitting"):
             assert cls is IdentityBoundReranker
             continue

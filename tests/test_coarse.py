@@ -19,12 +19,12 @@ from rcr.common.config import load_config, override_config, save_config
 from rcr.common.data import load_rcr_data, split_image_ids, split_inputs
 from rcr.common.io import load_jsonl, sha256_file
 from rcr.common.torch_io import tensor_digest
+from rcr.evaluation.report import generate_report
 from rcr.whoweave.coarse import train as training
 from rcr.whoweave.coarse.identity import crop_representation, identity_similarity
 from rcr.whoweave.coarse.ranking import IdentityTable
 from rcr.whoweave.coarse.retrieve import load_checkpoint
 from rcr.whoweave.coarse.training_run import FitLoop
-from tools.report import main as report
 from tools.run import main
 
 
@@ -153,15 +153,8 @@ def test_cache_build_train_retrieve_evaluate(cached_workflow, tmp_path, monkeypa
     assert "candidate_recall_5" in metrics["overall"]
     assert "candidate_recall_500" not in metrics["overall"]
     tables = tmp_path / "tables"
-    report(
-        [
-            "--split",
-            "val",
-            "--run",
-            f"whoweave={checkpoint.parent}/selected/val",
-            "--output-dir",
-            str(tables),
-        ]
+    generate_report(
+        {"whoweave": checkpoint.parent / "selected/val"}, split="val", output_dir=tables
     )
     with (tables / "val/overall.csv").open() as stream:
         rows = list(csv.DictReader(stream))
@@ -325,13 +318,13 @@ def test_retired_calibration_cli_rejected(tmp_path):
         (["val"], False),
         (["test"], True),
         (["ablation", "without-apsi"], False),
+        (["ablation", "image-level-fusion"], False),
         (["ablation", "all"], True),
     ],
 )
 def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
     from rcr.common.config import parse_overrides
     from rcr.common.official import official_methods
-    from rcr.whoweave.ablation import ABLATION_REGISTRY
 
     root = Path(__file__).resolve().parents[1]
     cfg = load_config(root / "configs/whoweave.yaml")
@@ -408,9 +401,18 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
             c[1] == "evaluate-reranker" and "ablation=null" in c for c in commands
         )
     else:
-        chosen = list(ABLATION_REGISTRY) if arguments[1] == "all" else [arguments[1]]
+        chosen = official_methods()[1:] if arguments[1] == "all" else [arguments[1]]
         expected = (["train-reranker"] * 3 + ["evaluate-reranker"]) * len(chosen)
         assert names == expected
+        for i, arm in enumerate(chosen):
+            group = commands[4 * i : 4 * (i + 1)]
+            assert all(f"ablation={arm}" in command for command in group)
+            assert [row[row.index("--seed") + 1] for row in group[:3]] == [
+                "0",
+                "7",
+                "21",
+            ]
+            assert group[3][group[3].index("--split") + 1] == "val"
     for command in commands:
         if "--split" in command:
             split = command[command.index("--split") + 1]

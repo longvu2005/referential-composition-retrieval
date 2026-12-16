@@ -10,6 +10,6 @@
     "blas": "open",
     "threads": 2
   },
-  "evidence": "Reviewer linux-golden/NOTES.md: identical RNG/order; first divergence BLAS at fixture input, then LAPACK/BLAS at init. Same Mac passes all 12 at 2 threads and fails at 1. See docs/golden_trace.md.",
+  "evidence": "RNG and sample order matched across runs. BLAS and LAPACK results varied with platform and thread count. The recorded macOS runtime reproduced the trained tensors with two threads.",
   "other_runtimes": "Existing rtol=1e-5, atol=1e-6 for fresh scores and frozen moments; trained golden is recording-runtime only. Production determinism/resume/ranking tests always run."
 }

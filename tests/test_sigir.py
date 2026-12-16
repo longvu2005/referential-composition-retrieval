@@ -4,7 +4,7 @@ import copy
 
 import pytest
 import torch
-from test_whoweave_pass4 import brute_unbound, synthetic_case
+from test_whoweave_ablations import brute_unbound, synthetic_case
 
 from rcr.common.config import load_config
 from rcr.common.official import official_methods

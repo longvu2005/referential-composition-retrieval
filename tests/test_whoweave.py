@@ -58,7 +58,7 @@ def _authorize_test(monkeypatch):
     monkeypatch.setenv("ALLOW_TEST", "1")
     monkeypatch.setenv("WHOWEAVE_TEST_GATE", "test")
     # Component-only tests use a stub for the all-method orchestration boundary.
-    # The real manifest and complete matrix run are covered in protocol/pass3 tests.
+    # The protocol and split isolation tests cover the full matrix lock.
     from rcr.common import official
 
     monkeypatch.setattr(
@@ -259,13 +259,6 @@ def _bundle(root):
         },
         root / "detection-patch-boxes.pt",
     )
-    torch.save(
-        {
-            "image_ids": image_ids,
-            "global_features": torch.randn(n_img, 768, generator=g),
-        },
-        root / "scene.pt",
-    )
     (root / "final").mkdir()
     (root / "final/context_pairs.jsonl").write_text("")
     (root / "final" / "samples.jsonl").write_text(
@@ -304,7 +297,6 @@ def config(tmp_path):
             ),
             "scene_tokens_path": str(tmp_path / "scene-tokens.pt"),
             "detection_patch_boxes_path": str(tmp_path / "detection-patch-boxes.pt"),
-            "image_vectors_path": str(tmp_path / "scene.pt"),
         }
     )
     cfg["data"]["final_dir"] = str(tmp_path / "final")
@@ -342,8 +334,7 @@ def config(tmp_path):
     return cfg
 
 
-@historical_reassignment
-def _historical_golden_fit(cfg, ev, observe=None):
+def _historical_golden_fit(cfg, ev):
     """Immutable pre-protocol fixture math, exclusively for golden regression."""
     from rcr.whoweave.rerank.metrics import listwise_loss
 
@@ -352,31 +343,20 @@ def _historical_golden_fit(cfg, ev, observe=None):
     runs = ev.banks["train"]
     n = len(runs[0]["sample_ids"])
     stats = historical_normalization_moments(ev, runs, torch.arange(n), cfg)
-    if observe:
-        observe("fitted-moments", stats)
     model = build_reranker(cfg)
-    if observe:
-        observe("initialization", {"model": model})
     optimizer = torch.optim.Adam(
         model.parameter_groups(
             settings["lr"], settings["condition_reader_lr"], settings["weight_decay"]
         )
     )
     generator = torch.Generator().manual_seed(0)
-    step = 0
-    for epoch in range(2):
+    for _ in range(2):
         order = torch.randperm(n, generator=generator)
-        if observe:
-            observe(
-                f"batch-order/{epoch}", {"order": order, "rng": generator.get_state()}
-            )
         model.train()
         for start in range(0, n, settings["batch_size"]):
             pick = order[start : start + settings["batch_size"]]
-            if observe:
-                observe(f"batch/{step}", {"pick": pick})
             optimizer.zero_grad(set_to_none=True)
-            for index, run in enumerate(runs):
+            for run in runs:
                 scores = run["correspondence_base_scores"][pick] + model(
                     ev, run, pick, stats
                 )
@@ -384,24 +364,9 @@ def _historical_golden_fit(cfg, ev, observe=None):
                     scores,
                     run["full_positive_mask"][pick],
                 )
-                if observe:
-                    observe(f"forward/{step}/{index}", {"scores": scores, "loss": loss})
                 loss.backward()
-            if observe and step == 0:
-                observe(
-                    "first-gradients",
-                    {name: p.grad for name, p in model.named_parameters()},
-                )
             torch.nn.utils.clip_grad_norm_(model.parameters(), float("inf"))
             optimizer.step()
-            if observe and step == 0:
-                observe(
-                    "first-adam-step",
-                    {"model": model, "optimizer": optimizer.state_dict()},
-                )
-            step += 1
-    if observe:
-        observe("final-state", {"model": model})
     return model.eval(), stats
 
 
@@ -438,7 +403,7 @@ def _golden_evidence(cfg):
     return ev
 
 
-@historical_reassignment
+@historical_reassignment()
 def _capture(cfg, *, sentence=False):
     """Capture both coarse seeds before and after two TRAIN epochs."""
     cfg = copy.deepcopy(cfg)
@@ -489,16 +454,10 @@ def _assert_golden(cfg, *, sentence=False):
     legacy_ablations = {
         None: None,
         "without-apsi": "no-apsi",
-        "image-sentence-context": "image-context",
-        "sentence-condition": "sentence-views",
         "without-bilinear-reader": "reader-rank0",
         "without-max-pooling": "pool-mean",
         "without-image-features": "no-image-scores",
-        "reassigned-conditions": "binding-moved",
-        "next-candidate-scene": "scene-shuffled",
-        "separate-scene-channel": "apsi-channel",
         "without-position-logits": "no-position",
-        "with-appearance-affinity": "person-term",
     }
     legacy_tensors = {
         "fresh": "initial_scores",
@@ -673,6 +632,35 @@ def test_stage2_cli_train_evaluate_and_test_guard(config, tmp_path, monkeypatch)
                 "rerank.evaluate.allow_test=true",
             ]
         )
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_reranker_selection_table(config, results_directory, monkeypatch, mismatch):
+    from rcr.whoweave.rerank.evaluate import evaluate_reranker
+    from rcr.whoweave.rerank.train import train_reranker
+
+    epochs = [5, 10, 15, 20]
+    config["rerank"]["train"].update(epochs=20, validation_epochs=epochs)
+    scores = iter([40.0, 60.0, 50.0, 45.0])
+    monkeypatch.setattr(
+        "rcr.whoweave.rerank.results.metric_values",
+        lambda *_: {"full_map": next(scores), "macro_full_map": 50.0},
+    )
+    train_reranker(config)
+    directory = results_directory / "val" / "seed-0"
+    if mismatch:
+        config["rerank"]["evaluate"]["checkpoints"] = ["epoch-15.pt"]
+        with pytest.raises(ValueError, match=r"epoch 15.*selection\.json.*10"):
+            evaluate_reranker(config, "val")
+        assert not directory.exists()
+        return
+
+    evaluate_reranker(config, "val")
+    metrics = json.loads((directory / "metrics.json").read_text())
+    manifest = json.loads((directory / "manifest.json").read_text())
+    assert metrics["selected_epoch"] == 10
+    assert [row["epoch"] for row in metrics["selection_table"]] == epochs
+    assert metrics["selection_table"] == manifest["selection_tables"]["rerank"]["table"]
 
 
 def test_ownership_is_not_shipped_in_config():
@@ -1069,14 +1057,10 @@ def test_ablation_shared_initialization(config, ablation, seed):
         if name not in reference:
             continue
         shared = reference[name]
-        actual = parameter
-        if parameter.shape != shared.shape:
-            assert parameter.ndim == 2 and parameter.shape == (
-                shared.shape[0],
-                shared.shape[1] + 1,
-            )
-            actual = parameter[:, : shared.shape[1]]
-        assert torch.equal(actual, shared), (ablation, seed, name)
+        if ablation == "image-level-fusion" and name == "fusion.hidden_layers.0.weight":
+            assert parameter.shape == (shared.shape[0], 3)
+        else:
+            assert torch.equal(parameter, shared), (ablation, seed, name)
 
 
 def test_grounding_split_guards_before_any_fit(config, monkeypatch):

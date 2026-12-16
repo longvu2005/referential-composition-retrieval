@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import torch
 from PIL import Image
-from test_whoweave_pass4 import synthetic_case
+from test_whoweave_ablations import synthetic_case
 
 from rcr.common import provenance
 from rcr.common.config import load_config

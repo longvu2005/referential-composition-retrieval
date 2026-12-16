@@ -1,0 +1,620 @@
+{
+  "created_at": "2026-12-15T01:32:40.943298+00:00",
+  "git_commit": null,
+  "git_dirty": null,
+  "runtime": {
+    "python": "3.12.16",
+    "packages": {
+      "numpy": "1.26.4",
+      "Pillow": "11.3.0",
+      "torchvision": "0.29.1+cu132",
+      "transformers": "4.57.6",
+      "scipy": "1.15.2",
+      "PyYAML": "6.0.2",
+      "huggingface-hub": "0.36.2",
+      "wandb": "0.31.3",
+      "tqdm": "4.67.1"
+    },
+    "driver": [
+      "615.71.09"
+    ],
+    "device": "cuda",
+    "torch": "2.14.1+cu132",
+    "cpu_threads": 4,
+    "matmul_precision": "highest",
+    "deterministic_algorithms": true,
+    "gpu": "NVIDIA GeForce RTX 4060",
+    "cuda": "13.2",
+    "cudnn": 92400,
+    "cublas_workspace_config": ":4096:8"
+  },
+  "resolved_config": {
+    "schema": "whoweave-config-5",
+    "pipeline": {
+      "seeds": [
+        0,
+        7,
+        21
+      ],
+      "seed": 0,
+      "output_root": "/workspace/official/whoweave-main/runs",
+      "results_root": "/workspace/ww-main/results/official/whoweave-main"
+    },
+    "method": "whoweave",
+    "detector": {
+      "model": "BPJDet-S-CrowdHuman-head",
+      "image_size": 1536,
+      "body_threshold": 0.3,
+      "head_threshold": 0.1,
+      "body_iou": 0.6,
+      "head_iou": 0.3,
+      "head_inside": 0.6
+    },
+    "image_encoder": {
+      "model": "google/siglip2-base-patch16-256",
+      "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+      "input_size": [
+        256,
+        256
+      ]
+    },
+    "cache": {
+      "image_storage_dtype": "float16",
+      "splits": [
+        "train",
+        "val"
+      ],
+      "crop_batch_size": 48,
+      "image_batch_size": 16,
+      "text_batch_size": 48,
+      "crop_sources": []
+    },
+    "supervision": {
+      "head_iou_threshold": 0.5,
+      "unmatched_score_offset": 0.3,
+      "cache_path": "/workspace/sigir-24d06fc/qa6/cache/train-supervision.json"
+    },
+    "coarse": {
+      "scoring": {
+        "shortlist_size": 500,
+        "initial_weights": [
+          0.25,
+          0.75
+        ]
+      },
+      "train": {
+        "identity": {
+          "epochs": 10,
+          "validation_epochs": [
+            3,
+            7,
+            10
+          ],
+          "lr": 0.001,
+          "temperature": 0.14,
+          "weight_decay": 0.02,
+          "max_identities_per_step": 32,
+          "crops_per_identity": 4
+        }
+      },
+      "validation": {
+        "enabled": true,
+        "selection": [
+          "candidate_recall",
+          "earliest_epoch"
+        ]
+      },
+      "checkpointing": {
+        "interval_steps": 50
+      },
+      "output_dir": "/workspace/official/whoweave-main/runs/seed-0/coarse",
+      "checkpoint": "/workspace/official/whoweave-main/runs/seed-0/coarse/best.pt"
+    },
+    "grounding": {
+      "num_folds": 5,
+      "epochs": 15,
+      "validation_epochs": [
+        5,
+        10,
+        15
+      ],
+      "selection": [
+        "aligned_subject_mean_f1",
+        "earliest_epoch"
+      ],
+      "batch_size": 32,
+      "lr": 0.001,
+      "weight_decay": 0.0001,
+      "matching_weight_decay": 0.025,
+      "matching_rank": 48,
+      "matching_logit_scale": 4.0,
+      "matching_dropout": 0.15,
+      "geometry_dropout": 0.1,
+      "device": "cuda",
+      "threads": 4,
+      "predict_splits": [
+        "val"
+      ],
+      "token_length": 64,
+      "predictions_path": "/workspace/official/whoweave-main/runs/seed-0/grounding/reference-memberships.pt"
+    },
+    "evidence": {
+      "candidate_bank": {
+        "train_gallery_partitions": 3,
+        "query_chunk_size": 400,
+        "reference_capacity": 128,
+        "text_batch_size": 48,
+        "top_k": 500
+      },
+      "condition_sentences": {
+        "batch_size": 128,
+        "token_length": 64
+      },
+      "scene_tokens": {
+        "basis_source": "joint",
+        "jpeg_quality": 95,
+        "batch_size": 32,
+        "projection_batch_size": 512,
+        "image_sampling_draws": 4000,
+        "max_sampled_patches": 400000,
+        "max_crop_images": 6000,
+        "max_sampled_crops": 100000,
+        "prepared_image_dir": null,
+        "basis_rank": 128,
+        "image_size": 256,
+        "patch_size": 16,
+        "native_grid_size": 16
+      },
+      "splits": [
+        "train",
+        "val"
+      ],
+      "allow_test": false,
+      "threads": 3,
+      "comparison": {
+        "crop_vectors_path": null,
+        "detection_patch_boxes_path": null
+      },
+      "image_vectors_path": "/workspace/whoweave/cache/scene-siglip2-roi/index.pt",
+      "candidate_bank_dir": "/workspace/official/whoweave-main/runs/seed-0/evidence/candidate-banks",
+      "crop_vectors_path": "/workspace/whoweave/cache/crops-siglip2/index.pt",
+      "condition_sentences_path": "/workspace/official/whoweave-main/runs/seed-0/evidence/condition-sentences.pt",
+      "condition_sentence_index_path": "/workspace/official/whoweave-main/runs/seed-0/evidence/condition-sentence-index.json",
+      "scene_tokens_path": "/workspace/official/whoweave-main/runs/seed-0/evidence/scene-tokens.pt",
+      "detection_patch_boxes_path": "/workspace/official/whoweave-main/runs/seed-0/evidence/detection-patch-boxes.pt",
+      "coarse_checkpoint_template": "/workspace/official/whoweave-main/runs/seed-0/coarse/best.pt"
+    },
+    "role_reader": {
+      "epochs": 30,
+      "batch_size": 32,
+      "lr": 0.001,
+      "weight_decay": 0.0001,
+      "rank": 32
+    },
+    "rerank": {
+      "model": {
+        "person_evidence_dim": 8,
+        "person_hidden_dim": 16,
+        "fusion_hidden_dim": 32,
+        "condition_reader_rank": 16,
+        "apsi": {
+          "grid_size": 8,
+          "appearance_rank": 16,
+          "initial_position_decay": 1.0,
+          "initial_text_scale": 0.5,
+          "initial_crop_share": 0.9,
+          "basis_rank": 128
+        }
+      },
+      "train": {
+        "epochs": 20,
+        "validation_epochs": [
+          5,
+          10,
+          15,
+          20
+        ],
+        "selection": [
+          "mean_full_macro_map",
+          "earliest_epoch"
+        ],
+        "batch_size": 96,
+        "lr": 0.003,
+        "condition_reader_lr": 3e-05,
+        "weight_decay": 0.001,
+        "normalization_batch_size": 64
+      },
+      "evaluate": {
+        "batch_size": 48,
+        "diagnostics": [
+          "reassigned",
+          "membership-swap"
+        ],
+        "split": "val",
+        "checkpoints": [],
+        "reference_npz": null,
+        "allow_test": false
+      },
+      "output_dir": "/workspace/official/whoweave-main/runs/seed-0/rerank/without-position-logits"
+    },
+    "ablation": "without-position-logits",
+    "architecture": {
+      "token_length": 64,
+      "scene_basis_rank": 128
+    },
+    "split": "val",
+    "data": {
+      "final_dir": "/workspace/whoweave/dataset/data/final",
+      "image_root": "/workspace/whoweave-images",
+      "detection_cache": "/workspace/whoweave/cache/detections",
+      "crop_cache": "/workspace/whoweave/cache/crops-siglip2",
+      "image_feature_cache": "/workspace/whoweave/cache/scene-siglip2-roi",
+      "pooled_text_cache": "/workspace/sigir-24d06fc/qa6/cache/native-text-siglip2-whoweave-shared-anonymized-v1"
+    },
+    "wandb": {
+      "enabled": false,
+      "project": "referential-composition-retrieval",
+      "group": "whoweave-main",
+      "mode": "disabled",
+      "log_every_steps": 20
+    },
+    "runtime": {
+      "shared_features_read_only": true,
+      "environment_lock": "/workspace/whoweave-ops/pass6/environment-server.json",
+      "device": "cuda",
+      "deterministic": true,
+      "hf_home": "/workspace/.hf_home"
+    },
+    "text_encoder": {
+      "model": "google/siglip2-base-patch16-256",
+      "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
+    }
+  },
+  "runtime_overrides": {
+    "pipeline": {
+      "seed": 0,
+      "output_root": "/workspace/official/whoweave-main/runs",
+      "results_root": "/workspace/ww-main/results/official/whoweave-main"
+    },
+    "split": "val",
+    "data": {
+      "final_dir": "/workspace/whoweave/dataset/data/final",
+      "image_root": "/workspace/whoweave-images",
+      "detection_cache": "/workspace/whoweave/cache/detections",
+      "crop_cache": "/workspace/whoweave/cache/crops-siglip2",
+      "image_feature_cache": "/workspace/whoweave/cache/scene-siglip2-roi",
+      "pooled_text_cache": "/workspace/sigir-24d06fc/qa6/cache/native-text-siglip2-whoweave-shared-anonymized-v1"
+    },
+    "supervision": {
+      "cache_path": "/workspace/sigir-24d06fc/qa6/cache/train-supervision.json"
+    },
+    "coarse": {
+      "checkpointing": {
+        "interval_steps": 50
+      }
+    },
+    "wandb": {
+      "enabled": false,
+      "project": "referential-composition-retrieval",
+      "group": "whoweave-main",
+      "mode": "disabled",
+      "log_every_steps": 20
+    },
+    "runtime": {
+      "environment_lock": "/workspace/whoweave-ops/pass6/environment-server.json",
+      "device": "cuda",
+      "deterministic": true,
+      "hf_home": "/workspace/.hf_home",
+      "shared_features_read_only": true
+    },
+    "grounding": {
+      "device": "cuda",
+      "threads": 4,
+      "predict_splits": [
+        "val"
+      ]
+    },
+    "evidence": {
+      "splits": [
+        "train",
+        "val"
+      ],
+      "allow_test": false,
+      "threads": 3,
+      "scene_tokens": {
+        "prepared_image_dir": null
+      },
+      "comparison": {
+        "crop_vectors_path": null,
+        "detection_patch_boxes_path": null
+      }
+    },
+    "rerank": {
+      "evaluate": {
+        "split": "val",
+        "checkpoints": [],
+        "reference_npz": null,
+        "allow_test": false
+      }
+    },
+    "cache": {
+      "crop_sources": []
+    }
+  },
+  "config_digest": "86239a609c4c3c5166942c447c65b51a05b5065f61d93c040cae991d95290ef3",
+  "data_snapshot": {
+    "sha256": "4142b88507755442059dcda4a5d041a5a2728fa3403ec79767981c0e52be3249",
+    "md5": "0cbfa66ce9835ecb71021169ba24aef3"
+  },
+  "source_digest": "31ab364d809fafb8fde1576d61bfc55caf6d922dd83d4b19d9081f6f3e071a5d",
+  "dataset_files_sha256": {
+    "manifest.json": "30b9d0f017a09b586116de774a3b2056b1146850078b64de10b9739a26b641af",
+    "images.jsonl": "a5a61ae481fd863e03552c9e797959d5c4b479f95af222f733016798e9d49b74",
+    "gallery.jsonl": "af8027c41fb2f1bba4d35ed4de46ce3e653c809efec34ff0cbd5a96285ceb5e1",
+    "head_boxes.jsonl": "275493613b983a54547d6aaaccdc2de0dbffcaa326a06704c334e4b206723495",
+    "splits/test.txt": "f0c358ddc39d6b5d2e4c8546905f02e38767d41793ffca6725bb56ea7d08a3f3",
+    "splits/train.txt": "235b9aea63901d79c59116e6ad917318c93cae5629048d183fdd9f66b43453de",
+    "splits/val.txt": "3590200aedfa101d93a0a6cb32ef13aa0024974da8d9633f34b06729e264bde3"
+  },
+  "pretrained": {
+    "bpjdet_revision": "06821caaeb3daa7fc28867abd32685135ad2cbaf",
+    "bpjdet_weights_sha256": "07fc13937ae8c530ebe45ec78e1646f7edd298796c7b84f33a87f8c3c83affa0",
+    "siglip_revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+    "siglip_files_sha256": {}
+  },
+  "membership_sha256": "397436ca9276afd4e59d9ca3d20cb94e598d9a713b0fc8c3c8a47fbf8e48b679",
+  "seeds": {
+    "pipeline": [
+      0,
+      7,
+      21
+    ]
+  },
+  "deterministic": true,
+  "format": "whoweave-evaluation-5",
+  "scorer_schema": {
+    "architecture": "whoweave-subject-conditioned-direct",
+    "condition": {
+      "text_policy": "whoweave-shared-anonymized-v1",
+      "wrapper": "a photo where",
+      "format": "whoweave-shared-sentence-1",
+      "encoder": {
+        "model": "google/siglip2-base-patch16-256",
+        "revision": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab"
+      },
+      "length": 64,
+      "preprocessing": "eos-zero-pad-v1",
+      "readout": "unmasked-last-position-head-l2-fp16",
+      "subject_views": "sentence-plus-half-role-difference",
+      "reader": {
+        "epochs": 30,
+        "batch_size": 32,
+        "lr": 0.001,
+        "weight_decay": 0.0001,
+        "rank": 32
+      }
+    },
+    "initialization": "paired-phi-apsi-rho18-reader-v1",
+    "bank": {
+      "text_policy": "whoweave-shared-anonymized-v1",
+      "format": "whoweave-candidate-bank-2",
+      "image_feature_names": [
+        "z_caption",
+        "log1p(n)"
+      ],
+      "image_feature_dim": 2
+    },
+    "normalization": {
+      "split": "train",
+      "width": 2,
+      "correction": 1
+    },
+    "z_person_dim": 16,
+    "rho_input_dim": 18,
+    "score": "rho(ablation_inputs)"
+  },
+  "shortlist_size": 500,
+  "split": "val",
+  "ablation": "without-position-logits",
+  "comparison_config_digest": "d8d9b4fafb11102394e32da9fe6e527fcdeb976a13f936aabe6dd9a5e562eb2e",
+  "coarse_checkpoint_sha256": {
+    "0": "658323959474106f6d5be2dcc58c791d8987775cf684defa82c213e8da78697b"
+  },
+  "evidence_fingerprint": {
+    "splits": [
+      "val"
+    ],
+    "candidate_banks": {
+      "0/val": "74465e353d6914ced0216097b31d1e7008984b05fea4ca45a2b2944fdbb9ec11"
+    },
+    "identity_projections": {
+      "0": "536cc4ec4127f5a9f6a72f597fe56380255c51f7f31819874710ec6fdfec3129"
+    },
+    "gallery_geometry": "c79dcc3986eaa7806926e3fde6372fdeb48bd88600520f1e99c724f3e321fc55",
+    "crop_vectors": "b91612bd8973b57ac3b8f7155cb5c151cd87c6ce8b1e1e0a2788b696d35ac293",
+    "condition_sentences": "885dbf564df27eda6871dbc3c46bf9e0ddb6aed1b9c49696d1baa6689fd996ad",
+    "scene_tokens": "ed198f72ed346e81c567fe2a8f63e22abfd838a62f46321561daef59b2af032b",
+    "detection_patch_boxes": "498ee1a99042405389c8f85e7e442430f913692607ad6cb5ff3024027394ecd9",
+    "role_reader": "f9ab3ca294c7c37b96d4afb20b4f306d5b736ea9541479e488e5bd5cde0789e1"
+  },
+  "expected_fit_seeds": [
+    0,
+    7,
+    21
+  ],
+  "pipeline_seed": 0,
+  "selection_tables": {
+    "grounding": {
+      "selected_epoch": 15,
+      "checkpoint_sha256": "74e3ff291fb8f9a130a49399c07c1ebc77e89d9346a3232f849a1d2ff5735caf",
+      "table": [
+        {
+          "epoch": 5,
+          "aligned_subject_mean_f1": 0.8618241567460317,
+          "eligible_queries": 1652,
+          "total_queries": 1799
+        },
+        {
+          "epoch": 10,
+          "aligned_subject_mean_f1": 0.8744146825396826,
+          "eligible_queries": 1652,
+          "total_queries": 1799
+        },
+        {
+          "epoch": 15,
+          "aligned_subject_mean_f1": 0.8829737103174603,
+          "eligible_queries": 1652,
+          "total_queries": 1799
+        }
+      ],
+      "fold_sha256": "a347d4e81a5a378bbff1dd9e49a80b01d77db29b73f7294969cce03b071ddcdd"
+    },
+    "coarse": [
+      {
+        "epoch": 3,
+        "full_map": 0.5892155146413277,
+        "macro_full_map": 0.4842310628882729,
+        "shortlist_size": 500,
+        "candidate_recall": 0.9805766311134217,
+        "checkpoint_fingerprint": "487b747172d900a8121538d499fe9c9faae6a620113ffa51c37c98372a64408a",
+        "checkpoint_sha256": "c47e27d1c4f70ffc90841eb0bced5cce2d6336dfc76657bbd5e0fbd6ee341539"
+      },
+      {
+        "epoch": 7,
+        "full_map": 0.5907115788416929,
+        "macro_full_map": 0.4881816968182252,
+        "shortlist_size": 500,
+        "candidate_recall": 0.9811985556414293,
+        "checkpoint_fingerprint": "c6e0dd5669e04618f32b674eba69579e2bf72bb670292f4298a27fcc8cf7467e",
+        "checkpoint_sha256": "e44b2c8539001057805469a730cf718e46717c3ce6b6d8e1ce777a0c6c61e8dc"
+      },
+      {
+        "epoch": 10,
+        "full_map": 0.5911662985714403,
+        "macro_full_map": 0.4886821789262342,
+        "shortlist_size": 500,
+        "candidate_recall": 0.9813240798518209,
+        "checkpoint_fingerprint": "65c21818a2a42c1dc0389ce9b20bb439be0d6033ec843c8b9b8963d5c16b52e7",
+        "checkpoint_sha256": "c5dcac3f4416653cb684d3c655487fb233b6f8740ff9b0c122fad701536d1731"
+      }
+    ],
+    "rerank": {
+      "selected": {
+        "epoch": 20,
+        "full_map": 71.10528263377788,
+        "id_filtered_full_map": 80.06642444130225,
+        "id_r1": 86.27015008337966,
+        "id_map": 33.09626199581737,
+        "full_r1": 69.09394107837687,
+        "full_r5": 88.43802112284602,
+        "full_r10": 92.77376320177876,
+        "id_r5": 95.94219010561423,
+        "id_r10": 97.60978321289605,
+        "INDIVIDUAL": 74.41993335287839,
+        "GROUP": 62.80339428326075,
+        "DUAL": 61.63565412832009,
+        "RELATIONAL": 61.41610325715685,
+        "macro_full_map": 65.06877125540402,
+        "candidate_recall": 98.13240798518208,
+        "candidate_success_at_k": 99.38854919399667,
+        "id_negative_subset_n": 1794,
+        "id_negative_subset_full_map": 71.15726585264653
+      },
+      "table": [
+        {
+          "epoch": 5,
+          "full_map": 69.5552867355913,
+          "id_filtered_full_map": 78.86602667085899,
+          "id_r1": 84.76931628682601,
+          "id_map": 34.74792180614818,
+          "full_r1": 66.48137854363534,
+          "full_r5": 87.93774319066148,
+          "full_r10": 91.82879377431907,
+          "id_r5": 95.88660366870484,
+          "id_r10": 97.72095608671484,
+          "INDIVIDUAL": 72.94385554680727,
+          "GROUP": 60.460173299131434,
+          "DUAL": 60.097752054407835,
+          "RELATIONAL": 60.07529225421162,
+          "macro_full_map": 63.39426828863954,
+          "candidate_recall": 98.13240798518208,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 69.59246237680902
+        },
+        {
+          "epoch": 10,
+          "full_map": 70.79208568155417,
+          "id_filtered_full_map": 79.60397521687865,
+          "id_r1": 86.43690939410784,
+          "id_map": 33.81743870600582,
+          "full_r1": 68.48249027237354,
+          "full_r5": 88.38243468593663,
+          "full_r10": 93.10728182323513,
+          "id_r5": 96.2201222901612,
+          "id_r10": 97.94330183435241,
+          "INDIVIDUAL": 74.19248273728824,
+          "GROUP": 60.616015541886895,
+          "DUAL": 61.59469212673556,
+          "RELATIONAL": 62.09743944428945,
+          "macro_full_map": 64.62515746255004,
+          "candidate_recall": 98.13240798518208,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 70.83807661004084
+        },
+        {
+          "epoch": 15,
+          "full_map": 71.02640873105186,
+          "id_filtered_full_map": 80.01222061065934,
+          "id_r1": 86.60366870483602,
+          "id_map": 33.05950912093375,
+          "full_r1": 69.31628682601445,
+          "full_r5": 88.38243468593663,
+          "full_r10": 92.4958310172318,
+          "id_r5": 96.10894941634241,
+          "id_r10": 97.83212896053362,
+          "INDIVIDUAL": 74.30569595991906,
+          "GROUP": 61.9753626827743,
+          "DUAL": 61.48432506833152,
+          "RELATIONAL": 62.46892144556565,
+          "macro_full_map": 65.05857628914764,
+          "candidate_recall": 98.13240798518208,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 71.07817212298984
+        },
+        {
+          "epoch": 20,
+          "full_map": 71.10528263377788,
+          "id_filtered_full_map": 80.06642444130225,
+          "id_r1": 86.27015008337966,
+          "id_map": 33.09626199581737,
+          "full_r1": 69.09394107837687,
+          "full_r5": 88.43802112284602,
+          "full_r10": 92.77376320177876,
+          "id_r5": 95.94219010561423,
+          "id_r10": 97.60978321289605,
+          "INDIVIDUAL": 74.41993335287839,
+          "GROUP": 62.80339428326075,
+          "DUAL": 61.63565412832009,
+          "RELATIONAL": 61.41610325715685,
+          "macro_full_map": 65.06877125540402,
+          "candidate_recall": 98.13240798518208,
+          "candidate_success_at_k": 99.38854919399667,
+          "id_negative_subset_n": 1794,
+          "id_negative_subset_full_map": 71.15726585264653
+        }
+      ]
+    }
+  },
+  "test_gate": null,
+  "extension_digest": "9cdc757114923e76ad3e217370571b3db6cc03f62cc8c0f02105322c3e24fac2",
+  "gallery_ids_sha256": "6950a307164d154931a88b54d82995aefb173b1256dd403a5c11050311a117be",
+  "fit_seed": 0,
+  "reranker_checkpoint_sha256": "9e5dcc704a46b51d043be9a681f47cb005bcd5872b13110c26e0923720477e25",
+  "artifacts": {
+    "metrics.json": "59a74c203045669fff5fc6cf78fbf10a0d459adfd45e3dd0d43ab35d96bb2d83",
+    "per-query.npz": "7de94c0356962f9d0071caff8e9ad49063730e54fc3f980af77af246dd925178"
+  }
+}

@@ -5,7 +5,7 @@ Main evaluations publish under `results/official/whoweave-shared-anonymized-v1/`
 Each immutable cohort contains `metrics.json`, `per-query.npz`, `manifest.json`.
 The manifest binds source/config/runtime, split/data/gallery, membership, evidence,
 selected checkpoints and upstream SHA closure. Modified/incomplete cohorts are
-rejected. Historical results cannot be promoted by renaming or editing hashes.
+rejected.
 
 `rerank/evaluate.py:evaluate_reranker` writes unrounded per-query AP, ID-filtered
 AP, ID success, original shortlist recall/success and the ID-negative subset
@@ -29,25 +29,10 @@ accounting and delta direction; Markdown states Macro exclusions. See the
 [statistical protocol](benchmark_protocol.md). A subset count is a query count,
 not a percentage. Undefined subset metrics remain absent.
 
-Rebuild only from permitted saved VAL bundles, without inference or tracking:
-
-```bash
-PYTHONPATH=src:. python tools/reproduce.py tables \
-  --root results/official/whoweave-shared-anonymized-v1 --output reproduction/val-tables-new
-```
-
-The source cohorts are read-only; tables are written to a fresh reproduction
-directory. This command does not read saved TEST arrays. The coarse
-`tools/report.py --split val ...` exporter validates `run.json`/`metrics.json`
-binding and exports CSV/Markdown/LaTeX; it only supports the method actually
-registered there (`whoweave`).
-
 To reproduce a table row, retain its manifest, selected-checkpoint SHA, method
 key, seed and source snapshot, then use the commands in
-[the run guide](whoweave_runs.md). To recompute metrics from saved coarse rankings
-against allowed labels, use [prediction re-evaluation](whoweave_reproduction.md).
-Real official rows and comparative scientific conclusions remain pending fresh
-three-seed TRAIN/VAL. Synthetic smoke numbers are not benchmark measurements.
+[the run guide](whoweave_runs.md). The published campaign is in
+`results/official/whoweave-main/`.
 
 Main VAL `metrics.json` additionally includes `condition_swaps`: per-pair T/M
 scores and margins, exclusion records, and role-only/edited summaries by case

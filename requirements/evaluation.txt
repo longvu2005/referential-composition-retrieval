@@ -1,2 +1,0 @@
-# Evaluate saved rankings and export tables; no model encoders.
--e .[evaluation]

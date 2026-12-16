@@ -69,3 +69,15 @@ GEMINI.md
 .codex/
 .cursor/
 .gemini/
+
+# Annotation source files and working records (not part of the release)
+/dataset/data/raw/annotations/
+/dataset/data/raw/metadata/
+/dataset/data/work/
+
+# Large per-query arrays and diagnostic bundles
+/results/official/**/per-query.npz
+/results/official/*/diagnostics/
+
+# Local archives
+*.zip

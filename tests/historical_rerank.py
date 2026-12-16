@@ -4,7 +4,6 @@ Never imported by production. Retains the old prefix and FP32 image statistics.
 """
 
 from contextlib import contextmanager
-from functools import wraps
 from unittest.mock import patch
 
 import torch
@@ -40,10 +39,6 @@ def fit_normalization_moments(
     std = (square / count - mean**2).clamp_min(0).sqrt().clamp_min(1e-6)
     stats["pair_features"] = (mean.float(), std.float())
     return stats
-
-
-# Immutable pre-pass4 reassignment is confined to historical golden regression.
-# The corrected production derangement deliberately changes this arm/probe.
 
 
 def old_reassign(seg, position, counts, seed, **unused):
@@ -84,20 +79,6 @@ def old_score_shortlist(
 _original_features = IdentityBoundReranker.features
 
 
-class _ArchivedLookup:
-    def __init__(self, table, slots):
-        self.table = table
-        self.slots = slots
-        self.ndim = 2
-        self.shape = table[:, 2].shape
-
-    def __len__(self):
-        return len(self.table)
-
-    def __getitem__(self, rows):
-        return self.table[rows, self.slots]
-
-
 def _features(self, ev, run, pick, *args, **kwargs):
     import copy
 
@@ -108,9 +89,6 @@ def _features(self, ev, run, pick, *args, **kwargs):
             run["has_two_subjects"][:, None] & (slots >= 0), 1 - slots, slots
         )
         run = dict(run, reference_subject_indices=slots)
-    valid = (run["reference_detection_rows"][pick] >= 0) & (
-        run["condition_sentence_rows"][pick, None] >= 0
-    )
     from types import SimpleNamespace
 
     ev.condition_views = SimpleNamespace(
@@ -118,12 +96,12 @@ def _features(self, ev, run, pick, *args, **kwargs):
             data["condition_sentence_rows"][chosen], :2
         ]
     )
-    ev.condition_sentences = _ArchivedLookup(ev.historical_text, slots[pick][valid])
+    ev.condition_sentences = ev.historical_text[:, 2]
     return _original_features(self, ev, run, pick, *args, **kwargs)
 
 
 @contextmanager
-def historical_reassignment_context():
+def historical_reassignment():
     with (
         patch.object(IdentityBoundReranker, "features", _features),
         patch("rcr.whoweave.rerank.model.reassign_condition_rows", old_reassign),
@@ -134,15 +112,3 @@ def historical_reassignment_context():
         ),
     ):
         yield
-
-
-def historical_reassignment(fn):
-    @wraps(fn)
-    def wrapped(*args, **kwargs):
-        with historical_reassignment_context():
-            return fn(*args, **kwargs)
-
-    return wrapped
-
-
-fit_normalization_moments = historical_reassignment(fit_normalization_moments)

@@ -4,8 +4,7 @@
 live in `configs/runtime/local.yaml` or the runtime file selected by
 `RUNTIME_CONFIG`. `src/rcr/common/config_schema.json` validates every leaf;
 unknown keys fail. `common/config.py` expands seed-local artifact paths and
-validates shared dimensions and the five-fold protocol. The generated
-[component inventory](whoweave_component_inventory.md) lists every schema leaf.
+validates shared dimensions and the five-fold protocol.
 
 | Section | Consumer and contract |
 | --- | --- |

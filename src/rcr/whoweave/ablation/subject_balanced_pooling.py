@@ -21,15 +21,10 @@ class SubjectBalancedPooling(SharedInitializationAblation):
         )
 
 
-def subject_balanced_pool(
-    pool, e, local, member, slots, counts, B, m, *, nonempty=False
-):
-    """Empty roles contribute zero; the secondary control uses nonempty S."""
+def subject_balanced_pool(pool, e, local, member, slots, counts, B, m):
+    """Average over all public subjects, counting empty roles as zero."""
     z = e.new_zeros(B, m, 2 * e.shape[-1])
-    present = counts.new_zeros(B)
     for s in range(2):
         mask = member & (slots == s)
         z = z + pool(e, local, mask, B, m)
-        present += mask.any(1)
-    denominator = present if nonempty else counts
-    return z / denominator[:, None, None].clamp_min(1)
+    return z / counts[:, None, None].clamp_min(1)

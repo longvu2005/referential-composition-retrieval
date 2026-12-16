@@ -8,24 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  annotation:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - name: Install annotation dependencies only
-        run: python -m pip install -r requirements/dataset.txt
-      - name: Prepare actual source rows without model libraries
-        run: |
-          python -c "import importlib.util; assert importlib.util.find_spec('torch') is None"
-          python tools/data/select_samples.py --output "$RUNNER_TEMP/selected.jsonl"
-          python tools/data/prepare_review.py --selected "$RUNNER_TEMP/selected.jsonl" --output "$RUNNER_TEMP/review.jsonl" --reviewed "$RUNNER_TEMP/reviewed.jsonl"
-          python tools/report.py --help
-          python -m labelstudio.review.app --help
-          python -m labelstudio.positives.app --help
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -56,14 +38,12 @@ jobs:
           python -m pip install -r requirements/dev.txt
       - name: Lint
         run: |
-          python -m ruff check src tools tests labelstudio
-          python -m ruff format --check src tools tests labelstudio
+          python -m ruff check src tools tests
+          python -m ruff format --check src tools tests
       - name: Check workflow syntax
         run: |
           bash -n scripts/setup.bash
-          for workflow in scripts/data/*.bash scripts/whoweave.bash; do
-            bash -n "$workflow"
-          done
+          bash -n scripts/whoweave.bash
       # Linux tests portable historical checks and production determinism/resume.
       # Trained-byte goldens apply only to the runtime in the recording sidecar.
       - name: Portable CPU contracts without downloaded weights

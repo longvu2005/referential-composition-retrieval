@@ -86,7 +86,7 @@ run_stage evaluate-reranker --split val --set ablation=null
 
 ## Extending a completed main campaign
 
-Use [the SIGIR queue](sigir_matrix.md) with the original runtime file and
+Use [the ablation queue](sigir_matrix.md) with the original runtime file and
 existing campaign paths. Each reranker reuses its seed's upstream artifacts.
 Standalone grounding controls stop at grounding. Complete all VAL diagnostics
 and the paper report before the matrix lock. A main-only seed lock cannot
@@ -98,7 +98,7 @@ python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute
 ALLOW_TEST=1 python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute --include-locked-test
 ```
 
-For separate exploratory VAL work, `ablation <name|all|priority>` and
+To run arms on VAL only, `ablation <name|all>` and
 `grounding-ablation <name|all>` remain available on the driver.
 
 Published main results are `<results_root>/<val|test>/seed-<s>/` with immutable
@@ -116,5 +116,4 @@ python tools/probes.py --config configs/whoweave.yaml --kind condition-swaps --s
 
 Use `--split train` for TRAIN pairs. These probes never fit a model or open TEST.
 See [the method](whoweave_method.md), [protocol](benchmark_protocol.md),
-[TEST boundary](whoweave_test_boundary.md), [results](whoweave_results.md) and
-[tracking](whoweave_tracking.md) for their contracts.
+[TEST boundary](whoweave_test_boundary.md) and [results](whoweave_results.md) for their contracts.

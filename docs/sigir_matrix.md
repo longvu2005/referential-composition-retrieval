@@ -1,4 +1,4 @@
-# Final WhoWeave ablation queue
+# Running the ablation study
 
 Use [the registration](../configs/sigir_matrix.json) for method order, table
 placement, labels, grounding variants, diagnostics and planned comparisons.

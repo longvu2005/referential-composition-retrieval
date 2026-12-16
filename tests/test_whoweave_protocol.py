@@ -240,7 +240,7 @@ def test_coarse_validation_does_not_perturb_optimizer(tmp_path):
     assert tensor_digest(weights[0]) == tensor_digest(weights[1])
 
 
-def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
+def test_three_seed_cpu_flow(tmp_path, monkeypatch):
     """Real orchestration/optimizers, synthetic frozen vectors, no image encoders."""
     from conftest import prepared_workflow
     from reader_helpers import tiny_loader
@@ -464,24 +464,23 @@ def test_three_seed_cpu_flow(tmp_path, cached_workflow, monkeypatch):
             str(tmp_path / "oracle/probes"),
         ]
     )
-    from tools.audit.compare_controls import compare as compare_controls
+    probes = tmp_path / "oracle/probes"
+    report = json.loads((probes / "report.json").read_text())
+    n = report["paired_membership_swap"]["all"]["n"]
+    assert n > 0
+    for seed in (0, 7, 21):
+        swap = report["seeds"][str(seed)]["membership-swap"]
+        assert swap["direction"] == "main - perturbed"
+        with np.load(probes / f"membership-swap-seed-{seed}.npz") as arrays:
+            assert len(arrays["sample_ids"]) == n
+            for case in np.unique(arrays["case_types"]):
+                use = arrays["case_types"] == case
+                assert swap["groups"][f"{case}/coverage"] == {
+                    "n": int(use.sum()),
+                    "eligible": int(arrays["swap_eligible"][use].sum()),
+                    "missing_sentence": int(arrays["missing_sentence"][use].sum()),
+                }
 
-    comparison = compare_controls(
-        Path(cfg["pipeline"]["results_root"]) / "val",
-        Path(cfg["pipeline"]["results_root"])
-        / "ablations/subject-balanced-pooling/val",
-        tmp_path / "oracle/probes",
-    )
-    assert comparison["direction"] == "variant - main"
-    assert comparison["populations"]["all"]["n"] > 0
-    assert all(
-        row["queries"] > 0
-        and all(
-            row["rates"][key] == count / row["queries"]
-            for key, count in row["counts"].items()
-        )
-        for row in comparison["per_seed_coverage"]
-    )
     from rcr.whoweave.grounding.paper import ARMS, evaluate_grounders
 
     for seed in (0, 7, 21):

@@ -123,7 +123,7 @@ def test_full_filtered_tail_candidate_fraction_and_success_are_distinct():
 
 def test_component_probes_copy_inputs_and_preserve_direct_scorer():
     import torch
-    from test_whoweave_pass4 import synthetic_case
+    from test_whoweave_ablations import synthetic_case
 
     from rcr.common.torch_io import tensor_digest
     from rcr.whoweave.rerank.evaluate import score_shortlist
@@ -143,56 +143,6 @@ def test_component_probes_copy_inputs_and_preserve_direct_scorer():
     run["split"] = "test"
     with pytest.raises(PermissionError, match="VAL-only"):
         component_probe_inputs(ev, run, stats, COMPONENT_PROBES[0])
-
-
-def test_frozen_baseline_is_one_deterministic_full_gallery_run():
-    from tools.baselines import sentence_rankings
-
-    images = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0]])
-    text = np.array([[1.0, 0.0], [0.0, 1.0]])
-    order = sentence_rankings(images, text, [1, 2]).tolist()
-    assert order == [[0, 3, 2], [0, 1, 3]]
-    assert order == sentence_rankings(images, text, [1, 2]).tolist()
-    assert all(len(set(row)) == 3 for row in order)
-    with pytest.raises(ValueError, match="public"):
-        sentence_rankings(images, text, [10, 2])
-
-
-def test_benchmark_audit_only_decodes_permitted_labels(tmp_path, monkeypatch):
-    from pathlib import Path
-
-    from conftest import prepared_workflow
-
-    from rcr.common import json_views
-    from tools.data.audit import main
-
-    cfg = prepared_workflow(tmp_path / "inputs")
-    final = Path(cfg["data"]["final_dir"])
-    test_ids = set((final / "splits/test.txt").read_text().splitlines())
-    original = json_views.json.loads
-
-    def guarded(text, *args, **kwargs):
-        value = original(text, *args, **kwargs)
-        if isinstance(value, dict) and value.get("sample_id") in test_ids:
-            raise AssertionError("audit decoded TEST annotation")
-        return value
-
-    monkeypatch.setattr(json_views.json, "loads", guarded)
-    output = tmp_path / "audit.json"
-    main(
-        [
-            "--final-dir",
-            str(final),
-            "--image-root",
-            cfg["data"]["image_root"],
-            "--output",
-            str(output),
-        ]
-    )
-    report = original(output.read_text())
-    assert set(report["full_positives"]["splits"]) == {"train", "val"}
-    assert report["scope"]["test_labels"] == "not opened"
-    assert "test" not in report.get("splits", {})
 
 
 @pytest.mark.parametrize("section", ["retrieve", "scoring"])
