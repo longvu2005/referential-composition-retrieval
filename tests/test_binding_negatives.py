@@ -164,6 +164,9 @@ def test_state_builds_queue_from_reviewed_tasks_with_candidates(files):
     assert task["is_completed"] is False
     payload = task["task"]
     assert payload["split"] == "val"
+    assert payload["seed"]["image_id"] == "seed"
+    assert payload["seed"]["image_url"] == "/api/image?path=val/seed.jpg"
+    assert payload["seed"]["boxes"][0]["subject_id"] == 1
     assert [c["image_id"] for c in payload["candidates"]] == ["c", "a", "b"]
     assert payload["candidates"][0]["image_url"] == "/api/image?path=val/c.jpg"
     assert payload["binding_negative_image_ids"] == []

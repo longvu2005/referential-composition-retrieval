@@ -242,8 +242,20 @@ def _image_url(url: str) -> str:
     return f"/api/image?path={_image_relative_path(url).as_posix()}"
 
 
+def _image_view(candidate: dict) -> dict:
+    return {
+        "image_id": candidate["image_id"],
+        "image_url": _image_url(candidate["image_url"]),
+        "boxes": candidate.get("subject_boxes", []),
+    }
+
+
 def build_task_payload(row: dict, positive: dict, decision: dict | None) -> dict:
-    """Build a task from non-positive candidates; nothing is selected by default."""
+    """Build a task from non-positive candidates; nothing is selected by default.
+
+    The seed target (first catalog candidate, a Full Positive) is shown as the
+    reference that satisfies every condition.
+    """
 
     candidates = binding_negative_candidates(row, positive)
     return {
@@ -254,14 +266,8 @@ def build_task_payload(row: dict, positive: dict, decision: dict | None) -> dict
         "final_desc": row["final_desc"],
         "final_change": row["final_change"],
         "positive_count": len(positive["positive_image_ids"]),
-        "candidates": [
-            {
-                "image_id": candidate["image_id"],
-                "image_url": _image_url(candidate["image_url"]),
-                "boxes": candidate.get("subject_boxes", []),
-            }
-            for candidate in candidates
-        ],
+        "seed": _image_view(row["candidates"][0]),
+        "candidates": [_image_view(candidate) for candidate in candidates],
         "binding_negative_image_ids": (
             decision["binding_negative_image_ids"] if decision is not None else []
         ),

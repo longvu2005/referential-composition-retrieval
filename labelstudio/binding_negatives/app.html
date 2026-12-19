@@ -179,17 +179,42 @@ main { max-width: 1500px; margin: 0 auto; padding: 16px 18px 24px; }
 .save-state { font-size: 12px; }
 
 /* Binding-negative selection task */
-.layout { min-width: 0; }
-.change-panel {
+.layout {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+.reference {
   position: sticky;
   top: 59px;
   z-index: 15;
-  background: rgba(255, 255, 255, .97);
-  backdrop-filter: blur(6px);
+  max-height: calc(100vh - 120px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.change-panel,
+.seed-panel {
+  background: #fff;
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px 12px;
-  margin-bottom: 12px;
+}
+.seed-panel { border-color: #b9d9c1; }
+.seed-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.seed-head .panel-title { margin: 0; }
+.seed-badge {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .04em;
+  border: 1px solid #b9d9c1;
+  border-radius: 999px;
+  padding: 2px 6px;
+  color: var(--ok);
+  background: #f5fbf6;
 }
 .change-panel .panel-title { margin-bottom: 4px; }
 .change-text {
@@ -337,12 +362,16 @@ main { max-width: 1500px; margin: 0 auto; padding: 16px 18px 24px; }
 .empty-workspace { padding: 50px; text-align: center; color: var(--muted); }
 .error { min-height: 20px; color: #b42318; white-space: pre-wrap; }
 
+@media (max-width: 1250px) {
+  .candidate-list { grid-template-columns: 1fr; }
+}
 @media (max-width: 1050px) {
   .app { grid-template-columns: 220px minmax(0, 1fr); }
   .task-id { display: none; }
 }
-@media (max-width: 850px) {
-  .candidate-list { grid-template-columns: 1fr; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  .reference { position: static; max-height: none; overflow: visible; }
 }
 @media (max-width: 720px) {
   .app { display: block; }
@@ -656,15 +685,24 @@ function renderTask(payload) {
   $("taskWorkspace").className = "";
   $("taskWorkspace").innerHTML = `
     <div class="layout">
-      <div class="change-panel">
-        <div class="panel-title">CHANGE</div>
-        <div class="change-text">${escapeHtml(task.final_change)}</div>
-        <div class="change-rule">
-          Select images that have every Subject and every requested state, action or relation,
-          but where at least one condition is not satisfied by the specified Subject.
-          ${task.positive_count} Full Positive${task.positive_count === 1 ? "" : "s"} excluded.
+      <aside class="reference">
+        <div class="change-panel">
+          <div class="panel-title">CHANGE</div>
+          <div class="change-text">${escapeHtml(task.final_change)}</div>
+          <div class="change-rule">
+            Select images that have every Subject and every requested state, action or relation,
+            but where at least one condition is not satisfied by the specified Subject.
+            ${task.positive_count} Full Positive${task.positive_count === 1 ? "" : "s"} excluded.
+          </div>
         </div>
-      </div>
+        <div class="seed-panel">
+          <div class="seed-head">
+            <div class="panel-title">REFERENCE</div>
+            <span class="seed-badge">SEED · FULL POSITIVE</span>
+          </div>
+          ${imageHtml(task.seed)}
+        </div>
+      </aside>
 
       <section>
         <div class="candidates-head">
