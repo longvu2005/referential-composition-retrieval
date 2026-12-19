@@ -2,8 +2,9 @@
 
 A Binding negative contains every required identity and the requested states,
 actions or relations, but at least one condition is not satisfied by the
-specified Subject. Tasks come from the Full Positive catalog without its
-reviewed Full Positives; the remaining candidates keep the catalog's CLIP order.
+specified Subject. Binding negatives are annotated for VAL and TEST queries
+only. Tasks come from the Full Positive catalog without its reviewed Full
+Positives; the remaining candidates keep the catalog's CLIP order.
 Validation lives here, outside ``src/rcr``, so the method source inventory
 is unchanged.
 """
@@ -31,7 +32,14 @@ OUTPUT = Path("dataset/data/work/binding_negatives/binding_negatives.jsonl")
 IMAGE_ROOT = Path("dataset/data/raw/images")
 FINAL_DIR = Path("dataset/data/final")
 FINAL_FILE = "binding_negatives.jsonl"
+SPLITS = ("val", "test")
 HTML = Path(__file__).with_name("app.html")
+
+
+def task_split(source: dict) -> str:
+    """Return the image split of a catalog task, read from its query image path."""
+
+    return _image_relative_path(source["query_image_url"]).parts[0]
 
 
 def binding_negative_candidates(source: dict, positive: dict) -> list[dict]:
@@ -121,8 +129,8 @@ def build_final_binding_negatives(
 ) -> list[dict]:
     """Bind reviewed decisions to the final dataset; refuse stale or invalid labels.
 
-    Rows follow the split files (train, val, test). An empty list records a
-    reviewed query without Binding negatives.
+    Only VAL and TEST queries are accepted; rows follow their split files. An
+    empty list records a reviewed query without Binding negatives.
     """
 
     rows = normalize_binding_negative_sets(catalog, positives, decisions)
@@ -147,10 +155,15 @@ def build_final_binding_negatives(
     missing = set(by_decision) - set(samples_by_id)
     if missing:
         raise ValueError(f"{min(missing)}: decision is outside final/samples.jsonl")
+    outside = {i for i in by_decision if split_by_sample.get(i) not in SPLITS}
+    if outside:
+        raise ValueError(
+            f"{min(outside)}: Binding negatives are annotated for VAL and TEST only"
+        )
     tracked = ("case_type", "subjects", "final_desc", "final_change", "query_image_id")
     output = []
-    for split, sample_ids in splits.items():
-        for sample_id in sample_ids:
+    for split in SPLITS:
+        for sample_id in splits[split]:
             decision = by_decision.get(sample_id)
             if decision is None:
                 continue
@@ -192,9 +205,6 @@ def build_final_binding_negatives(
                     ],
                 }
             )
-    unlisted = set(by_decision) - {row["sample_id"] for row in output}
-    if unlisted:
-        raise ValueError(f"{min(unlisted)}: sample is missing from the split files")
     return output
 
 
@@ -239,6 +249,7 @@ def build_task_payload(row: dict, positive: dict, decision: dict | None) -> dict
     return {
         "sample_id": row["sample_id"],
         "case_type": row["case_type"],
+        "split": task_split(row),
         "subjects": row["subjects"],
         "final_desc": row["final_desc"],
         "final_change": row["final_change"],
@@ -280,10 +291,14 @@ class BindingNegativeState:
         # Only reviewed Full Positive tasks with non-positive candidates are shown.
         self.rows: list[dict] = []
         self.positives: dict[str, dict] = {}
+        self.skipped_other_split = 0
         self.skipped_unreviewed = 0
         self.skipped_without_candidates = 0
         for row in catalog:
             sample_id = row["sample_id"]
+            if task_split(row) not in SPLITS:
+                self.skipped_other_split += 1
+                continue
             if sample_id not in positives:
                 self.skipped_unreviewed += 1
                 continue
@@ -302,7 +317,7 @@ class BindingNegativeState:
         if stale:
             raise ValueError(
                 f"{output_path.name} contains {stale[0]} without a reviewed "
-                "Full Positive task that has non-positive candidates"
+                "VAL/TEST Full Positive task that has non-positive candidates"
             )
         self.decisions = {
             sample_id: validate_binding_negative_set(
@@ -320,6 +335,7 @@ class BindingNegativeState:
                 "index": index,
                 "sample_id": row["sample_id"],
                 "case_type": row["case_type"],
+                "split": task_split(row),
                 "completed": row["sample_id"] in self.decisions,
             }
             for index, row in enumerate(self.rows)
@@ -477,10 +493,7 @@ def main() -> None:
 
     if args.command == "publish":
         rows = publish(args.input, args.positives, args.output, args.final_dir)
-        counts = {
-            split: sum(row["split"] == split for row in rows)
-            for split in ("train", "val", "test")
-        }
+        counts = {split: sum(row["split"] == split for row in rows) for split in SPLITS}
         found = sum(bool(row["binding_negative_image_ids"]) for row in rows)
         images = sum(len(row["binding_negative_image_ids"]) for row in rows)
         print(f"Published {args.final_dir / FINAL_FILE}")
@@ -502,8 +515,9 @@ def main() -> None:
     print(f"Positives: {args.positives}")
     print(f"Output:    {args.output}")
     print(
-        f"Tasks: {len(state.rows)} "
-        f"(skipped {state.skipped_unreviewed} without a positive decision, "
+        f"VAL/TEST tasks: {len(state.rows)} "
+        f"(skipped {state.skipped_other_split} TRAIN, "
+        f"{state.skipped_unreviewed} without a positive decision, "
         f"{state.skipped_without_candidates} without non-positive candidates)"
     )
     try:

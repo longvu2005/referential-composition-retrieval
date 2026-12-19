@@ -28,7 +28,7 @@ location, set `data.image_root` in `configs/runtime/local.yaml`.
 | `gallery.jsonl` | Ordered image registry for shared features |
 | `head_boxes.jsonl` | Ground truth head and identity annotations |
 | `context_pairs.jsonl` | Verified text pairs for DUAL and RELATIONAL queries |
-| `binding_negatives.jsonl` | Reviewed Binding negatives per query |
+| `binding_negatives.jsonl` | Reviewed Binding negatives for VAL and TEST queries |
 | `manifest.json` | Dataset version and counts |
 | `splits/{train,val,test}.txt` | Sample IDs for each split |
 
@@ -60,7 +60,8 @@ diagnostics.
 
 A Binding negative contains every required identity and every requested state,
 action or relation, but at least one condition is not satisfied by the
-specified Subject. Each row of `binding_negatives.jsonl` lists one reviewed query
+specified Subject. Only VAL and TEST queries are annotated. Each row of
+`binding_negatives.jsonl` lists one reviewed query
 (`sample_id`, `split`, `case_type`, `query_image_id`, `target_image_id`) and its
 `binding_negative_image_ids` in the candidate catalog's CLIP order. Candidates
 are the query split's identity-compatible images outside the reviewed Full

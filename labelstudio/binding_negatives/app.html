@@ -529,7 +529,7 @@ function renderTaskList() {
 
     const caseType = document.createElement("span");
     caseType.className = "task-case";
-    caseType.textContent = task.case_type;
+    caseType.textContent = `${task.case_type} · ${task.split.toUpperCase()}`;
 
     button.append(dot, number, caseType);
     root.appendChild(button);
@@ -547,7 +547,7 @@ function renderHeader() {
 
   $("taskTitle").textContent = `Task #${meta.index + 1}`;
   $("taskId").textContent = state.current.sample_id;
-  $("caseBadge").textContent = state.current.case_type;
+  $("caseBadge").textContent = `${state.current.case_type} · ${state.current.split.toUpperCase()}`;
 
   const badge = $("statusBadge");
   badge.textContent = state.completed ? "✓ Completed" : "○ Pending";
@@ -648,6 +648,7 @@ function renderTask(payload) {
   if (meta) {
     meta.completed = payload.is_completed;
     meta.case_type = task.case_type;
+    meta.split = task.split;
   }
 
   const candidates = task.candidates.map(candidateHtml).join("");

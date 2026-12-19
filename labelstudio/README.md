@@ -45,10 +45,11 @@ After Full Positive selection, launch the interface.
 
 Open `http://127.0.0.1:8093`. A Binding negative has every required identity and
 every requested state, action or relation, but at least one condition is not
-satisfied by the specified Subject. Tasks reuse the Full Positive catalog
-without the saved Full Positives, so candidates keep the catalog order and
-high CLIP scores stay on top. Tasks without a positive decision or without
-non-positive candidates are skipped. Nothing is selected by default; saving an
+satisfied by the specified Subject. Only VAL and TEST queries are annotated;
+TRAIN tasks are not shown. Tasks reuse the Full Positive catalog without the
+saved Full Positives, so candidates keep the catalog order and high CLIP scores
+stay on top. Tasks without a positive decision or without non-positive
+candidates are skipped. Nothing is selected by default; saving an
 empty selection records a reviewed task without Binding negatives.
 
 The app refuses to start when a saved Binding negative has since become a Full
@@ -61,8 +62,8 @@ Stop the app when annotation is complete and publish the reviewed tasks.
 ```
 
 Publishing checks every decision against the catalog, the saved Full Positives
-and `final/` (same text, Subjects, query, seed and Full Positives; query split;
-every required identity). It then replaces `final/binding_negatives.jsonl` in one
+and `final/` (VAL or TEST query; same text, Subjects, query, seed and Full
+Positives; query split; every required identity). It then replaces `final/binding_negatives.jsonl` in one
 write, or writes nothing when a check fails. Run it again after later edits.
 Other `final/` files, including `manifest.json`, are unchanged.
 
