@@ -13,7 +13,8 @@ supervision or evaluation metadata.
 ```text
 BPJDet-S / SigLIP 2 → reference set grounding → M → S_init full-gallery order
 → frozen Top-K banks / shared sentences / scene tokens
-→ separately fitted Subject reader → direct APSI scoring on Top-K
+→ separately fitted Subject and position readers → Eq. (8) APSI + pair branch
+→ TRAIN-calibrated role term on selected scorer
 → complete-gallery evaluation (coarse tail retained)
 ```
 
@@ -74,12 +75,14 @@ vectors weighted by block length including EOS, and L2-normalize.
 ## Public condition text
 
 Both exports call [canonical_condition](../src/rcr/whoweave/features/public_text.py)
-under `whoweave-shared-anonymized-v1`. It converts `’` to `'`, collapses whitespace,
+under `whoweave-shared-anonymized-v2`. It converts `’` to `'`, collapses whitespace,
 case-folds, removes a leading `then retrieve target images where` command and
 strips trailing spaces and `. ; ! ?`. A command inside the sentence stays in place.
 The public list supplies one or two distinct IDs for validation. Unknown mentions
-raise an error. Both branches replace `Subject 1` with `a person` and every other
-valid `Subject N` with `another person`, regardless of mention order. The phrase
+raise an error. Both branches call the Subject mentioned first `a person` and the
+other one `another person`, whatever their IDs. Each mention's character span keeps
+its public Subject slot, so exchanging the two labels leaves the text unchanged and
+exchanges `v_1` and `v_2`. The phrase
 `the members of Subject N` takes precedence and becomes `a group of people`.
 Repeated mentions follow the same rule. Surrounding words and verbs stay unchanged.
 The code never infers cardinality from a case, labels, identities or detections.
@@ -87,8 +90,8 @@ The code never infers cardinality from a case, labels, identities or detections.
 | Input or branch | Text |
 |---|---|
 | Public change | Then retrieve target images where Subject 2 is standing while Subject 1 is looking at Subject 2. |
-| Caption | a photo of another person is standing while a person is looking at another person |
-| Shared condition | a photo where another person is standing while a person is looking at another person |
+| Caption | a photo of a person is standing while another person is looking at a person |
+| Shared condition | a photo where a person is standing while another person is looking at a person |
 | Public group change | The members of Subject 1 are sitting together. |
 | Shared group body | a group of people are sitting together |
 
@@ -238,19 +241,25 @@ A single Subject or missing mention keeps cached s exactly. Subject permutation
 swaps the views. The sentence's natural-language context is retained; there is no
 model clause parser or identity lookup at inference.
 
-Strict verified TRAIN pairs teach the reader: one identity per Subject, exactly
-one matching target detection per identity. Targets are L2(body + valid head),
-or body when head is missing. The loss is
+Verified TRAIN pairs teach the reader when each Subject has at least one member
+with exactly one aligned target detection. A member feature is L2(body + valid head),
+or body when head is missing. `f_k` is the normalized mean over Subject k's aligned
+members; one member keeps its own feature exactly. `role_reader.targets: single`
+is the default and keeps one person per Subject. The loss is
 `softplus(-logit_scale * <r_1-r_2, f_1-f_2>)`. Adam uses batch 32, lr 1e-3 and
 weight decay 1e-4. The five shared cross-fit folds each complete 30 epochs.
 One E minimizes pair-weighted held-out TRAIN role loss, earliest on ties. The
-same epoch-E weights supply OOF TRAIN views. One full-TRAIN reader fits E epochs
-and serves public VAL/TEST text; neither VAL nor TEST identities enter this fit.
+same epoch-E weights supply OOF TRAIN views. Public VAL/TEST views are the arithmetic
+mean of the five selected fold readers. Changed-text encoding uses the query's held-out
+fold on TRAIN and the fold mean elsewhere. No full-TRAIN role reader is fitted in main (F1). This keeps inference on the same
+selected fold models that generated the held-out TRAIN views, avoiding the
+unmatched full-refit view distribution. The non-TRAIN mean is over final views,
+without renormalizing; changed TRAIN text retains its own held-out fold.
 The registered TRAIN data retain 778 strict pairs (359 DUAL, 419 RELATIONAL);
 81 excluded reader pairs remain in reranker training and all evaluation.
 
-The reader has 49,165 fitted parameters and is frozen before the 46,741-parameter
-main reranker. The two model stages have separate optimizers. Normalization uses
+Each role reader has 49,165 fitted parameters and is frozen before reranking.
+The fitted stages have separate optimizers. Normalization uses
 OOF TRAIN views. Global/image features retain s. The same interface serves all
 registered reranker component ablations.
 
@@ -283,17 +292,16 @@ JPEG before patch extraction. `evidence.scene_tokens.jpeg_quality` defaults to
 95; `null` selects lossless letterboxing.
 
 Adaptive Person-Scene Interaction (APSI) mixes body crop evidence with
-person-anchored scene evidence:
+text-selected scene evidence:
 
 ```text
-context = sum_t softmax_t(T gamma(v) z_t · P^T v + beta(t | box_j, v)) c(v, u_t)
+context = sum_t softmax_t(T gamma(v) z_t · P^T v) c(v, u_t)
 share = sigmoid(b0 + w0 · v - kappa (logsumexp_t - log P))
 body = share * crop_body + (1 - share) * context
 ```
 
 Here `v` is the member Subject's frozen condition vector, `u_t` a scene token and `z_t = P^T u_t`
-its cached projection. The position logits anchor token selection to the
-candidate person's box. `log P` in the gate denotes the log token count.
+its cached projection. Text alone selects scene tokens for each Subject. `log P` in the gate denotes the log token count.
 Head evidence remains a crop read. For each reference member, person pooling
 is `[sum_j e_j / (n + 1); max_j e_j]`, with both channels zero for an empty
 candidate. Averaging over valid reference members yields `z_person`. The
@@ -301,10 +309,10 @@ main scorer directly combines its 16 channels with two normalized image inputs.
 
 ```text
 d = [z_caption, log1p(n)]
-S_final = rho([z_person; normalize_TRAIN(d)])
+S_8 = rho([z_person; normalize_TRAIN(d)])                 (8)
 ```
 
-The pair encoder is a shared 3 → 16 → 8 GELU MLP on TRAIN-standardized
+The Eq. (8) person encoder is a shared 3 → 16 → 8 GELU MLP on TRAIN-standardized
 `[a_ij, mixed_body_j, head_j]`. The direct scorer is 18 → 32 → 32 → 1.
 There is no additive retrieval term. The first linear layer receives 18 inputs. Its initialization preserves the
 fixed random draw stride and subsequent crop reader. A fresh zero output
@@ -344,7 +352,8 @@ The top-level `ablation` selects a scorer and frozen view policy under
 set. A1 shares the sentence across slots, A3 replays unanchored normalized
 reader outputs, A4 replaces TRAIN cross-fitted views with full-reader views,
 and B3 combines A1 with independent pooling. Each uses its own TRAIN moments.
-The fitted reader, coarse model and scene basis stay fixed within each seed.
+The coarse model and scene basis stay fixed within each seed. The explicit
+refit and position controls fit only their registered local replacement.
 
 ## Fitted phases and provenance
 
@@ -376,16 +385,35 @@ TRAIN patches are extracted for fitting and again during inference cache
 construction; temporary memmaps are serial, not concurrent.
 
 `train-role-reader` fits five TRAIN folds, selects E by pair-weighted held-out
-role loss, refits full TRAIN and publishes `fitted/role-reader.pt`. Its compiled
+role loss and publishes `fitted/role-reader.pt` with all five selected states. Its compiled
 TRAIN/VAL public views, epoch weights, TRAIN fold digest and input closure are
 locked with the seed. TEST public views are encoded after lock verification.
+
+`train-position-reader` follows the role reader. Five shared TRAIN folds each finish
+40 epochs of verified single-person role-margin training (AdamW, lr 3e-3, decay
+1e-4, batch 64, dropout 0.1). Pair-weighted held-out loss selects one epoch.
+`fitted/position-reader.pt` holds OOF TRAIN vectors and a full-TRAIN fit for public
+VAL/TEST and changed-text position reads. The pair branch reads the two distinct
+people's relative geometry through these frozen vectors; its output is added to
+the unchanged Eq. (8) score. APSI selects context by text alone.
+
+`train-role-term` follows reranker training. Greedy identity matching assigns each
+reference member and candidate person at most once. Frozen body/head condition
+cosines are centered within the candidate image and scaled by the sample standard
+deviation over all valid TRAIN rows. The antisymmetric own-minus-other role read
+is zero for one-Subject queries. With the selected reranker frozen, FP64 LBFGS
+fits one scalar coefficient to verified TRAIN membership-swap margins (the reference
+eligibility rule requires both predicted Subjects and a shortlisted target).
+`rerank/<variant>/role-term.pt` binds beta, sigma and its fitted input closure.
+Evaluation adds `beta * mean_c R_c`, after separate body/head TRAIN scaling. The pipeline lock is written after this phase.
 
 `train-reranker` fits `rerank/<variant>/normalization.pt` on TRAIN before its
 neural optimization. Its moments and post-probe RNG state are frozen and reused
 on resume. Inference reads that artifact and verifies the checkpoint's recorded
 normalization SHA. VAL/TEST have no path to fit basis or
 moments. Trained ablations retain their existing TRAIN neural fit and, where
-needed by the replacement, TRAIN normalization; all upstream phases stay frozen.
+needed by the replacement, TRAIN normalization. Role-refit and position-reader
+controls publish separate local fitted artifacts; shared main files stay frozen.
 
 
 ### Joint basis and initialization
@@ -407,7 +435,8 @@ the same strided two-slot attention calculation.
 ### Scope of the representation
 
 Identity and condition must be read on the same detection before soft pooling.
-No target assignment or hard conjunction enforces distinct people. Swapping
+Eq. (8) has no hard conjunction. The added pair branch excludes assigning the
+same person to both Subjects; the frozen role term uses greedy one-to-one matching. Swapping
 two memberships associates identity evidence with the other Subject's condition view. The evaluator and task labels
 are unchanged. Reassignment sensitivity alone cannot verify role correctness.
 
@@ -445,3 +474,104 @@ These probes hold candidates and fitted parameters fixed.
 These diagnostics cannot justify component removal without matched VAL ablations.
 Cost, missing head/scene/sentence coverage and contrary results must accompany quality
 claims. CPU tests establish implementation contracts, not effectiveness on RCR.
+
+
+## Added position and role components
+
+Eq. (8) above is unchanged. A separately fitted position reader produces two
+five-dimensional preferences g_k from frozen, normalized token embeddings h_l:
+
+```text
+alpha_klh = softmax_l(W_h h_l + b_h[distance(l,k)])
+g_k = G concat_{h=1,2} sum_l alpha_klh h_l
+Delta(p -> o) = [dx, dy, |dx|, |dy|, log(area_o/area_p)]
+(dx,dy) = clip((center_o-center_p)/size_p, -5, 5)
+r(p1,p2) = g_1 . Delta(p1 -> p2) + g_2 . Delta(p2 -> p1)
+L_position = mean softplus(-(r(correct) - r(exchanged)))
+```
+
+The log area ratio is clipped to [-4,4]. Two attention heads and 13 signed
+distance buckets read content tokens; G starts at zero. Five identity/album/image
+disjoint TRAIN folds complete 40 epochs. Pair-weighted held-out TRAIN loss selects
+E, with earliest ties. TRAIN vectors come from their held-out fold; a full-TRAIN
+position refit for E epochs supplies non-TRAIN and changed-text vectors. These
+parameters freeze before reranker fitting. The position reader stays separate from
+the role reader: role views are trained to match crops, which carry no left/right
+information. Reusing those views or mention attention gave held-out TRAIN position
+loss near ln 2, versus 0.51–0.55 for this reader. S5's `2 sigmoid(±delta)`
+key-weight form, selected on held-out TRAIN loss before VAL, also lost VAL role
+all −10.4 [−16.0; −5.0] and RELATIONAL −27.5 [−38.6; −11.5] versus then-current
+main (three seeds, album bootstrap; full results in the controls guide), confirming
+the TRAIN rejection. Only strict verified TRAIN targets
+with one aligned detection per Subject supervise this phase.
+
+The pair branch keeps the four strongest identity matches per Subject. Distinct
+pairs compete with single-person and nobody states in a temperature softmax.
+A 3 -> 16 -> 8 GELU MLP reads the two standardized identity similarities in mention
+order and r; its weighted pair evidence contributes through a zero-initialized
+8-vector u. Thus `S_main = S_8 + u . e_pair`. Empty/ineligible pairs contribute
+zero. Temperature and the absent-person similarity are trained with the reranker.
+No sentence keyword or query-type routing is used.
+
+APSI selects scene tokens from text alone. The convex crop/scene gate is unchanged.
+The appendix `with-position-bias` control restores the previous adjustment:
+`b_APSI(t,j,v) = b[bucket(t,j)] + (v W) . U[bucket(t,j)]`, using 33 person-relative
+buckets (inside, then four rings by eight sectors), with initial ring decay 1.
+
+Reranker fitting uses verified TRAIN membership exchanges, retaining all members
+and changing only their Subject slots:
+
+```text
+L = L_list + 0.1 mean softplus(-[S(q,I+) - S(q_swap,I+)])
+```
+
+Only reviewed TRAIN targets in the shortlist with both predicted Subjects enter
+this penalty; all TRAIN queries still enter the listwise loss. The margin is zero.
+Selection uses S_main on VAL at 5/10/15/20 after completing all 20 epochs. Main's
+role term is then calibrated, without revisiting checkpoint selection.
+
+For the frozen role term, let `a_ij` be frozen identity cosine and
+`d_jt = [cos(body_j,v_t), cos(head_j,v_t)]`. Center each channel over the valid
+people in the same candidate image: `d_tilde_jt = (d_jt - mean_j' d_j't)/sigma`.
+Sigma is the sample deviation over all valid TRAIN within-image contrast rows,
+computed in bank order with FP64 centered moments and a 1e-6 floor. Greedy
+max-a matching assigns at most one person to each reference member and at most
+one member to each person; unmatched members contribute zero. With N members,
+
+```text
+R(q,I)   = (1/N) sum_i d_tilde_{j*(i),t(i)}
+R_c(q,I) = (R(q,I) - R(q_swap,I))/2, for two Subjects; 0 otherwise
+S(q,I)   = S_main(q,I) + beta * mean_c R_c(q,I)
+M0       = S_main(q,I+) - S_main(q_swap,I+)
+dR       = mean_c [R_c(q,I+) - R_c(q_swap,I+)]
+beta     = argmin_{b in R} mean_TRAIN softplus(-(M0 + b * dR))
+```
+
+The assignment depends only on identity, so the same assignment is used for own
+and exchanged reads. This yields antisymmetry and exactly zero for one-Subject
+queries. Missing heads use the existing body fallback. FP64 LBFGS starts beta
+at zero and fits one unrestricted scalar coefficient with the selected reranker
+frozen. Eligibility is the same strict predicted-members/shortlisted-target rule;
+the artifact records exclusions. There is no VAL or TEST fitting.
+
+The phase order is grounding -> coarse -> frozen basis/evidence -> role reader
+-> position reader -> TRAIN moments -> reranker -> role term -> pipeline lock.
+Grounding/coarse/reranker optimize on TRAIN and select on VAL. Basis, both readers,
+moments and beta fit from TRAIN only; reader epochs are selected on held-out TRAIN.
+Public VAL text may be encoded through fitted states, without label supervision.
+TEST construction and scoring remain behind the existing verified driver gate.
+
+## Development disclosures
+
+F1 was found while diagnosing VAL behaviour. On DUAL-position queries it costs
+AP on VAL across three seeds: -0.8 [-1.4; -0.2]; it is retained as a correctness
+fix. The learned position reader behaved close to a left/right keyword rule in
+a past diagnostic; that rule is not used or registered as an arm. Interaction
+queries remain a diagnosed limitation: their role accuracy was unchanged by the
+role term. VAL was reused for development (51 scorings, 9 pre-registered
+comparisons). The head channel of the H15 sign conflict did not replicate in
+seed 21; the body channel replicated in 15/15 folds. The later simplification
+audit accepted scalar beta on the channel mean and removed APSI position bias:
+its TRAIN OOF AP GROUP effect was +0.0 [−0.3; +0.3] over three seeds.
+The audit reused VAL; see the controls guide for acceptance thresholds and rejected variants. These observations do not establish
+performance of the integrated architecture on an untouched evaluation.

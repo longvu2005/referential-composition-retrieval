@@ -18,6 +18,9 @@ PHASES = frozenset(
         "pretrained",
         "scene-basis",
         "role-reader",
+        "role-reader-refit",
+        "position-reader",
+        "role-term",
         "normalization",
     }
 )
@@ -46,8 +49,15 @@ def phase_path(cfg, phase):
     root = Path(cfg["grounding"]["predictions_path"]).parent.parent
     if phase not in PHASES:
         raise ValueError(f"unknown fitted phase {phase}")
-    if phase == "normalization":
-        return Path(cfg["rerank"]["output_dir"]) / "normalization.pt"
+    if phase == "role-reader-refit":
+        return root / "ablation-fitted" / "role-reader-refit.pt"
+    if phase == "position-reader" and cfg["ablation"] in (
+        "unary-position",
+        "sentence-free-position",
+    ):
+        return Path(cfg["rerank"]["output_dir"]) / "position-reader.pt"
+    if phase in ("normalization", "role-term"):
+        return Path(cfg["rerank"]["output_dir"]) / f"{phase}.pt"
     return root / "fitted" / f"{phase}.pt"
 
 
@@ -56,10 +66,37 @@ def phase_config_digest(cfg, phase):
 
     science = scientific_config(cfg)
     # Ablations share frozen upstream; normalization binds its variant.
-    science["ablation"] = cfg["ablation"] if phase == "normalization" else None
-    if phase != "normalization":
+    science["ablation"] = (
+        cfg["ablation"]
+        if phase in ("normalization", "role-term")
+        or (
+            phase == "position-reader"
+            and cfg["ablation"] in ("unary-position", "sentence-free-position")
+        )
+        else None
+    )
+    if phase != "role-term":
+        science.pop("role_term")
+    if phase not in ("position-reader", "normalization", "role-term"):
+        science.pop("position_reader")
+    if phase not in ("normalization", "role-term"):
         science.pop("rerank")
+    if phase not in (
+        "role-reader",
+        "role-reader-refit",
+        "position-reader",
+        "role-term",
+        "normalization",
+    ):
+        science.pop("role_reader")  # Fitted later; cannot affect these phases.
     return config_digest(science)
+
+
+def local_phase(cfg, phase):
+    return phase == "role-reader-refit" or (
+        phase == "position-reader"
+        and cfg["ablation"] in ("unary-position", "sentence-free-position")
+    )
 
 
 def publish_phase(
@@ -84,6 +121,10 @@ def publish_phase(
         "inputs": {str(p): sha256_file(p) for p in inputs},
         "details": details or {},
     }
+    if local_phase(cfg, phase):
+        from rcr.common.provenance import extension_digest
+
+        provenance["extension_digest"] = extension_digest()
     if phase == "scene-basis":
         provenance["text_policy"] = PUBLIC_TEXT_POLICY
     if phase == "normalization":
@@ -114,12 +155,15 @@ def _track_phase(cfg, phase, path, record, tracker, metrics):
             "grounding": "grounding",
             "identity": "coarse",
             "normalization": "rerank",
+            "role-term": "rerank",
         }.get(phase, "evidence")
         folder = (
             Path(cfg["rerank"]["output_dir"])
             if stage == "rerank"
             else phase_path(cfg, phase).parent.parent / stage
         )
+        if local_phase(cfg, phase):
+            folder = phase_path(cfg, phase).parent / f"{phase}-publication"
         with Tracker(cfg, folder, stage) as owned:
             _track_phase(cfg, phase, path, record, owned, metrics)
         return
@@ -164,6 +208,11 @@ def load_phase(cfg, phase, *, _seen=None):
     if manifest.get("sha256") != sha256_file(path):
         raise ValueError(f"{phase}: fitted artifact SHA differs")
     record = torch.load(path, map_location="cpu", weights_only=True)
+    if local_phase(cfg, phase):
+        from rcr.common.provenance import extension_digest
+
+        if record.get("extension_digest") != extension_digest():
+            raise ValueError(f"{phase}: ablation extension changed")
     if phase == "scene-basis" and record.get("text_policy") != PUBLIC_TEXT_POLICY:
         raise ValueError("scene-basis: incompatible text policy; refit U on TRAIN")
     if phase == "normalization":

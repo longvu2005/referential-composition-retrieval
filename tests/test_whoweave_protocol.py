@@ -1,5 +1,6 @@
 """Official protocol invariants on tiny CPU tensors; no real models or features."""
 
+import json
 import random
 from pathlib import Path
 
@@ -277,6 +278,7 @@ def test_three_seed_cpu_flow(tmp_path, monkeypatch):
         num_folds=5,
     )
     cfg["role_reader"]["epochs"] = 2
+    cfg["position_reader"]["epochs"] = 2
     cfg["rerank"]["train"].update(
         epochs=2,
         validation_epochs=[1, 2],
@@ -409,7 +411,9 @@ def test_three_seed_cpu_flow(tmp_path, monkeypatch):
         call("fit-evidence", seed)
         call("build-evidence", seed)
         call("train-role-reader", seed)
+        call("train-position-reader", seed)
         call("train-reranker", seed)
+        call("train-role-term", seed)
         bound = seed_config(cfg, seed)
         record = pipeline_lock(bound)
         assert record["seed"] == seed
@@ -448,6 +452,38 @@ def test_three_seed_cpu_flow(tmp_path, monkeypatch):
     for seed in (0, 7, 21):
         for name in TRAINED_METHODS:
             call("train-reranker", seed, sets=(f"ablation={name}",))
+            if name in (
+                "without-role-term",
+                "joint-role-coefficient",
+                "swap-gradient-role-coefficient",
+            ):
+                from rcr.whoweave.rerank import role_term
+
+                def forbidden_fit(*args, **kwargs):
+                    raise AssertionError(
+                        "zero/joint coefficient control must not post-fit beta"
+                    )
+
+                with monkeypatch.context() as control:
+                    control.setattr(role_term, "fit_beta", forbidden_fit)
+                    call("train-role-term", seed, sets=(f"ablation={name}",))
+            else:
+                call("train-role-term", seed, sets=(f"ablation={name}",))
+            arm_cfg = seed_config({**cfg, "ablation": name}, seed)
+            if name in ("refit-views", "without-cross-fitting"):
+                refit = load_phase(arm_cfg, "role-reader-refit")["values"]
+                role = load_phase(arm_cfg, "role-reader")["values"]
+                assert refit["selected_epochs"] == role["selection"]["selected_epochs"]
+                assert len(refit["history"]) == refit["selected_epochs"]
+            if name in ("unary-position", "sentence-free-position"):
+                position = load_phase(arm_cfg, "position-reader")["values"]
+                assert len(position["fold_states"]) == 5
+                assert all(len(h) == 2 for h in position["histories"])
+            if name == "without-role-term":
+                assert (
+                    load_phase(arm_cfg, "role-term")["values"]["beta"].count_nonzero()
+                    == 0
+                )
             # The first completed arm coexists with many partial VAL cohorts.
             call("evaluate-reranker", seed, "val", sets=(f"ablation={name}",))
     assert not (tmp_path / "official/published/summary.json").exists()
@@ -503,7 +539,7 @@ def test_three_seed_cpu_flow(tmp_path, monkeypatch):
     call("study-probes", split="val")
     assert "Interim VAL" in render(interim(cfg, 0))
     paper = collect(cfg, "val")
-    assert "Person-agnostic context" in render(paper)
+    assert "With APSI position bias" in render(paper)
     assert "appendix,without-cross-fitting" in render_csv(paper)
     assert "ap" in paper["diagnostics"]["main"]
     assert len(paper["grounding"]) == 6
@@ -588,6 +624,8 @@ def test_three_seed_cpu_flow(tmp_path, monkeypatch):
         "pretrained",
         "scene-basis",
         "role-reader",
+        "position-reader",
+        "role-term",
         "normalization",
     ):
         path = phase_path(bound, phase)
@@ -601,6 +639,17 @@ def test_three_seed_cpu_flow(tmp_path, monkeypatch):
         with pytest.raises((ValueError, FileNotFoundError), match="missing|SHA|locked"):
             call("evaluate-reranker", 0, "val")
         absent.rename(path)
+    for arm, phase in (
+        ("without-cross-fitting", "role-reader-refit"),
+        ("sentence-free-position", "position-reader"),
+    ):
+        local = seed_config({**cfg, "ablation": arm}, 0)
+        path = phase_path(local, phase)
+        original = path.read_bytes()
+        path.write_bytes(original + b"tampered")
+        with pytest.raises(ValueError, match="SHA|locked"):
+            call("evaluate-reranker", 0, "val", sets=(f"ablation={arm}",))
+        path.write_bytes(original)
     wrong = seed_config(cfg, 7)
     wrong["grounding"]["predictions_path"] = seed_config(cfg, 0)["grounding"][
         "predictions_path"

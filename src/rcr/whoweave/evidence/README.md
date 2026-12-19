@@ -35,7 +35,7 @@ Both exports validate public IDs and replace Subject 1 with `a person`, other
 IDs with `another person` and `the members of Subject N` with `a group of people`.
 The frozen unmasked tower reads `a photo where` followed by this body.
 Retrieval uses `a photo of` and native pooling.
-Both caches require `whoweave-shared-anonymized-v1`.
+Both caches require `whoweave-shared-anonymized-v2`.
 The last-position head is normalized and saved in `condition-sentences.pt`
 as FP16 [encoding rows,768]. The companion `condition-sentence-index.json`
 binds public sample IDs to rows and records the seed, membership SHA and
@@ -46,11 +46,11 @@ This cache is independent of the initial retrieval caption readout.
 
 After TRAIN/VAL evidence is built, `train-role-reader` fits five identity/album
 fold readers for 30 epochs, selects a single E by pair-weighted held-out TRAIN
-loss, and fits full TRAIN for E epochs. `fitted/role-reader.pt` stores OOF TRAIN
-views, public VAL views, the full reader and input bindings. Every epoch snapshot
+loss. `fitted/role-reader.pt` stores OOF TRAIN views, public VAL fold-mean
+views, all five selected fold states and input bindings (F1). Every epoch snapshot
 is kept under `role-reader/inner-F/`. Crop and APSI use per-Subject vectors;
 global/image features retain the shared sentence. Public TEST views are encoded
-with the frozen full-TRAIN reader after the lock. No label bank enters this
+with the mean of the five frozen selected readers after the lock. No label bank enters this
 view computation. One Subject or a missing mention keeps the shared vector.
 
 ## Scene tokens

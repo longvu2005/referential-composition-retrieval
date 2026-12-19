@@ -9,7 +9,7 @@ from unittest.mock import patch
 import torch
 
 from rcr.whoweave.ablation import normalization_probe
-from rcr.whoweave.rerank.model import IdentityBoundReranker
+from rcr.whoweave.rerank.model import Eq8Reranker as IdentityBoundReranker
 
 
 @torch.no_grad()
@@ -102,7 +102,36 @@ def _features(self, ev, run, pick, *args, **kwargs):
 
 @contextmanager
 def historical_reassignment():
+    from types import MethodType
+
+    from rcr.whoweave.ablation import build_reranker as production_build
+    from rcr.whoweave.ablation import normalization_probe as production_probe
+
+    def old_model(cfg):
+        if cfg["ablation"] is None:
+            return IdentityBoundReranker(cfg["rerank"]["model"])
+        model = production_build(cfg)
+        del model.log_temperature, model.absent_similarity
+        del model.pair_encoder, model.pair_output
+        model.forward = MethodType(IdentityBoundReranker.forward, model)
+        return model
+
+    def old_probe(cfg):
+        return (
+            IdentityBoundReranker.normalization_probe(cfg["rerank"]["model"])
+            if cfg["ablation"] is None
+            else production_probe(cfg)
+        )
+
+    from rcr.whoweave.ablation.with_position_bias import PositionBiasedSceneInteraction
+
     with (
+        patch(
+            "rcr.whoweave.rerank.model.AdaptivePersonSceneInteraction",
+            PositionBiasedSceneInteraction,
+        ),
+        patch("test_whoweave.build_reranker", old_model),
+        patch("historical_rerank.normalization_probe", old_probe),
         patch.object(IdentityBoundReranker, "features", _features),
         patch("rcr.whoweave.rerank.model.reassign_condition_rows", old_reassign),
         patch("test_whoweave.score_shortlist", old_score_shortlist),

@@ -2,6 +2,8 @@
 
 import copy
 import itertools
+import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -563,7 +565,7 @@ def test_architecture_does_not_require_preparation():
 
 
 def test_registries_match_study_order():
-    assert len(ABLATION_REGISTRY) == 14
+    assert len(ABLATION_REGISTRY) == 23
     assert list(ABLATION_REGISTRY) == official_methods()[1:]
     assert list(GROUNDING_ABLATIONS) == list(study()["grounding_only"])
 
@@ -571,7 +573,6 @@ def test_registries_match_study_order():
 def test_position_free_selection_and_crop_only_never_reads_patches():
     case = synthetic_case()
     cfg = load_config("configs/whoweave.yaml")
-    cfg["ablation"] = "without-position-logits"
     model = build_reranker(cfg)
     model.fusion.output_layer.weight.data.fill_(0.1)
     a = model(case.ev, case.run_data, torch.arange(2), case.stats)
@@ -616,11 +617,12 @@ with Path(os.environ['RCR_DRIVER_CALLS']).open('a') as f:
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert not any("test" in row or "predict-grounding" in row for row in calls)
     if stage == "ablation":
-        assert len(calls) == 4 * len(ABLATION_REGISTRY)
+        assert len(calls) == 7 * len(ABLATION_REGISTRY)
         for arm in official_methods()[1:]:
             selected = [row for row in calls if f"ablation={arm}" in row]
             assert [row[1] for row in selected] == [
                 "train-reranker",
+                "train-role-term",
             ] * 3 + ["evaluate-reranker"]
     else:
         for arm in GROUNDING_ABLATIONS:
@@ -684,3 +686,57 @@ def test_no_learning_control_refuses_incomplete_main_lock(tmp_path, arm):
     write_json(root / "pipeline-lock.json", {"artifacts": {str(selected): "0" * 64}})
     with pytest.raises(ValueError, match="complete main reference"):
         require_locked_upstream(cfg)
+
+
+def test_swap_term_uses_listed_nonempty_pairs_and_only_exchanges_members(
+    tmp_path, monkeypatch
+):
+    import rcr.whoweave.rerank.train as training
+    from rcr.whoweave.reader.pairs import swap_columns, swap_memberships
+
+    case = synthetic_case()
+    ev, run = case.ev, case.run_data
+    ev.image_ids = ["a", "b"]
+    ev.condition_views.vectors[:, 1].neg_()
+    ev.banks = {"train": [run]}
+    cfg = seed_config(load_config("configs/whoweave.yaml"), 0)
+    cfg["data"]["final_dir"] = str(tmp_path)
+    settings = cfg["rerank"]["train"]
+    settings.update(epochs=2, validation_epochs=[2], batch_size=2)
+    row = dict(status="verified", case_type="DUAL", negative_change="x")
+    pairs = [
+        dict(row, pair_id="0", split="train", sample_id="q0", target_image_id="b"),
+        dict(row, pair_id="1", split="val", sample_id="q1", target_image_id="a"),
+    ]
+    (tmp_path / "context_pairs.jsonl").write_text(
+        "\n".join(map(json.dumps, pairs)) + '\n{"split":"test","payload":INVALID}\n'
+    )
+    columns, counts = swap_columns(cfg, run, ev.image_ids)
+    assert columns.tolist() == [1, -1] and counts["used"] == 1
+    empty = dict(run, reference_detection_rows=torch.tensor([[0, -1], [0, 1]]))
+    columns, counts = swap_columns(cfg, empty, ev.image_ids)
+    assert columns.tolist() == [-1, -1] and counts["empty_prediction"] == 1
+
+    swapped = swap_memberships(run)
+    assert swapped["reference_subject_indices"].tolist() == [[1, 0], [1, 0]]
+    assert all(swapped[k] is run[k] for k in run if k != "reference_subject_indices")
+    scores, other = torch.tensor([[1.0, 5.0]]), torch.tensor([[9.0, 3.0]])
+    actual = training.swap_loss(scores, other, torch.tensor([1]), 0.5)
+    torch.testing.assert_close(actual, torch.tensor(0.5 - 2.0).exp().log1p())
+
+    seed_everything(0)
+    stats = fit_normalization_moments(ev, [run], torch.arange(2), cfg)
+    norm = {"moments": stats, "rng_after_probe": rng_state()}
+
+    def fit(weight):
+        settings["swap_weight"] = weight
+        return fit_reranker(cfg, ev, 0, normalization=norm)
+
+    active, _, history = fit(1.0)
+    assert all(math.isfinite(r["swap_loss"]) for r in history)
+    plain, _, history = fit(0.0)
+    assert "swap_loss" not in history[0]
+    assert tensor_digest(active.state_dict()) != tensor_digest(plain.state_dict())
+    monkeypatch.setattr(training, "swap_loss", lambda *_: 1 / 0)
+    again, _, _ = fit(0.0)
+    assert tensor_digest(again.state_dict()) == tensor_digest(plain.state_dict())

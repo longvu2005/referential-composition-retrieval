@@ -75,9 +75,9 @@ GEMINI.md
 /dataset/data/raw/metadata/
 /dataset/data/work/
 
-# Large per-query arrays and diagnostic bundles
-/results/official/**/per-query.npz
-/results/official/*/diagnostics/
+# Generated results (kept locally, not versioned)
+/results/*
+!/results/README.md
 
 # Local archives
 *.zip

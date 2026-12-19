@@ -19,7 +19,11 @@ from rcr.whoweave.ablation import (
 )
 from rcr.whoweave.coarse.conditions import caption_prompt
 from rcr.whoweave.evidence.condition_sentences import tokenize
-from rcr.whoweave.features.public_text import canonical_condition, condition_prompt
+from rcr.whoweave.features.public_text import (
+    canonical_condition,
+    condition_prompt,
+    condition_spans,
+)
 from rcr.whoweave.grounding.train import _report, alignment_supervision
 from rcr.whoweave.rerank.evaluate import score_shortlist
 from rcr.whoweave.rerank.train import (
@@ -75,12 +79,12 @@ def query(text, ids=(1, 2)):
         ),
         (
             "Subject 2 is standing while Subject 1 is looking at Subject 2.",
-            "another person is standing while a person is looking at another person",
+            "a person is standing while another person is looking at a person",
         ),
         (
             "  SUBJECT 2’s bag ISN’T  behind\n"
             "the members of Subject 1; neither is red !?;.",
-            "another person's bag isn't behind a group of people; neither is red",
+            "a person's bag isn't behind a group of people; neither is red",
         ),
         (
             "Only two members of Subject 1 are not facing Subject 2.",
@@ -97,6 +101,27 @@ def test_same_public_body_before_distinct_wrappers(change, body):
     assert canonical_condition(row) == body
     assert caption_prompt(row) == f"a photo of {body}"
     assert condition_prompt(row) == f"a photo where {body}"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "Subject 1 is wearing red and Subject 2 is holding a bag",
+        "Subject 2 is holding a bag while Subject 1 is looking at Subject 2",
+        "the members of Subject 1 are sitting with Subject 2",
+        "Subject 2 is standing behind the members of Subject 1",
+        "the members of Subject 2 are facing the members of Subject 1",
+    ],
+)
+def test_exchanging_subject_labels_keeps_both_exported_strings(change):
+    other = change.translate(str.maketrans("12", "21"))
+    assert other != change
+    for prompt in (caption_prompt, condition_prompt):
+        assert prompt(query(change)) == prompt(query(other))
+    body, spans = condition_spans(query(change))
+    same, exchanged = condition_spans(query(other))
+    assert same == body
+    assert exchanged == [(a, z, 1 - slot) for a, z, slot in spans]
 
 
 @pytest.mark.parametrize("members", [[], [0], [0, 1, 2]])
@@ -378,11 +403,24 @@ def test_guard_detects_all_file_creation_and_modification(tmp_path):
         root.mkdir()
         (root / "artifact").write_text("before")
     created = protected_tree_snapshot(roots)
-    assert len(created.keys() - before.keys()) == 4
+    assert (
+        len(
+            [
+                p
+                for p in created.keys() - before.keys()
+                if not Path(p).name.startswith("._")
+            ]
+        )
+        == 4
+    )
     for root in roots:
         (root / "artifact").write_text("changed")
     after = protected_tree_snapshot(roots)
-    assert all(after[key] != created[key] for key in created)
+    assert all(
+        after[key] != created[key]
+        for key in created
+        if not Path(key).name.startswith("._")
+    )
 
 
 def test_write_guard_refuses_before_modifying_and_in_child(tmp_path, monkeypatch):

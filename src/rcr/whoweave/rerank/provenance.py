@@ -70,6 +70,7 @@ def evidence_fingerprint(
         "offsets": torch.stack((offsets[images], offsets[images + 1]), -1),
         "head_valid": common["head_valid"][rows],
         "candidate_detection_rows": rows,
+        "boxes": common["boxes"][rows],
     }
     crops = load_crop_vectors(cfg)
     from rcr.whoweave.evidence.condition_sentences import load_sentences
@@ -126,4 +127,9 @@ def evidence_fingerprint(
     from rcr.whoweave.evidence.fitted import phase_path
 
     fingerprint["role_reader"] = sha256_file(phase_path(cfg, "role-reader"))
+    fingerprint["position_reader"] = sha256_file(phase_path(cfg, "position-reader"))
+    if cfg["ablation"] in ("refit-views", "without-cross-fitting"):
+        fingerprint["role_reader_refit"] = sha256_file(
+            phase_path(cfg, "role-reader-refit")
+        )
     return fingerprint

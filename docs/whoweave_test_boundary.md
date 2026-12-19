@@ -9,7 +9,9 @@ TEST annotation export or TEST split file. Canonical cache splits remain
 | --- | --- | --- | --- |
 | Grounding | TRAIN, five identity-and-album-disjoint OOF fits plus full TRAIN | 15 epochs for full and every fold | Full-model aligned-subject membership F1 at 5/10/15; earliest unrounded tie; every fold predicts at the same selected epoch |
 | Identity | TRAIN body/head objective | 10 sampling epochs; actual updates recorded | CandidateRecall@K at 3/7/10, earliest epoch on an unrounded tie |
-| Subject reader | Strict TRAIN pairs in five identity/album-disjoint folds | 30 epochs per fold, then full TRAIN E-epoch fit | None; E minimizes pair-weighted held-out TRAIN role loss |
+| Subject reader | Strict TRAIN pairs in five identity/album-disjoint folds | 30 epochs per fold; OOF TRAIN and selected fold-mean public views (F1) | None; E minimizes pair-weighted held-out TRAIN role loss |
+| Position reader | Strict verified TRAIN geometry in the same five folds | 40 epochs per fold, then full TRAIN E-epoch inference fit | None; E minimizes pair-weighted held-out TRAIN position loss |
+| Role term | Verified TRAIN margins with selected reranker frozen | Two-coefficient post-hoc logistic fit | None |
 | Joint basis | TRAIN, same upstream seed | Frozen TRAIN basis with shared sentences | No split-specific refitting |
 | Reranker | TRAIN lists containing positive and negative candidates | 20 epochs | Mean of Full-mAP and Macro Full-mAP at 5/10/15/20; earliest unrounded tie |
 
@@ -76,7 +78,7 @@ file provenance for the pure scoring comparison; a separate test confirms that
 edited source annotation bytes are rejected by official provenance.
 
 Output namespaces have distinct roots. The defaults are
-`runs/official/whoweave-shared-anonymized-v1` and `results/official/whoweave-shared-anonymized-v1`. Other work must use separate roots. The official lock rejects a different namespace or nested run/result
+`runs/official/whoweave-shared-anonymized-v2` and `results/official/whoweave-shared-anonymized-v2`. Other work must use separate roots. The official lock rejects a different namespace or nested run/result
 roots.
 Copying a metric file does not create a compatible official lock. An oracle
 membership diagnostic remains VAL-only and cannot be promoted to an official arm.

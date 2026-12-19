@@ -263,7 +263,6 @@ def parse_overrides(items: list[str]) -> dict:
 
 def validate_config(cfg, *, execution=False):
     from rcr.common.protocol import pipeline_seeds, test_gate_record, validation_epochs
-    from rcr.whoweave.ablation import TRAINED_METHODS
     from rcr.whoweave.coarse.contracts import scoring_values
     from rcr.whoweave.coarse.identity import identity_training_settings
 
@@ -280,7 +279,7 @@ def validate_config(cfg, *, execution=False):
         raise ValueError("pipeline.seed must belong to pipeline.seeds")
     if cfg["method"] != "whoweave" or cfg["runtime"]["deterministic"] is not True:
         raise ValueError("WhoWeave requires method=whoweave and deterministic=true")
-    if cfg["ablation"] is not None and cfg["ablation"] not in TRAINED_METHODS:
+    if cfg["ablation"] is not None and cfg["ablation"] not in _SCHEMA["ablations"]:
         raise ValueError("ablation name is not registered")
     for stage, settings, selection in (
         ("grounding", cfg["grounding"], ["aligned_subject_mean_f1", "earliest_epoch"]),
@@ -368,8 +367,9 @@ def validate_config(cfg, *, execution=False):
                 in (
                     "weight_decay",
                     "binding_weight",
+                    "swap_weight",
+                    "swap_margin",
                     "initial_visibility_bias",
-                    "initial_position_decay",
                 )
                 else 1
             ):
@@ -382,6 +382,8 @@ def validate_config(cfg, *, execution=False):
             elif key != "initial_visibility_bias" and value < 0:
                 raise ValueError(f"{'.'.join(path)} must be nonnegative")
 
+    if cfg["role_reader"]["targets"] not in ("members", "single"):
+        raise ValueError("role_reader.targets must be members or single")
     numeric_limits(scientific_config(cfg))
     training_operation_settings(cfg)
     supervision_settings(cfg["supervision"])

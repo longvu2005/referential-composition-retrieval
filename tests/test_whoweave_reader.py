@@ -19,7 +19,12 @@ from rcr.common.torch_io import tensor_digest
 from rcr.whoweave.evidence.condition_sentences import SentenceEncoder, tokenize
 from rcr.whoweave.features.public_text import condition_prompt
 from rcr.whoweave.reader import fit, stage
-from rcr.whoweave.reader.data import load_targets, strict_slots
+from rcr.whoweave.reader.data import (
+    load_targets,
+    member_slots,
+    strict_slots,
+    subject_target,
+)
 from rcr.whoweave.reader.model import (
     RoleReader,
     SubjectConditionReader,
@@ -93,6 +98,16 @@ def test_attention_formula_offsets_fallback_swap_and_frozen_gradients():
     )
     swapped = [{**s, "subjects": list(reversed(s["subjects"]))} for s in rows]
     assert torch.equal(model(swapped, base), views.flip(1))
+    # Exchanging the labels in the text keeps the sentence and exchanges v1 and v2.
+    relabeled = [
+        {**s, "final_change": s["final_change"].translate(str.maketrans("12", "21"))}
+        for s in rows[:1]
+    ]
+    assert relabeled[0]["final_change"] != rows[0]["final_change"]
+    assert condition_prompt(relabeled[0]) == condition_prompt(rows[0])
+    assert torch.equal(cached(reader, relabeled), base[:1])
+    assert not torch.equal(views[0, 0], views[0, 1])
+    assert torch.equal(model(relabeled, base[:1]), views[:1].flip(1))
     _, masks, _ = reader_tokens(
         [sample(text="the members of Subject 1 see Subject 2 while Subject 1 smiles")],
         reader.resources.tokenizer,
@@ -224,13 +239,9 @@ def test_reader_fits_only_TRAIN_ownership_and_exact_resume(
     monkeypatch.setattr(fit, "stage", observed)
     seed_everything(seed)
     rng = tensor_digest(rng_state())
-    inner, outer, folds, selection = fit.fit_readers(cfg, ev, tmp_path / "reader")
+    inner, folds, selection = fit.fit_readers(cfg, ev, tmp_path / "reader")
     assert rng == tensor_digest(rng_state())
-    assert (
-        len(calls) == 6
-        and calls[-1][0] == set(ev.banks["train"][0]["sample_ids"])
-        and not calls[-1][1]
-    )
+    assert len(calls) == 5
     by_id = {r["sample_id"]: r for r in rows}
     for f, (training, held) in enumerate(calls[:5]):
         assert all(folds[s] == f for s in held)
@@ -242,23 +253,16 @@ def test_reader_fits_only_TRAIN_ownership_and_exact_resume(
         } & {
             i for s in training for t in by_id[s]["subjects"] for i in t["identity_ids"]
         }
-    read = fit.read_views
-
-    def owned(reader, evidence, samples):
-        if reader is outer:
-            assert [s["sample_id"] for s in samples] == ["VAL"]
-        else:
-            f = next(f for f, r in inner.items() if r is reader)
-            assert all(folds[s["sample_id"]] == f for s in samples)
-        return read(reader, evidence, samples)
-
-    monkeypatch.setattr(fit, "read_views", owned)
-    fit.assemble_views(cfg, ev, inner, outer, folds)
+    fit.assemble_views(cfg, ev, inner, folds)
     first = ev.condition_views.vectors.clone()
-    inner2, outer2, folds2, selection2 = fit.fit_readers(cfg, ev, tmp_path / "reader")
+    from rcr.whoweave.reader.views import read_views
+
+    val = [sample("VAL")]
+    expected = sum(read_views(r, ev, val) for r in inner.values()) / 5
+    torch.testing.assert_close(first[-1:], expected)
+    inner2, folds2, selection2 = fit.fit_readers(cfg, ev, tmp_path / "reader")
     assert folds2 == folds and selection2 == selection
-    monkeypatch.setattr(fit, "read_views", read)
-    fit.assemble_views(cfg, ev, inner2, outer2, folds2)
+    fit.assemble_views(cfg, ev, inner2, folds2)
     assert torch.equal(first, ev.condition_views.vectors)
     with pytest.raises(PermissionError):
         load_targets(cfg, ev, ["VAL"])
@@ -312,6 +316,31 @@ def test_strict_filter_reasons_and_no_reader_label_lookup_at_inference():
     group = copy.deepcopy(one)
     group["subjects"][0]["identity_ids"].append("3")
     assert strict_slots(group, ["1", "2"])[1] == "several_people"
+
+
+def test_member_targets_keep_the_single_person_loss_and_average_groups(reader_bundle):
+    cfg, ev, rows = reader_bundle
+    ev.head_valid[1] = False
+    members, counts = load_targets(cfg, ev)
+    cfg["role_reader"]["targets"] = "single"
+    single, old_counts = load_targets(cfg, ev)
+    assert counts == old_counts and len(members) == 10
+    views = F.normalize(torch.randn(10, 2, 768), dim=-1)
+    targets, old = (
+        torch.stack([e["target"] for e in rows]) for rows in (members, single)
+    )
+    # The original Eq. 4 target: normalized body plus valid head, one crop each.
+    direct = F.normalize(ev.body + ev.head * ev.head_valid[:, None], dim=-1)
+    assert torch.equal(old, direct.view(10, 2, 768))
+    assert torch.equal(targets, old)
+    assert torch.equal(role_loss(views, targets, 10), role_loss(views, old, 10))
+
+    group = {"subjects": [{"identity_ids": ["1", "3", "4"]}, {"identity_ids": ["2"]}]}
+    assert member_slots(group, ["1", "2", "3", None]) == ([[0, 2], [1]], "kept")
+    assert member_slots(group, ["1", "2", "3", "3"]) == ([[0], [1]], "kept")
+    assert member_slots(group, ["1", None, "3"])[1] == "no_matched_member"
+    expected = F.normalize((direct[0] + direct[2]) / 2, dim=-1)
+    torch.testing.assert_close(subject_target(ev, [0, 2]), expected)
 
 
 def test_registered_TRAIN_cohort_and_fold_balance():

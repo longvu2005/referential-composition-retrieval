@@ -453,7 +453,13 @@ def _same_pipeline(main, other, *, same_split):
     for key in ("membership_sha256", "coarse_checkpoint_sha256"):
         if main[key] != other[key]:
             raise ValueError(f"paired seed manifests disagree on {key}")
-    _compatible(main, other, same_split=same_split)
+    from rcr.whoweave.ablation.position_controls import POSITION_CONTROLS
+
+    methods = {main["ablation"], other["ablation"]}
+    allowed = (
+        ("position_reader",) if None in methods and methods & POSITION_CONTROLS else ()
+    )
+    _compatible(main, other, same_split=same_split, allowed_evidence=allowed)
 
 
 def aggregate_results(

@@ -148,27 +148,7 @@ def fit_readers(cfg, ev, output):
             "inner": inner,
         }
         bind_json(output / "selection.json", selection)
-        outer_signature = tensor_digest(
-            {
-                **base,
-                "selected_epochs": epoch,
-                "selection_sha256": sha256_file(output / "selection.json"),
-                "stage": "full-train",
-            }
-        )
-        outer, _ = stage(
-            cfg,
-            train_ev,
-            examples,
-            list(range(len(examples))),
-            [],
-            epoch,
-            seed,
-            output / "outer",
-            outer_signature,
-        )
-        train_ev.reader_resources = outer.resources
-        ev.reader_resources = outer.resources
+        ev.reader_resources = train_ev.reader_resources
         readers = {
             entry["fold"]: snapshot_reader(
                 cfg,
@@ -179,29 +159,22 @@ def fit_readers(cfg, ev, output):
             )
             for entry in inner
         }
-        outer = SubjectConditionReader(outer).eval()
-    return readers, outer, assignment, selection
+    return readers, assignment, selection
 
 
 @torch.no_grad()
-def assemble_views(cfg, ev, readers, outer, assignment):
+def assemble_views(cfg, ev, readers, assignment):
+    from rcr.whoweave.reader.views import CrossfitReader
+
+    reader = CrossfitReader(readers, assignment)
     samples, parts = [], []
-    for split, banks in ev.banks.items():
+    for banks in ev.banks.values():
         rows = public_samples(cfg, banks[0])
-        values = ev.condition_sentences.new_empty(len(rows), 2, 768)
-        for f, reader in readers.items() if split == "train" else [(None, outer)]:
-            positions = [
-                q
-                for q, row in enumerate(rows)
-                if split != "train" or assignment[row["sample_id"]] == f
-            ]
-            if positions:
-                values[positions] = read_views(reader, ev, [rows[q] for q in positions])
         samples.extend(rows)
-        parts.append(values)
+        parts.append(read_views(reader, ev, rows))
     if len({r["sample_id"] for r in samples}) != len(samples):
         raise ValueError("TRAIN/validation query IDs overlap")
-    ev.condition_views = ViewTable(outer, samples, torch.cat(parts))
+    ev.condition_views = ViewTable(reader, samples, torch.cat(parts))
 
 
 def train_role_reader(cfg):
@@ -220,7 +193,7 @@ def train_role_reader(cfg):
         return load_phase(cfg, "role-reader")
     ev = RerankerEvidence(cfg, ("train",), resolve_device(cfg), load_reader=False)
     output = path.parent.parent / "role-reader"
-    readers, outer, assignment, selection = fit_readers(cfg, ev, output)
+    readers, assignment, selection = fit_readers(cfg, ev, output)
     grounding_folds = json.loads(
         (Path(cfg["grounding"]["predictions_path"]).parent / "folds.json").read_text()
     )
@@ -230,7 +203,7 @@ def train_role_reader(cfg):
         (Path(cfg["data"]["final_dir"]) / "splits/val.txt").read_text().split()
     )
     ev.banks["val"] = [{"sample_ids": validation_ids, "split": "val"}]
-    assemble_views(cfg, ev, readers, outer, assignment)
+    assemble_views(cfg, ev, readers, assignment)
     n = len(ev.banks["train"][0]["sample_ids"])
     values = {
         "sample_ids": ev.banks["train"][0]["sample_ids"],
@@ -238,7 +211,12 @@ def train_role_reader(cfg):
         "validation_ids": validation_ids,
         "validation_views": ev.condition_views.vectors[n:].cpu(),
         "samples": ev.condition_views.samples,
-        "outer_state": {k: v.cpu() for k, v in outer.reader.state_dict().items()},
+        "fold_states": {
+            f: {k: v.cpu() for k, v in r.reader.state_dict().items()}
+            for f, r in readers.items()
+        },
+        "assignment": assignment,
+        "view_policy": POLICY["views"],
         "selection": selection,
         "fold_digest": selection["signature_inputs"]["fold_digest"],
     }

@@ -28,7 +28,7 @@ GOLDEN_ABLATIONS = (
     "without-bilinear-reader",
     "without-max-pooling",
     "without-image-features",
-    "without-position-logits",
+    "with-position-bias",
 )
 
 # Legacy state-key map, test only. Sequential indices and parameter order are fixed.
@@ -83,22 +83,23 @@ def _bytes(tensor):
     )
 
 
-def _assert_bijection(reference, actual, mapping):
+def _assert_bijection(reference, actual, mapping, *, extra=()):
     assert len(set(mapping.values())) == len(mapping)
     legacy = reference.state_dict()
     translated = [_map_key(k, mapping) for k in legacy]
     assert len(set(translated)) == len(legacy)
-    assert translated == list(actual.state_dict())  # registration order, too
+    assert set(actual.state_dict()) - set(translated) == set(extra)
+    assert translated == [k for k in actual.state_dict() if k not in extra]
     assert list(reference.named_parameters()) and list(actual.named_parameters())
     assert [_map_key(k, mapping) for k, _ in reference.named_parameters()] == [
-        k for k, _ in actual.named_parameters()
+        k for k, _ in actual.named_parameters() if k not in extra
     ]
     for old, new in zip(legacy, translated, strict=True):
         expected, found = legacy[old], actual.state_dict()[new]
         assert expected.dtype == found.dtype and expected.shape == found.shape
         assert _bytes(expected) == _bytes(found), new
     assert [p.requires_grad for p in reference.parameters()] == [
-        p.requires_grad for p in actual.parameters()
+        p.requires_grad for k, p in actual.named_parameters() if k not in extra
     ]
 
 
@@ -120,9 +121,10 @@ class _OriginalReranker(nn.Module):
         p = cfg["apsi"]
         if name != "without-apsi":
             torch.randn(p["basis_rank"], p["appearance_rank"])
-            scene.a_E = nn.Parameter(torch.zeros(33, 8))
-            scene.a_D = nn.Parameter(torch.randn(768, 8) / 8**0.5)
-            scene.a_e0 = nn.Parameter(torch.zeros(33))
+            if name == "with-position-bias":
+                scene.a_E = nn.Parameter(torch.zeros(33, 8))
+                scene.a_D = nn.Parameter(torch.randn(768, 8) / 8**0.5)
+                scene.a_e0 = nn.Parameter(torch.zeros(33))
             scene.a_gamma = nn.Parameter(torch.zeros(768))
             scene.a_gamma0 = nn.Parameter(
                 torch.tensor(math.log(math.expm1(p["initial_text_scale"])))
@@ -131,16 +133,10 @@ class _OriginalReranker(nn.Module):
             share = p["initial_crop_share"]
             scene.a_b0 = nn.Parameter(torch.tensor(math.log(share / (1 - share))))
             scene.a_kappa = nn.Parameter(torch.zeros(()))
-            with torch.no_grad():
-                ring = (torch.arange(32) // 8).float()
-                scene.a_e0[1:] = -float(p["initial_position_decay"]) * (ring + 1)
-            if name == "without-position-logits":
-                for parameter in (
-                    scene.a_E,
-                    scene.a_D,
-                    scene.a_e0,
-                ):
-                    parameter.requires_grad_(False)
+            if name == "with-position-bias":
+                with torch.no_grad():
+                    ring = (torch.arange(32) // 8).float()
+                    scene.a_e0[1:] = -(ring + 1)
         self.fusion = nn.Module()
         fusion_width = cfg["fusion_hidden_dim"]
         self.fusion.rho = nn.Sequential(
@@ -178,7 +174,8 @@ def _original_reranker(cfg, name):
     shared = dict(reference.named_parameters())
     with torch.no_grad():
         for key, parameter in model.named_parameters():
-            parameter.copy_(shared[key])
+            if key in shared:
+                parameter.copy_(shared[key])
     return model
 
 
@@ -217,9 +214,26 @@ def test_reranker_state_mapping_is_byte_exact_bijection(name, seed):
     reference = _original_reranker(cfg["rerank"]["model"], name)
     expected_rng = torch.get_rng_state()
     torch.manual_seed(seed)
-    actual = build_reranker(cfg)
+    from rcr.whoweave.rerank.model import Eq8Reranker
+
+    actual = (
+        Eq8Reranker(cfg["rerank"]["model"]) if name is None else build_reranker(cfg)
+    )
     assert _bytes(torch.get_rng_state()) == _bytes(expected_rng)
-    _assert_bijection(reference, actual, RERANK_PATHS)
+    extra = (
+        {
+            "log_temperature",
+            "absent_similarity",
+            "pair_output",
+            "pair_encoder.0.weight",
+            "pair_encoder.0.bias",
+            "pair_encoder.2.weight",
+            "pair_encoder.2.bias",
+        }
+        if name is not None
+        else set()
+    )
+    _assert_bijection(reference, actual, RERANK_PATHS, extra=extra)
 
 
 @pytest.mark.parametrize("seed", [0, 7, 21])
@@ -242,7 +256,7 @@ def test_ablation_identities_and_labels_have_one_order():
     registration = study()["retrieval"]
     for name, cls in ABLATION_REGISTRY.items():
         assert ABLATION_LABELS[name] == registration[name][2]
-        if name in ("shared-condition", "unanchored-roles", "without-cross-fitting"):
+        if name in ("shared-condition", "unanchored-roles"):
             assert cls is IdentityBoundReranker
             continue
         if name == "shared-independent-pooling":

@@ -9,7 +9,18 @@ from rcr.whoweave.rerank.model import CropConditionContext, FrozenCosinePairRead
 
 
 class ImageLevelFusion(SharedInitializationAblation):
+    role_fit_mode = "zero"
     reranker_evidence_class = CropRerankerEvidence
+
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        # The image-only replacement has no person or pair pathway.
+        del (
+            self.log_temperature,
+            self.absent_similarity,
+            self.pair_encoder,
+            self.pair_output,
+        )
 
     def make_person_encoder(self, cfg):
         return nn.Identity()
@@ -31,7 +42,7 @@ class ImageLevelFusion(SharedInitializationAblation):
         nn.init.zeros_(net.output_layer.bias)
         return net
 
-    def forward(self, ev, run, pick, stats, reassignment_seed=None):
+    def forward(self, ev, run, pick, stats, reassignment_seed=None, *, swap=False):
         if reassignment_seed is not None:
             raise ValueError("image-level fusion has no condition rows")
         identity = run["initial_z_id"][pick]

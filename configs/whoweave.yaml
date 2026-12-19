@@ -98,6 +98,15 @@ role_reader:
   lr: 0.001
   weight_decay: 0.0001
   rank: 32
+  targets: single  # single keeps only pairs with one person per Subject
+position_reader:
+  epochs: 40
+  batch_size: 64
+  lr: 0.003
+  weight_decay: 0.0001
+  dropout: 0.1
+role_term:
+  max_iter: 200
 rerank:
   model:  # APSI and direct scoring.
     person_evidence_dim: 8
@@ -108,7 +117,6 @@ rerank:
     apsi:
       grid_size: 8
       appearance_rank: 16
-      initial_position_decay: 1.0
       initial_text_scale: 0.5
       initial_crop_share: 0.9  # APSI design initialization, not a learned value.
   train:
@@ -126,6 +134,8 @@ rerank:
     condition_reader_lr: 3.0e-05
     weight_decay: 0.001
     normalization_batch_size: 64
+    swap_weight: 0.1  # lambda of the membership swap term on verified TRAIN pairs
+    swap_margin: 0.0
   evaluate:
     batch_size: 48
     diagnostics:

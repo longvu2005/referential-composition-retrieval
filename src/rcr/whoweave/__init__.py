@@ -1,7 +1,7 @@
 """WhoWeave retrieval with reference grounding and direct APSI reranking."""
 
-SCORER_ARCHITECTURE = "whoweave-subject-conditioned-direct"
-PUBLIC_TEXT_POLICY = "whoweave-shared-anonymized-v1"
+SCORER_ARCHITECTURE = "whoweave-fitted-position-mean-role-text-apsi"
+PUBLIC_TEXT_POLICY = "whoweave-shared-anonymized-v2"
 IMAGE_FEATURE_NAMES = ("z_caption", "log1p(n)")
 
 
@@ -21,17 +21,18 @@ def scorer_schema(cfg):
     baseline = cfg["ablation"] == "image-level-fusion"
     if baseline:
         person = 0
-    extra = int(baseline or cfg["ablation"] == "image-sentence-context")
+    extra = int(baseline)
     return {
         "architecture": SCORER_ARCHITECTURE,
         "condition": {
             **sentence_schema(cfg),
             "subject_views": "sentence-plus-half-role-difference",
             "reader": cfg["role_reader"],
+            "views": "TRAIN-own-fold;non-TRAIN-mean-five-folds;reencode-same",
         },
         "initialization": "paired-rho3-image-only-v1"
         if baseline
-        else "paired-phi-apsi-rho18-reader-v1",
+        else "paired-phi-text-apsi-rho18-reader-v2",
         **({"baseline_features": ["z_id", *IMAGE_FEATURE_NAMES]} if baseline else {}),
         "bank": bank_schema(),
         "normalization": {
@@ -41,7 +42,7 @@ def scorer_schema(cfg):
         },
         "z_person_dim": person,
         "rho_input_dim": person + len(IMAGE_FEATURE_NAMES) + extra,
-        "score": "rho([z_person; normalize_TRAIN(d)])"
+        "score": "rho([z_person; normalize_TRAIN(d)]) + pair@w + beta*mean_c(R_c)"
         if cfg["ablation"] is None
         else "rho(ablation_inputs)",
     }

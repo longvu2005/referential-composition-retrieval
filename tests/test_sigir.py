@@ -152,7 +152,9 @@ def test_queue_is_closed_and_ordered():
     steps = dict(pairs)
     assert len(steps) == len(pairs)
     assert list(steps)[-4:] == ["report-val", "lock", "test", "report-test"]
-    assert sum("train-reranker" in command for command in steps.values()) == 42
+    assert sum("train-reranker" in command for command in steps.values()) == 3 * (
+        len(official_methods()) - 1
+    )
     assert not any(
         set(command)
         & {
@@ -167,7 +169,13 @@ def test_queue_is_closed_and_ordered():
     expected = []
     for seed in (0, 7, 21):
         for method in official_methods()[1:]:
-            expected.extend([f"fit-{method}-{seed}", f"val-{method}-{seed}"])
+            expected.extend(
+                [
+                    f"fit-{method}-{seed}",
+                    f"role-term-{method}-{seed}",
+                    f"val-{method}-{seed}",
+                ]
+            )
         expected.extend(f"fit-{arm}-{seed}" for arm in ARMS)
         expected.extend([f"val-grounders-{seed}", f"interim-{seed}"])
     assert list(steps)[:-5] == expected

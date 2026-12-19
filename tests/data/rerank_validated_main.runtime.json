@@ -1,0 +1,13 @@
+{
+  "runtime": {
+    "os": "Darwin",
+    "platform": "macOS-13.7.8-x86_64-i386-64bit",
+    "arch": "x86_64",
+    "torch": "2.5.1",
+    "torch_build_sha256": "1ac08bdb67c53ff5ca4d1c36218ec54be1e7279a52a17e7700a9f41ab8991017",
+    "blas": "open",
+    "threads": 1
+  },
+  "golden_sha256": "2dfbb951a68f1175b65a0308c24bd83fa4fda82e4e6548ac93bfc882c67a1331",
+  "protocol": "synthetic-validated-main-position-swap-posthoc-role-1"
+}

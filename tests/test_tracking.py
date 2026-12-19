@@ -240,7 +240,9 @@ def test_auto_authentication_checks_presence_only(tmp_path, monkeypatch, capsys)
     assert stub.runs[-1].settings["mode"] == "online"
     assert capsys.readouterr().out == ""
     assert all(
-        "private-auth-sentinel" not in p.read_text() for p in tmp_path.rglob("*.json")
+        "private-auth-sentinel" not in p.read_text()
+        for p in tmp_path.rglob("*.json")
+        if not p.name.startswith("._")
     )
 
 

@@ -20,7 +20,6 @@ from rcr.common.official import campaign_inputs, official_methods, study
 from rcr.whoweave.ablation import build_reranker
 from rcr.whoweave.ablation.views import (
     RECONSTRUCTION_ATOL,
-    RoleViews,
     check_reconstruction,
     condition_table,
 )
@@ -39,7 +38,7 @@ from rcr.whoweave.diagnostics.relabel import (
 )
 from rcr.whoweave.features.public_text import condition_spans
 from rcr.whoweave.reader.pairs import swap_memberships
-from rcr.whoweave.reader.views import ViewTable
+from rcr.whoweave.reader.views import CrossfitReader
 from rcr.whoweave.rerank.evaluate import score_shortlist
 from tools import sigir_report
 from tools.sigir_report import accuracy_summary, endpoints, interaction, supported
@@ -62,8 +61,8 @@ def test_source_inventory_and_resume(tmp_path, monkeypatch):
     shutil.copyfile(
         root / "configs/main_source.json", tmp_path / "configs/main_source.json"
     )
-    assert len(inventory["files"]) == 122
-    digest = "31ab364d809fafb8fde1576d61bfc55caf6d922dd83d4b19d9081f6f3e071a5d"
+    assert len(inventory["files"]) == len(list(provenance._sources()))
+    digest = inventory["source_digest"]
     monkeypatch.setattr(provenance, "REPOSITORY", tmp_path)
 
     def current():
@@ -113,7 +112,7 @@ def setup_arm(name):
     return cfg, case
 
 
-@pytest.mark.parametrize("arm", NEW)
+@pytest.mark.parametrize("arm", [a for a in NEW if a != "without-cross-fitting"])
 def test_view_replacement_and_checkpoint_round_trip(arm, tmp_path, monkeypatch):
     from rcr.whoweave.ablation import views
 
@@ -128,44 +127,21 @@ def test_view_replacement_and_checkpoint_round_trip(arm, tmp_path, monkeypatch):
     def anchored(samples, cached):
         return torch.stack((2 * cached, 0 * cached), 1)
 
-    original.reader = anchored
-    original.vectors = anchored(None, s)
+    original.reader = CrossfitReader(dict.fromkeys(range(5), anchored), {"q0": 0})
+    original.vectors = sum(anchored(None, s) for _ in range(5)) / 5
     original.vectors[0] = s[0]
     expected = original.vectors.clone()
     if arm == "unanchored-roles":
-        outer = SimpleNamespace(
-            resources=None, load=lambda: SimpleNamespace(reader=role)
-        )
-        original.reader = outer
-        path = tmp_path / "role-reader/inner-3/epoch-7.pt"
-        path.parent.mkdir(parents=True)
-        path.write_bytes(b"held out")
-        entry = {
-            "fold": 3,
-            "signature": "fold-3",
-            "held_out_ids": ["q0"],
-            "epoch_sha256": {"7": provenance.sha256_file(path)},
-        }
-        record = {
-            "sample_ids": ["q0"],
-            "validation_ids": ["q1"],
-            "selection": {"selected_epochs": 7, "inner": [entry]},
-        }
-        monkeypatch.setattr(views, "load_phase", lambda *_: {"values": record})
-        monkeypatch.setattr(
-            views, "phase_path", lambda *_: tmp_path / "fitted/role-reader.pt"
-        )
+        from rcr.whoweave.reader import views as reader_views
 
-        def snapshot(cfg, ev, source, signature, epoch):
-            assert (source, signature, epoch) == (path, "fold-3", 7)
-            return SimpleNamespace(
-                reader=lambda rows, cached: cached[:, None].expand(-1, 2, -1)
-            )
-
-        monkeypatch.setattr(views, "snapshot_reader", snapshot)
-        expected[1] = role(None, s)[1]
-    elif arm == "without-cross-fitting":
-        expected[0] = anchored(None, s)[0]
+        raw = CrossfitReader(dict.fromkeys(range(5), role), {})
+        raw.readers[0] = lambda rows, cached: cached[:, None].expand(-1, 2, -1)
+        raw.assignment = {"q0": 0}
+        # Set VAL to the fold mean so reconstruction checks remain meaningful.
+        original.vectors[1] = (4 * anchored(None, s)[1] + s[1]) / 5
+        monkeypatch.setattr(views, "load_phase", lambda *_: {"values": {}})
+        monkeypatch.setattr(reader_views, "fitted_reader", lambda *_args, **_kw: raw)
+        expected = raw(original.samples, s)
     else:
         expected = s[:, None].expand(-1, 2, -1)
     ev.condition_views = condition_table(cfg, ev)
@@ -174,7 +150,7 @@ def test_view_replacement_and_checkpoint_round_trip(arm, tmp_path, monkeypatch):
     assert torch.equal(changed.vectors, -expected)
     # Identical model construction (B1 for B3), with exactly the expected views.
     reference = copy.copy(ev)
-    reference.condition_views = ViewTable(None, original.samples, expected)
+    reference.condition_views = original.replace(original.reader, expected)
     base = "independent-pooling" if arm == "shared-independent-pooling" else None
     _, reference_case = setup_arm(base)
 
@@ -217,7 +193,10 @@ def test_view_replacement_and_checkpoint_round_trip(arm, tmp_path, monkeypatch):
 
 def test_role_fallback_and_reconstruction_threshold():
     cached = torch.tensor([[0.0, -0.0, 1.0]])
-    reader = RoleViews(lambda rows, s: s[:, None].expand(-1, 2, -1), {})
+    reader = CrossfitReader(
+        dict.fromkeys(range(5), lambda rows, s: s[:, None].expand(-1, 2, -1)),
+        {"one": 0},
+    )
     roles = reader([{"sample_id": "one"}], cached)
     assert torch.equal(roles[:, 0].view(torch.int32), cached.view(torch.int32))
     check_reconstruction(cached, roles, roles + 0.5 * RECONSTRUCTION_ATOL)
@@ -237,7 +216,7 @@ def test_one_membership_intervention_and_structural_ties(name):
         ev.condition_views = condition_table(cfg, ev)
     other = copy.copy(ev)
     table = ev.condition_views
-    other.condition_views = ViewTable(None, table.samples, table.vectors.flip(1))
+    other.condition_views = table.replace(table.reader, table.vectors.flip(1))
     swapped = swap_memberships(run)
     for q in range(2):
         valid = run["reference_detection_rows"][q] >= 0
@@ -261,7 +240,7 @@ def test_one_membership_intervention_and_structural_ties(name):
         assert not torch.allclose(base[0], moved[0])
 
 
-@pytest.mark.parametrize("name", [None, "without-position-logits"])
+@pytest.mark.parametrize("name", [None, "with-position-bias"])
 def test_context_partition_and_gate_by_person(name):
     _, case = setup_arm(name)
     ev, run = case.ev, case.run_data
@@ -288,7 +267,7 @@ def test_context_partition_and_gate_by_person(name):
     )
     share, _ = scene._gate_pairs
     for v in (value, partition, share):
-        if name:
+        if name is None:
             assert torch.equal(v[0], v[1])
         else:
             assert (v[0] != v[1]).all()
@@ -323,7 +302,7 @@ def test_wrong_person_exchange_is_query_local(kind):
         )
 
 
-@pytest.mark.parametrize("name", ["without-apsi", "without-position-logits", None])
+@pytest.mark.parametrize("name", ["without-apsi", "with-position-bias", None])
 def test_context_exchange_ties_and_untouched_candidates(name):
     _, case = setup_arm(name)
 
@@ -336,7 +315,7 @@ def test_context_exchange_ties_and_untouched_candidates(name):
     ):
         moved = score()
     assert torch.equal(base[1], moved[1]) and base[0, 1] == moved[0, 1]
-    assert bool(base[0, 0] == moved[0, 0]) == bool(name)
+    assert bool(base[0, 0] == moved[0, 0]) == (name != "with-position-bias")
 
 
 def test_joint_relabel_and_agreements():
@@ -348,7 +327,7 @@ def test_joint_relabel_and_agreements():
     other = relabel(row)
     assert other["final_desc"] == "Identify Subject 2 as L and Subject 1 as R"
     assert other["final_change"] == "Subject 2 waves at Subject 1"
-    assert condition_spans(row)[0] != condition_spans(other)[0]
+    assert condition_spans(row)[0] == condition_spans(other)[0]
     assert relabel(other) == row
     run = {
         "candidate_image_indices": torch.tensor([[0, 1]]),
@@ -498,7 +477,10 @@ def test_joint_uses_official_test_captions(cached_workflow, monkeypatch, reuse):
     assert not calls
     assert torch.equal(original.get(texts).view(torch.int32), stored.view(torch.int32))
 
-    changed = dict(relabel(samples[0]), sample_id="changed")
+    assert joint.caption_prompt(relabel(samples[0])) == texts[0]
+    changed = dict(
+        samples[0], sample_id="changed", final_change="Subject 1 sees Subject 2"
+    )
     prompt = joint.caption_prompt(changed)
     _, mixed = joint.text_evidence(ev, [*samples, changed])
     assert calls == [prompt]
@@ -693,6 +675,8 @@ def test_grounding_arm_reuses_frozen_descriptions(tmp_path):
     prepare_grounding_arm(main, arm)
     prepare_grounding_arm(main, arm)
     for path in source.iterdir():
+        if path.name.startswith("._"):
+            continue
         assert (folder(arm, None) / path.name).samefile(path)
 
 

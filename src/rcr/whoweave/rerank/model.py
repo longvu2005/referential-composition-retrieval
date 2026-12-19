@@ -62,7 +62,7 @@ class FrozenCosinePairReader(nn.Module):
         """
         body_id, head_id = run["identity_vectors"]
         with torch.autocast(
-            "cuda", dtype=torch.float16, enabled=ev.device.startswith("cuda")
+            "cuda", dtype=torch.float16, enabled=str(ev.device).startswith("cuda")
         ):
             sim_b = body_id[rows] @ body_id[ref_rows].T
             sim_h = head_id[rows] @ head_id[ref_rows].T
@@ -98,7 +98,7 @@ class FrozenCosinePairReader(nn.Module):
         cos = []
         for crops in (ev.body, ev.head):
             with torch.autocast(
-                "cuda", dtype=torch.float16, enabled=ev.device.startswith("cuda")
+                "cuda", dtype=torch.float16, enabled=str(ev.device).startswith("cuda")
             ):
                 with torch.no_grad():
                     c = (crops[rows] @ view.T.to(crops.dtype)).float()
@@ -135,7 +135,7 @@ class IdentityBoundPairReader(FrozenCosinePairReader):
         cos = []
         for k, crops in enumerate((ev.body, ev.head)):
             with torch.autocast(
-                "cuda", dtype=torch.float16, enabled=ev.device.startswith("cuda")
+                "cuda", dtype=torch.float16, enabled=str(ev.device).startswith("cuda")
             ):
                 with torch.no_grad():
                     c = (crops[rows] @ view.T.to(crops.dtype)).float()
@@ -188,15 +188,12 @@ class CropConditionContext(nn.Module):
 
 
 class AdaptivePersonSceneInteraction(CropConditionContext):
-    """Text/relative-position APSI selection and convex crop/scene gate."""
+    """Text-only APSI selection and convex crop/scene gate."""
 
     def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg
         self._init_selection(cfg)
-        self.position_bucket_factors = nn.Parameter(torch.zeros(33, 8))
-        self.position_text_projection = nn.Parameter(torch.randn(768, 8) / 8**0.5)
-        self.position_bias = nn.Parameter(torch.zeros(33))
         self.text_scale_weight = nn.Parameter(torch.zeros(768))
         self.text_scale_bias = nn.Parameter(
             torch.tensor(math.log(math.expm1(cfg["initial_text_scale"])))
@@ -205,9 +202,6 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
         share = cfg["initial_crop_share"]
         self.crop_gate_bias = nn.Parameter(torch.tensor(math.log(share / (1 - share))))
         self.partition_gate_weight = nn.Parameter(torch.zeros(()))
-        with torch.no_grad():
-            ring = (torch.arange(32) // 8).float()
-            self.position_bias[1:] = -float(cfg["initial_position_decay"]) * (ring + 1)
 
     def _init_selection(self, cfg):
         # This reserved draw fixes the subsequent rho and crop-reader RNG stream.
@@ -229,17 +223,8 @@ class AdaptivePersonSceneInteraction(CropConditionContext):
         owner: Tensor,
         rows: Tensor,
     ) -> Callable[..., Tensor]:
-        """Construct the APSI token-position logit adjustment."""
-        beta = (
-            self.position_bias
-            + (views @ self.position_text_projection) @ self.position_bucket_factors.T
-        )
-
-        def add_position(logit, local, frow, own, part):
-            bk = ev.scene_tokens.position_buckets[frow].long()
-            return logit + beta[own].gather(2, bk[:, None].expand(-1, 2, -1))
-
-        return add_position
+        """Leave text selection logits unchanged (appendix arms may replace this)."""
+        return lambda logit, local, frow, own, part: logit
 
     def context(
         self,
@@ -438,7 +423,7 @@ class DirectFusion(nn.Module):
         )[..., 0]
 
 
-class IdentityBoundReranker(nn.Module):
+class Eq8Reranker(nn.Module):
     """The locked APSI architecture, composed through component factories."""
 
     def __init__(self, cfg):
@@ -531,102 +516,22 @@ class IdentityBoundReranker(nn.Module):
         reassignment_seed: int | None = None,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Return pair evidence, person segments, member mask and person owners."""
-        device = ev.device
-        evidence = copy.copy(ev)
-        evidence.subject_views = ev.condition_views.batch(run, pick)
-        ev = evidence
-        self.scene_interaction.mean_crop_share = None
-        self.scene_interaction._gate_pairs = None
-        self.scene_interaction.last_gate_contributions = None
-        B, m = len(pick), run["candidate_image_indices"].shape[1]
-        lo, hi = (
-            run["query_detection_offsets"][pick],
-            run["query_detection_offsets"][pick + 1],
+        width = (
+            3
+            if isinstance(self.person_encoder, nn.ModuleDict)
+            else self.person_encoder[0].in_features
         )
-        lengths = hi - lo
-        within = torch.arange(
-            int(lengths.sum()), device=device
-        ) - torch.repeat_interleave(torch.cumsum(lengths, 0) - lengths, lengths)
-        index = torch.repeat_interleave(lo, lengths) + within
-        rows = run["candidate_detection_rows"][index].long()
-        owner = torch.repeat_interleave(torch.arange(B, device=device), lengths)
-        local = owner * m + (run["candidate_segments"][index].long() - pick[owner] * m)
-        refs, subject = (
-            run["reference_detection_rows"][pick],
-            run["reference_subject_indices"][pick],
-        )
-        if ((refs < -1) | (refs >= len(ev.body))).any():
-            raise ValueError("corrupt reference detection row")
-        if ((rows < 0) | (rows >= len(ev.body))).any():
-            raise ValueError("corrupt candidate detection row")
-        if ((refs >= 0) & ((subject < 0) | (subject > 1))).any():
-            raise ValueError("corrupt reference Subject slot")
-        if refs.shape[1] == 0:
-            refs = refs.new_full((B, 1), -1)
-            subject = subject.new_full((B, 1), -1)
-        R = max(1, int((refs >= 0).sum(1).max())) if B else 1
-        order = (refs < 0).float().argsort(dim=1, stable=True)[:, :R]
-        refs, subject = refs.gather(1, order), subject.gather(1, order)
-        text = run["condition_sentence_rows"][pick]
-        validate_condition_sentence_rows(ev.condition_sentences, text)
-        member = (refs >= 0) & (text >= 0)[:, None]
-        # Queries without a sentence/member do not read another query's text,
-        # contribute candidate rows to APSI, or enter its diagnostics.
-        usable = member.any(1)[owner]
-        if not usable.all():
-            rows, local, owner, index = (
-                value[usable] for value in (rows, local, owner, index)
-            )
-        flat_b, flat_r = torch.nonzero(member, as_tuple=True)
-        if rows.numel() == 0 or flat_b.numel() == 0:
-            # Match empty people in mixed batches. Retain the image features
-            # in direct fusion and the feature width of the active reader.
-            width = (
-                3
-                if isinstance(self.person_encoder, nn.ModuleDict)
-                else self.person_encoder[0].in_features
-            )
-            x = next(self.person_encoder.parameters()).new_zeros(
-                (rows.numel(), member.shape[1], width),
-                device=device,
-            )
-            return x, local, member, owner
-        column = torch.zeros((B, R), dtype=torch.long, device=device)
-        column[flat_b, flat_r] = torch.arange(len(flat_b), device=device)
-        ref_rows = refs[flat_b, flat_r].long()
-        sub = subject[flat_b, flat_r]
-        view = self.condition_views(ev, text, flat_b, sub)
-        sim = self.pair_reader.identity(ev, run, rows, ref_rows)
-        cond_rows = self.pair_reader.condition_rows(rows, run, index, reassignment_seed)
-        cos = self.pair_reader.conditions(ev, cond_rows, view)
-        cos = self.scene_interaction(
-            cos,
-            self.pair_reader,
+        return person_features(
             ev,
             run,
             pick,
-            index,
-            local,
-            owner,
-            cond_rows,
-            text,
-            sub,
+            self.pair_reader,
+            self.scene_interaction,
+            self.condition_views,
+            width,
+            reassignment_seed,
+            empty_dtype=next(self.person_encoder.parameters()).dtype,
         )
-        gather = column[owner]
-        x = torch.stack([v.gather(1, gather) for v in (sim, *cos)], -1)  # (N, R, F)
-        valid = member[owner]
-        gate = getattr(self.scene_interaction, "_gate_pairs", None)
-        if gate is not None:
-            shares, covered = gate
-            contributing = valid & covered[:, None]
-            actual = shares.gather(1, gather)[contributing]
-            self.scene_interaction.last_gate_contributions = (
-                actual,
-                int(valid.sum()),
-                int(contributing.sum()),
-            )
-            self.scene_interaction._gate_pairs = None
-        return x * valid[..., None], local, member, owner
 
     def forward(
         self,
@@ -635,6 +540,8 @@ class IdentityBoundReranker(nn.Module):
         pick: Tensor,
         stats: dict,
         reassignment_seed: int | None = None,
+        *,
+        swap=False,
     ) -> Tensor:
         """Final score for every Top-K candidate (B, K)."""
         B, m = len(pick), run["candidate_image_indices"].shape[1]
@@ -647,3 +554,158 @@ class IdentityBoundReranker(nn.Module):
         """Shared phi and pooling; ablations replace only the specified reduction."""
         e = self.person_encoder(x) * member[owner][..., None]
         return self.person_pooling(e, local, member, B, m)
+
+
+def person_features(
+    ev,
+    run,
+    pick,
+    reader,
+    context,
+    condition_views,
+    width=3,
+    reassignment_seed=None,
+    *,
+    empty_dtype=None,
+):
+    """Shared packed layout for learned scoring and frozen role evidence."""
+    device = ev.device
+    evidence = copy.copy(ev)
+    evidence.subject_views = ev.condition_views.batch(run, pick)
+    ev = evidence
+    context.mean_crop_share = None
+    context._gate_pairs = None
+    context.last_gate_contributions = None
+    B, m = len(pick), run["candidate_image_indices"].shape[1]
+    lo, hi = (
+        run["query_detection_offsets"][pick],
+        run["query_detection_offsets"][pick + 1],
+    )
+    lengths = hi - lo
+    within = torch.arange(int(lengths.sum()), device=device) - torch.repeat_interleave(
+        torch.cumsum(lengths, 0) - lengths, lengths
+    )
+    index = torch.repeat_interleave(lo, lengths) + within
+    rows = run["candidate_detection_rows"][index].long()
+    owner = torch.repeat_interleave(torch.arange(B, device=device), lengths)
+    local = owner * m + (run["candidate_segments"][index].long() - pick[owner] * m)
+    refs, subject = (
+        run["reference_detection_rows"][pick],
+        run["reference_subject_indices"][pick],
+    )
+    if ((refs < -1) | (refs >= len(ev.body))).any():
+        raise ValueError("corrupt reference detection row")
+    if ((rows < 0) | (rows >= len(ev.body))).any():
+        raise ValueError("corrupt candidate detection row")
+    if ((refs >= 0) & ((subject < 0) | (subject > 1))).any():
+        raise ValueError("corrupt reference Subject slot")
+    if refs.shape[1] == 0:
+        refs = refs.new_full((B, 1), -1)
+        subject = subject.new_full((B, 1), -1)
+    R = max(1, int((refs >= 0).sum(1).max())) if B else 1
+    order = (refs < 0).float().argsort(dim=1, stable=True)[:, :R]
+    refs, subject = refs.gather(1, order), subject.gather(1, order)
+    text = run["condition_sentence_rows"][pick]
+    validate_condition_sentence_rows(ev.condition_sentences, text)
+    member = (refs >= 0) & (text >= 0)[:, None]
+    # Queries without a sentence/member do not read another query's text,
+    # contribute candidate rows to APSI, or enter its diagnostics.
+    usable = member.any(1)[owner]
+    if not usable.all():
+        rows, local, owner, index = (
+            value[usable] for value in (rows, local, owner, index)
+        )
+    flat_b, flat_r = torch.nonzero(member, as_tuple=True)
+    if rows.numel() == 0 or flat_b.numel() == 0:
+        # Match empty people in mixed batches. Retain the image features
+        # in direct fusion and the feature width of the active reader.
+        x = ev.body.new_zeros((rows.numel(), member.shape[1], width), dtype=empty_dtype)
+        return x, local, member, owner
+    column = torch.zeros((B, R), dtype=torch.long, device=device)
+    column[flat_b, flat_r] = torch.arange(len(flat_b), device=device)
+    ref_rows = refs[flat_b, flat_r].long()
+    sub = subject[flat_b, flat_r]
+    view = condition_views(ev, text, flat_b, sub)
+    sim = reader.identity(ev, run, rows, ref_rows)
+    cond_rows = reader.condition_rows(rows, run, index, reassignment_seed)
+    cos = reader.conditions(ev, cond_rows, view)
+    cos = context(
+        cos,
+        reader,
+        ev,
+        run,
+        pick,
+        index,
+        local,
+        owner,
+        cond_rows,
+        text,
+        sub,
+    )
+    gather = column[owner]
+    x = torch.stack([v.gather(1, gather) for v in (sim, *cos)], -1)  # (N, R, F)
+    valid = member[owner]
+    gate = getattr(context, "_gate_pairs", None)
+    if gate is not None:
+        shares, covered = gate
+        contributing = valid & covered[:, None]
+        actual = shares.gather(1, gather)[contributing]
+        context.last_gate_contributions = (
+            actual,
+            int(valid.sum()),
+            int(contributing.sum()),
+        )
+        context._gate_pairs = None
+    return x * valid[..., None], local, member, owner
+
+
+class IdentityBoundReranker(Eq8Reranker):
+    """Eq. (8), text-only APSI, and a frozen-position pair branch."""
+
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        from rcr.whoweave.rerank.position import PositionReader
+
+        self.log_temperature = nn.Parameter(torch.tensor(math.log(0.14)))
+        self.absent_similarity = nn.Parameter(torch.tensor(0.0))
+        with torch.random.fork_rng(devices=[]):
+            # Preserve the validated pair-encoder initialization draw order.
+            PositionReader()
+            self.pair_encoder = nn.Sequential(
+                nn.Linear(3, cfg["person_hidden_dim"]),
+                nn.GELU(),
+                nn.Linear(cfg["person_hidden_dim"], cfg["person_evidence_dim"]),
+                nn.GELU(),
+            )
+        self.pair_output = nn.Parameter(torch.zeros(cfg["person_evidence_dim"]))
+
+    def absent_logit(self, stats):
+        mean, std = (s[0] for s in stats["pair_features"])
+        return (mean + std * self.absent_similarity) / self.log_temperature.exp()
+
+    def pair_evidence(self, ev, run, pick, stats, x, local, member, owner):
+        from rcr.whoweave.rerank.position import pair_evidence
+
+        return pair_evidence(self, ev, run, pick, stats, x, local, member, owner)
+
+    @staticmethod
+    def role_components(ev, run, pick, sigma, reassignment_seed=None):
+        from rcr.whoweave.rerank.role_term import role_components
+
+        return role_components(ev, run, pick, sigma, reassignment_seed)
+
+    def forward(self, ev, run, pick, stats, reassignment_seed=None, *, swap=False):
+        B, m = len(pick), run["candidate_image_indices"].shape[1]
+        x, local, member, owner = self.features(ev, run, pick, reassignment_seed)
+        z = self.pool_person_features(
+            (x - stats["pair_features"][0]) / stats["pair_features"][1],
+            local,
+            member,
+            owner,
+            B,
+            m,
+            run,
+            pick,
+        )
+        pair = self.pair_evidence(ev, run, pick, stats, x, local, member, owner)
+        return self.fusion(z, ev, run, pick, stats) + pair @ self.pair_output

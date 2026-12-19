@@ -23,6 +23,7 @@ from rcr.whoweave.features.image_features import (
     SCENE_HW,
     SCENE_LAYOUT,
 )
+from rcr.whoweave.reader.model import POLICY
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +46,11 @@ def _stub_wandb(monkeypatch, tmp_path):
             init=init,
             Table=lambda **values: values,
         ),
+    )
+    from reader_helpers import tiny_loader
+
+    monkeypatch.setattr(
+        "rcr.whoweave.reader.model.load_condition_text_encoder", tiny_loader
     )
     from rcr.common.tracking import Tracker
     from rcr.whoweave.rerank import evaluate, results
@@ -531,10 +537,6 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
             torch.save({"epoch": budget, "signature": str(f), "history": history}, file)
             files.append(file)
             inner.append({"fold": f, "signature": str(f), "held_out_pairs": 1})
-        file = root / "outer/last.pt"
-        file.parent.mkdir(parents=True, exist_ok=True)
-        torch.save({"epoch": 1}, file)
-        files.append(file)
         validation = torch.load(
             bank.with_name(bank.name.replace("-train.pt", "-val.pt")), weights_only=True
         )
@@ -561,7 +563,9 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
                 "validation_ids": validation["sample_ids"],
                 "validation_views": val_shared[:, None].expand(-1, 2, -1).clone(),
                 "samples": public,
-                "outer_state": state,
+                "fold_states": dict.fromkeys(range(5), state),
+                "assignment": {sid: i % 5 for i, sid in enumerate(raw["sample_ids"])},
+                "view_policy": POLICY["views"],
                 "fold_digest": "synthetic",
                 "selection": {
                     "inner": inner,
@@ -572,6 +576,52 @@ def synthetic_fitted_phases(cfg, *, basis=None, inputs=()):
             files,
             details={"origin": "synthetic equal-slot component fixture"},
         )
+
+        from rcr.whoweave.rerank.position import PositionReader
+
+        with torch.random.fork_rng(devices=[]):
+            position_state = PositionReader().state_dict()
+        publish_phase(
+            cfg,
+            "position-reader",
+            {
+                "sample_ids": raw["sample_ids"] + validation["sample_ids"],
+                "vectors": torch.zeros(
+                    len(raw["sample_ids"]) + len(validation["sample_ids"]), 2, 5
+                ),
+                "state": position_state,
+                "fold_digest": "synthetic",
+                "selected_epochs": 1,
+                "histories": [
+                    [
+                        {"epoch": e, "inner": {"loss": 0.5}}
+                        for e in range(1, cfg["position_reader"]["epochs"] + 1)
+                    ]
+                ]
+                * 5,
+                "held_out_pairs": [1] * 5,
+                "held_out_loss_by_epoch": [0.5] * cfg["position_reader"]["epochs"],
+            },
+            [phase_path(cfg, "role-reader")],
+        )
+
+
+def synthetic_role_term(cfg, *, lock=True):
+    """Explicit zero calibration for fixtures without verified role supervision."""
+    from rcr.whoweave.evidence.fitted import phase_path, publish_phase
+
+    path = phase_path(cfg, "role-term")
+    if path.exists():
+        path.unlink()
+        path.with_suffix(".json").unlink()
+    artifact = publish_phase(
+        cfg, "role-term", {"beta": torch.zeros(1), "sigma": torch.ones(2)}, []
+    )
+    from rcr.common.protocol import pipeline_lock
+
+    if lock:
+        pipeline_lock(cfg, write=True)
+    return artifact
 
 
 def protected_tree_snapshot(roots):

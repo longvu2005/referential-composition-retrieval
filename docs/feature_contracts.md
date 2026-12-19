@@ -50,10 +50,10 @@ for the current entry points.
 The canonical configuration schema is `whoweave-config-5`; frozen evidence uses
 `whoweave-frozen-evidence-4`, reference predictions use
 `whoweave-reference-memberships-2`, the reranker uses
-`whoweave-direct-reranker-8`, and evaluation uses `whoweave-evaluation-5` (evaluator protocol `rcr-id-full-v2`).
+`whoweave-direct-reranker-9`, and evaluation uses `whoweave-evaluation-5` (evaluator protocol `rcr-id-full-v2`).
 Readers reject other run formats with “rebuild with the current code”.
 The caption cache and coarse checkpoint bind `CAPTION_TEXT_POLICY` including
-`text_policy=whoweave-shared-anonymized-v1`. The VAL selection stores
+`text_policy=whoweave-shared-anonymized-v2`. The VAL selection stores
 `selected_text_policy`. The same version is required by the bank, sentence
 tensor/index, TRAIN basis, scene projection, normalization and reranker.
 `T_sel` continues to use the native encoder policy independently.
@@ -61,3 +61,24 @@ tensor/index, TRAIN basis, scene projection, normalization and reranker.
 Frozen detection, crop, image feature and supervision cache formats
 and identity strings are unchanged. In those caches the encoder record retains
 `scene_size`; `image_encoder.input_size` is compared against that exact record.
+
+
+The reranker now adds a frozen-position pair branch to Eq. (8), then the fitted
+`beta * mean_c R_c` adjustment. Fitted format `whoweave-fitted-phase-2` records:
+
+| Artifact | Contract |
+| --- | --- |
+| `fitted/role-reader.pt` | Five selected fold states and assignment/digest; OOF TRAIN and arithmetic fold-mean non-TRAIN role views (F1), including changed-text routing |
+| `fitted/position-reader.pt` | OOF TRAIN [Q,2,5] vectors, selected full-TRAIN inference state, five fold states and complete histories; strict TRAIN geometry supervision digest |
+| `rerank/<arm>/normalization.pt` | Arm-specific TRAIN moments, probe RNG and consumed evidence fingerprint |
+| `rerank/<arm>/role-term.pt` | Finite beta `[1]` and sigma `[2]`, TRAIN pair coverage, frozen-margin digest and selected checkpoint/input SHAs |
+| `ablation-fitted/role-reader-refit.pt` | Optional shared full-TRAIN role refit used only by F1/A4 controls, with selected epoch, state and history |
+| `rerank/<position-control>/position-reader.pt` | Optional local unary or sentence-free position fit; same five-fold selection contract |
+
+Every phase verifies its SHA sidecar and recursively consumed inputs. The refit
+and local position artifact enter normalization/calibration provenance, evidence
+fingerprints and pipeline locks. Joint-beta checkpoints additionally carry the
+two learned coefficients and frozen TRAIN scales; role publication must match
+them exactly. Zero-beta controls publish zeros. TEST uses fitted states only.
+Historical torch 2.5.1 scorer fixtures remain archived; `tests/golden_runtime.py`
+contains the separate validated-main generator, which refuses other torch versions.

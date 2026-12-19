@@ -133,9 +133,12 @@ class SceneTokenCache:
 class RerankerEvidence:
     """Frozen inputs and packed Top-K evidence per coarse seed and split."""
 
-    def __init__(self, cfg: dict, splits, device: str, *, load_reader=True):
+    def __init__(
+        self, cfg: dict, splits, device: str, *, load_reader=True, load_position=True
+    ):
         from rcr.whoweave.evidence.fitted import verify_evidence_phases
 
+        device = str(device)
         splits = validate_splits(cfg, splits)
         phases = verify_evidence_phases(cfg)
         self.scene_logit_scale = phases["pretrained"]["values"]["scene_logit_scale"]
@@ -167,6 +170,10 @@ class RerankerEvidence:
             valid[:, None], raw_head, body
         )  # no visible head: the body stands in
         self.body, self.head = body.to(dtype).to(device), head.to(dtype).to(device)
+        box = common["boxes"].float().to(device)
+        self.people = torch.cat(
+            ((box[:, :2] + box[:, 2:]) / 2, (box[:, 2:] - box[:, :2]).clamp_min(1)), 1
+        )
         self.head_valid = valid.to(device)
         self.offsets = common["offsets"].long().to(device)
         self.image_ids = list(common["image_ids"])
@@ -184,7 +191,6 @@ class RerankerEvidence:
         self.condition_sentences = F.normalize(vectors.float(), dim=-1).to(device)
         self.condition_sentence_index = index["sample_to_encoding_row"]
         self.load_context(cfg, det_image)
-
         self.banks: dict[str, list[dict]] = {split: [] for split in splits}
         for seed in active_seeds(cfg):
             checkpoint_path = str(cfg["evidence"]["coarse_checkpoint_template"]).format(
@@ -216,6 +222,10 @@ class RerankerEvidence:
             from rcr.whoweave.reader.views import attach_views
 
             attach_views(cfg, self)
+            if load_position:
+                from rcr.whoweave.rerank.position import attach_position
+
+                attach_position(cfg, self)
 
     def load_context(self, cfg: dict, det_image: Tensor) -> None:
         """Load APSI patches and geometry; alternative contexts replace this hook."""
@@ -430,6 +440,8 @@ def public_evidence(ev):
         "dtype",
         "image_ids",
         "condition_views",
+        "position_state",
+        "people",
     )
     return SimpleNamespace(
         **{key: getattr(ev, key) for key in fields if hasattr(ev, key)}

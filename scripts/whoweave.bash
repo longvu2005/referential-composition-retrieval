@@ -64,7 +64,9 @@ case "$stage" in
         run fit-evidence --seed "$selected" ablation=null
         run build-evidence --seed "$selected" ablation=null 'evidence.splits=[train,val]' evidence.allow_test=false rerank.evaluate.allow_test=false
         run train-role-reader --seed "$selected" ablation=null
+        run train-position-reader --seed "$selected" ablation=null
         run train-reranker --seed "$selected" ablation=null
+        run train-role-term --seed "$selected" ablation=null
         run evaluate-reranker --seed "$selected" --split val ablation=null
         run lock-seed --seed "$selected" ablation=null
         if [[ "${ALLOW_TEST:-0}" != 1 ]]; then
@@ -90,7 +92,9 @@ case "$stage" in
             run fit-evidence --seed "$seed"
             run build-evidence --seed "$seed" 'evidence.splits=[train,val]' evidence.allow_test=false rerank.evaluate.allow_test=false
             run train-role-reader --seed "$seed" ablation=null
+            run train-position-reader --seed "$seed" ablation=null
             run train-reranker --seed "$seed" ablation=null
+            run train-role-term --seed "$seed" ablation=null
         done
         ;;
     val)
@@ -129,6 +133,7 @@ case "$stage" in
         for name in "${names[@]}"; do
             for seed in "${seeds[@]}"; do
                 run train-reranker --seed "$seed" "ablation=$name"
+                run train-role-term --seed "$seed" "ablation=$name"
             done
             run evaluate-reranker --split val "ablation=$name" pipeline.seed=null
         done

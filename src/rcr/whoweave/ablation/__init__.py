@@ -9,13 +9,25 @@ from rcr.common.official import study
 from rcr.whoweave.ablation.global_crop_share import GlobalCropShare
 from rcr.whoweave.ablation.image_level_fusion import ImageLevelFusion
 from rcr.whoweave.ablation.independent_pooling import IndependentPooling
+from rcr.whoweave.ablation.joint_role_coefficient import JointRoleCoefficient
+from rcr.whoweave.ablation.non_antisymmetric_role_term import NonAntisymmetricRoleTerm
+from rcr.whoweave.ablation.refit_views import RefitViews
+from rcr.whoweave.ablation.sentence_free_position import SentenceFreePosition
 from rcr.whoweave.ablation.subject_balanced_pooling import SubjectBalancedPooling
+from rcr.whoweave.ablation.swap_gradient_role_coefficient import (
+    SwapGradientRoleCoefficient,
+)
+from rcr.whoweave.ablation.unary_position import UnaryPosition
 from rcr.whoweave.ablation.unbound_pooling import UnboundPooling
+from rcr.whoweave.ablation.with_position_bias import WithPositionBias
 from rcr.whoweave.ablation.without_apsi import WithoutApsi
 from rcr.whoweave.ablation.without_bilinear_reader import WithoutBilinearReader
+from rcr.whoweave.ablation.without_cross_fitting import WithoutCrossFitting
 from rcr.whoweave.ablation.without_image_features import WithoutImageFeatures
 from rcr.whoweave.ablation.without_max_pooling import WithoutMaxPooling
-from rcr.whoweave.ablation.without_position_logits import WithoutPositionLogits
+from rcr.whoweave.ablation.without_position_reader import WithoutPositionReader
+from rcr.whoweave.ablation.without_role_term import WithoutRoleTerm
+from rcr.whoweave.ablation.without_swap_loss import WithoutSwapLoss
 from rcr.whoweave.rerank.evidence import RerankerEvidence
 from rcr.whoweave.rerank.model import IdentityBoundReranker
 
@@ -26,14 +38,23 @@ ABLATION_REGISTRY = {
     "unbound-pooling": UnboundPooling,
     "shared-independent-pooling": IndependentPooling,
     "without-apsi": WithoutApsi,
-    "without-position-logits": WithoutPositionLogits,
+    "with-position-bias": WithPositionBias,
     "without-bilinear-reader": WithoutBilinearReader,
     "image-level-fusion": ImageLevelFusion,
-    "without-cross-fitting": IdentityBoundReranker,
+    "without-cross-fitting": WithoutCrossFitting,
     "without-max-pooling": WithoutMaxPooling,
     "subject-balanced-pooling": SubjectBalancedPooling,
     "global-crop-share": GlobalCropShare,
     "without-image-features": WithoutImageFeatures,
+    "without-role-term": WithoutRoleTerm,
+    "joint-role-coefficient": JointRoleCoefficient,
+    "swap-gradient-role-coefficient": SwapGradientRoleCoefficient,
+    "non-antisymmetric-role-term": NonAntisymmetricRoleTerm,
+    "without-swap-loss": WithoutSwapLoss,
+    "without-position-reader": WithoutPositionReader,
+    "unary-position": UnaryPosition,
+    "sentence-free-position": SentenceFreePosition,
+    "refit-views": RefitViews,
 }
 TRAINED_METHODS = ABLATION_REGISTRY
 ABLATION_LABELS = {
@@ -54,7 +75,6 @@ def reranker_class(cfg: dict) -> type[Module]:
         "grid_size",
         "basis_rank",
         "appearance_rank",
-        "initial_position_decay",
         "initial_text_scale",
         "initial_crop_share",
     }
@@ -85,7 +105,6 @@ def reranker_evidence_class(cfg: dict) -> type[RerankerEvidence]:
         "shared-condition",
         "shared-independent-pooling",
         "unanchored-roles",
-        "without-cross-fitting",
     }:
         from rcr.whoweave.ablation.views import ConditionEvidence
 
@@ -114,3 +133,15 @@ def normalization_probe(cfg: dict) -> Module:
     with torch.random.fork_rng(devices=[]):
         torch.set_rng_state(state)
         return reranker_class(cfg).normalization_probe(model_cfg)
+
+
+def prepare_ablation(cfg):
+    """Fit only the local replacement required by this registered arm."""
+    if cfg["ablation"] in ("refit-views", "without-cross-fitting"):
+        from rcr.whoweave.ablation.refit_views import train_refit
+
+        train_refit(cfg)
+    if cfg["ablation"] in ("unary-position", "sentence-free-position"):
+        from rcr.whoweave.rerank.fit_position import train_position_reader
+
+        train_position_reader(cfg)

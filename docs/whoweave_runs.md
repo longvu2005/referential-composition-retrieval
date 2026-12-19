@@ -10,7 +10,7 @@ bash scripts/whoweave.bash seeds-report
 ```
 
 `seed` runs one complete main-only chain: frozen feature verification/build,
-grounding, coarse, fitted evidence, TRAIN/VAL evidence, Subject reader, reranker,
+grounding, coarse, fitted evidence, TRAIN/VAL evidence, Subject reader, position reader, reranker, role-term calibration,
 VAL, main-only seed lock, then TEST. It never fits ablations. Before the first
 seed, `register-seed` pins the campaign source, scientific config and runtime.
 Every seed/resume must match it. All seeds use the configured `[0,7,21]` list;
@@ -46,10 +46,10 @@ the pinned revisions. Check environment compatibility before running.
     grounding/{reference-grounder.pt,reference-memberships.pt,selection.json,folds.json}
     coarse/{last.pt,best.pt,epoch-*.pt,selected.yaml,selection.json}
     evidence/{candidate-banks,condition-sentences.pt,scene-tokens.pt,...}
-    role-reader/{inner-0,...,inner-4,outer}/
+    role-reader/{inner-0,...,inner-4}/
     role-reader/selection.json
-    fitted/{grounding,identity,pretrained,scene-basis,role-reader}.{pt,json}
-    rerank/main/{normalization.pt,normalization.json,last.pt,seed-<s>.pt,selection.json,...}
+    fitted/{grounding,identity,pretrained,scene-basis,role-reader,position-reader}.{pt,json}
+    rerank/main/{normalization.pt,normalization.json,role-term.pt,role-term.json,last.pt,seed-<s>.pt,selection.json,...}
     pipeline-lock.json
 ```
 
@@ -64,10 +64,11 @@ its fold models predict at that selected epoch. Coarse completes 10 sampling
 epochs and selects 3/7/10 by VAL CandidateRecall@K. The reader completes 30 epochs
 per fold and saves each epoch's small weights and held-out TRAIN role loss.
 One common E minimizes pair-weighted mean held-out loss, earliest tie. Those
-exact epoch-E weights supply TRAIN views; a full-TRAIN reader fits E epochs for
-VAL/TEST. No VAL label enters E or the views. Reranker moments use TRAIN views;
+exact epoch-E weights supply OOF TRAIN views; VAL/TEST use the arithmetic mean
+of the five selected role readers (F1). The position reader separately fits five
+40-epoch TRAIN folds and an E-epoch full-TRAIN inference state. No VAL label enters E or the views. Reranker moments use TRAIN views;
 its 20 epochs select 5/10/15/20 by unrounded mean(Full, Macro), earliest tie.
-All stages are resumable; there is no early stopping, scheduler or warmup.
+Completed position fits are reused; unpublished interrupted position fits restart. Other stages resume epoch snapshots; there is no early stopping, scheduler or warmup.
 
 A direct single-seed sequence uses:
 
@@ -80,7 +81,9 @@ run_stage train-coarse --resume
 run_stage fit-evidence
 run_stage build-evidence --set 'evidence.splits=[train,val]'
 run_stage train-role-reader
+run_stage train-position-reader
 run_stage train-reranker --set ablation=null
+run_stage train-role-term --set ablation=null
 run_stage evaluate-reranker --split val --set ablation=null
 ```
 
@@ -117,3 +120,37 @@ python tools/probes.py --config configs/whoweave.yaml --kind condition-swaps --s
 Use `--split train` for TRAIN pairs. These probes never fit a model or open TEST.
 See [the method](whoweave_method.md), [protocol](benchmark_protocol.md),
 [TEST boundary](whoweave_test_boundary.md) and [results](whoweave_results.md) for their contracts.
+
+
+Examples for the new registered controls (same completed main prerequisites):
+
+```bash
+bash scripts/whoweave.bash ablation without-role-term
+bash scripts/whoweave.bash ablation swap-gradient-role-coefficient
+bash scripts/whoweave.bash ablation with-position-bias
+bash scripts/whoweave.bash ablation unary-position
+bash scripts/whoweave.bash ablation refit-views
+bash scripts/whoweave.bash ablation without-cross-fitting
+bash scripts/whoweave.bash ablation all
+```
+
+`train-reranker --set ablation=<arm>` prepares a required local fitted replacement
+before moments and training. Refit arms share one full-TRAIN role fit per seed;
+position controls fit local five-fold artifacts. A direct
+`run_stage train-position-reader --set ablation=sentence-free-position` may
+prepare that local phase explicitly. Run `train-role-term` after each arm's
+reranker, including zero/joint-beta arms (publication only for those coefficients).
+No new TEST authorization path is introduced. The current published main results
+predate this architecture and must be regenerated under the new source inventory.
+
+The additional main fixture was generated with the local torch 2.5.1 base
+environment, retaining the historical archive. To generate it in a fresh checkout
+without an existing validated-main fixture, use the existing golden tooling:
+
+```bash
+PYTHONPATH=src:tests:. python -c 'from golden_runtime import generate_validated_main; generate_validated_main()'
+```
+
+It writes `tests/data/rerank_validated_main.{pt,runtime.json}` and refuses another
+torch version. CPU regression tests check the fixture; exact-runtime replay is byte-identical,
+with portable frozen-input checks under other runtimes.

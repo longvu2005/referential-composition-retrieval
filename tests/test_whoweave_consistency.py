@@ -114,6 +114,7 @@ class RerankingTest(unittest.TestCase):
             patches = cfg["apsi"]["grid_size"] ** 2
             self.ev = SimpleNamespace(
                 device="cpu",
+                image_ids=["a", "b"],
                 body=unit_vectors(10, 768),
                 head=unit_vectors(10, 768),
                 head_valid=torch.ones(10, dtype=torch.bool),
@@ -152,6 +153,17 @@ class RerankingTest(unittest.TestCase):
                 [{"sample_id": s} for s in self.run_data["sample_ids"]],
                 self.ev.condition_sentences[:, None].expand(-1, 2, -1).clone(),
             )
+
+            self.run_data["public_subject_counts"] = torch.tensor([2, 2])
+            self.ev.scene_tokens.people = torch.ones(10, 4)
+            self.ev.people = self.ev.scene_tokens.people
+            from rcr.whoweave.rerank.position import PositionReader
+
+            self.ev.position_state = PositionReader().state_dict()
+            self.ev.condition_views.role_tokens = {
+                "row": torch.full((2,), -1),
+                "reverse": torch.zeros(0, dtype=torch.bool),
+            }
 
     @torch.no_grad()
     def scores(self, indices):
@@ -403,7 +415,6 @@ def test_shared_sentence_detection_rows_and_corrected_scene_values(reranker_case
     ev, run, model = case.ev, case.run_data, case.model
     pair, gate, scene = model.pair_reader, model.scene_interaction, ev.scene_tokens
     pair.crop_projections.normal_(0, 0.02)
-    gate.position_bucket_factors.normal_(0, 0.1)
     gate.crop_gate_weight.normal_(0, 0.1)
     gate.partition_gate_weight.fill_(-0.4)
     ev.head_valid[3] = False
@@ -414,10 +425,6 @@ def test_shared_sentence_detection_rows_and_corrected_scene_values(reranker_case
     assert member.all() and local.tolist() == [0, 0, 1, 1]
     v = ev.condition_sentences[0]
     vt = v @ scene.basis
-    beta = (
-        gate.position_bias
-        + (v @ gate.position_text_projection) @ gate.position_bucket_factors.T
-    )
     gamma = F.softplus(v @ gate.text_scale_weight + gate.text_scale_bias)
     body, head = [
         v + projection @ (pair.text_projection.T @ v)
@@ -431,10 +438,7 @@ def test_shared_sentence_detection_rows_and_corrected_scene_values(reranker_case
         mixed = ev.body[row] @ body
         if i < 2:
             patches = scene.coordinates[0]
-            logits = (
-                ev.scene_logit_scale * gamma * (patches @ vt)
-                + beta[scene.position_buckets[row].long()]
-            )
+            logits = ev.scene_logit_scale * gamma * (patches @ vt)
             context = logits.softmax(0) @ (patches @ (scene.basis.T @ body))
             evidence = logits.logsumexp(0) - torch.tensor(float(len(logits))).log()
             share = torch.sigmoid(
@@ -474,6 +478,7 @@ def test_sentence_slot_layout_and_initialization_draws():
         after = torch.get_rng_state()
         torch.set_rng_state(state)
         torch.randn(cfg["basis_rank"], cfg["appearance_rank"])
-        expected = torch.randn(768, 8) / 8**0.5
-        assert torch.equal(module.position_text_projection, expected)
+        assert not any(
+            name.startswith("position_") for name, _ in module.named_parameters()
+        )
         assert torch.equal(torch.get_rng_state(), after)

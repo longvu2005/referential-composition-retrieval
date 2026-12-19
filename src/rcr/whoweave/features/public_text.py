@@ -15,13 +15,14 @@ def condition_body(text: str) -> str:
 
 
 def condition_spans(sample: dict) -> tuple[str, list[tuple[int, int, int]]]:
-    """Anonymize public mentions and retain character spans in Subject list order."""
+    """Name Subjects by first mention; keep character spans in Subject list order."""
     subjects = sample["subjects"]
     slots = {str(s["subject_id"]): k for k, s in enumerate(subjects)}
     if len(slots) != len(subjects) or not 1 <= len(slots) <= 2:
         raise ValueError("public Subject IDs must be distinct, with one or two slots")
     body = condition_body(sample["final_change"])
     pieces, spans, cursor, size = [], [], 0, 0
+    mentioned = []
     for mention in MENTION.finditer(body):
         before = body[cursor : mention.start()]
         pieces.append(before)
@@ -29,10 +30,12 @@ def condition_spans(sample: dict) -> tuple[str, list[tuple[int, int, int]]]:
         subject_id = mention["id"]
         if subject_id not in slots:
             raise ValueError(f"public condition mentions unknown Subject {subject_id}")
+        if subject_id not in mentioned:
+            mentioned.append(subject_id)
         phrase = (
             "a group of people"
             if mention["group"]
-            else ("a person" if subject_id == "1" else "another person")
+            else ("a person" if subject_id == mentioned[0] else "another person")
         )
         spans.append((size, size + len(phrase), slots[subject_id]))
         pieces.append(phrase)

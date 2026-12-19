@@ -59,6 +59,8 @@ def main(argv=None):
         "export-scene-inputs",
         "train-reranker",
         "train-role-reader",
+        "train-position-reader",
+        "train-role-term",
         "register-seed",
         "lock-seed",
         "seeds-report",
@@ -182,6 +184,8 @@ def main(argv=None):
         "train-coarse",
         "train-reranker",
         "train-role-reader",
+        "train-position-reader",
+        "train-role-term",
         "register-seed",
         "lock-seed",
         "fit-evidence",
@@ -229,6 +233,8 @@ def main(argv=None):
         "train-coarse",
         "train-reranker",
         "train-role-reader",
+        "train-position-reader",
+        "train-role-term",
         "fit-evidence",
         "build-evidence",
         "predict-grounding",
@@ -296,6 +302,15 @@ def main(argv=None):
         from rcr.whoweave.rerank.train import train_reranker
 
         return train_reranker(cfg)
+    if command in ("train-position-reader", "train-role-term"):
+        validate_training_schedule(cfg)
+        if command == "train-position-reader":
+            from rcr.whoweave.rerank.fit_position import train_position_reader
+
+            return train_position_reader(cfg)
+        from rcr.whoweave.rerank.role_term import train_role_term
+
+        return train_role_term(cfg)
     if command == "train-role-reader":
         validate_training_schedule(cfg)
         from rcr.whoweave.reader.fit import train_role_reader

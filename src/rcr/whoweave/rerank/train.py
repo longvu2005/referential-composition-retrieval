@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import torch
+import torch.nn.functional as F
 from torch.nn import Module
 
 from rcr.common.io import sha256_file, write_json
@@ -49,7 +50,7 @@ from rcr.whoweave.rerank.evidence import RerankerEvidence, public_evidence, scor
 from rcr.whoweave.rerank.metrics import listwise_loss
 from rcr.whoweave.rerank.provenance import evidence_fingerprint
 
-CHECKPOINT_FORMAT = "whoweave-direct-reranker-8"
+CHECKPOINT_FORMAT = "whoweave-direct-reranker-9"
 
 
 def _device(cfg):
@@ -172,6 +173,12 @@ def fit_normalization_moments(ev, runs, pool, cfg, *, diagnostics=None):
     return stats
 
 
+def swap_loss(scores, swapped, columns, margin):
+    """Mean softplus(m - [S(q, I+) - S(q_swap, I+)]) at each query's target column."""
+    gap = (scores - swapped).gather(1, columns[:, None])
+    return F.softplus(margin - gap).mean()
+
+
 def fit_reranker(
     cfg: dict,
     ev: RerankerEvidence,
@@ -204,6 +211,12 @@ def fit_reranker(
     validate_image_moments(stats)
     restore_rng_state(normalization["rng_after_probe"])
     model = build_reranker(cfg).to(device)
+    if getattr(model, "role_fit_mode", None) == "joint":
+        from rcr.whoweave.rerank.role_term import estimate_sigma
+
+        with isolated_evaluation():
+            sigma, _ = estimate_sigma(ev, run, settings["batch_size"])
+        model.role_sigma.copy_(sigma)
     optimizer = torch.optim.Adam(
         model.parameter_groups(
             settings["lr"], settings["condition_reader_lr"], settings["weight_decay"]
@@ -246,27 +259,53 @@ def fit_reranker(
                 save_torch(candidate, selected)
         write_json(output / "selection.json", {"selected": best, "table": table})
         write_json(output / "history.json", history)
+    swap_weight = getattr(model, "swap_weight", settings["swap_weight"])
+    if swap_weight:
+        from rcr.whoweave.reader.pairs import swap_columns, swap_memberships
+
+        columns, coverage = swap_columns(cfg, run, ev.image_ids)
+        swapped = swap_memberships(run)
+        print(json.dumps({"swap_pairs": coverage}), flush=True)
     for epoch in range(first, settings["epochs"]):
         order = torch.randperm(n, generator=generator).to(device)
         started, losses, shares, gradients = time.time(), [], [], []
+        ranks, swap_losses = [], []
         model.train()
         for start in range(0, n, batch):
             pick = order[start : start + batch]
             optimizer.zero_grad(set_to_none=True)
             loss_value = 0.0
             scores = model(public_evidence(ev), scoring_run(run), pick, stats)
+            crop_share = model.scene_interaction.mean_crop_share
             loss = listwise_loss(scores, run["full_positive_mask"][pick])
+            rank_value = float(loss.detach())
+            chosen = columns[pick] >= 0 if swap_weight else None
+            if swap_weight and chosen.any():
+                rows = pick[chosen]
+                penalty = swap_loss(
+                    scores[chosen],
+                    model(
+                        public_evidence(ev),
+                        scoring_run(swapped),
+                        rows,
+                        stats,
+                        swap=True,
+                    ),
+                    columns[rows],
+                    settings["swap_margin"],
+                )
+                loss = loss + swap_weight * penalty
+                swap_losses.append(float(penalty.detach()))
             loss.backward()
             loss_value = float(loss.detach())
-            if model.scene_interaction.mean_crop_share is not None and math.isfinite(
-                model.scene_interaction.mean_crop_share
-            ):
-                shares.append(model.scene_interaction.mean_crop_share)
+            if crop_share is not None and math.isfinite(crop_share):
+                shares.append(crop_share)
             grad = torch.nn.utils.clip_grad_norm_(model.parameters(), float("inf"))
             if not math.isfinite(loss_value) or not torch.isfinite(grad):
                 raise FloatingPointError("nonfinite reranker loss or gradient norm")
             optimizer.step()
             losses.append(loss_value)
+            ranks.append(rank_value)
             step += 1
             gradients.append(float(grad))
             if tracker is not None:
@@ -276,7 +315,7 @@ def fit_reranker(
                     step,
                     {
                         "train/loss": loss_value,
-                        "train/listwise_loss": loss_value,
+                        "train/listwise_loss": rank_value,
                         **optimizer_metrics(optimizer, model.parameters()),
                         **gpu_metrics(device),
                         **diagnostics,
@@ -296,6 +335,8 @@ def fit_reranker(
             "seconds": round(time.time() - started, 1),
             "steps": step,
         }
+        if swap_losses:
+            record["swap_loss"] = sum(swap_losses) / len(swap_losses)
         if shares:
             record["crop_share"] = sum(shares) / len(shares)
         history.append(record)
@@ -329,7 +370,7 @@ def fit_reranker(
                 epoch + 1,
                 {
                     "train/loss": record["loss"],
-                    "train/listwise_loss": record["loss"],
+                    "train/listwise_loss": sum(ranks) / len(ranks),
                     **optimizer_metrics(optimizer, model.parameters()),
                     "gradient_norm": sum(gradients) / len(gradients),
                     "time/train_seconds": record["seconds"],
@@ -419,8 +460,19 @@ def fit_normalization_phase(cfg, ev):
         values,
         [
             phase_path(cfg, p)
-            for p in ("scene-basis", "identity", "pretrained", "role-reader")
+            for p in (
+                "scene-basis",
+                "identity",
+                "pretrained",
+                "role-reader",
+                "position-reader",
+            )
         ]
+        + (
+            [phase_path(cfg, "role-reader-refit")]
+            if cfg["ablation"] in ("refit-views", "without-cross-fitting")
+            else []
+        )
         + [
             Path(cfg["evidence"]["candidate_bank_dir"])
             / f"candidate-bank-seed-{pipeline_seed(cfg)}-train.pt",
@@ -444,6 +496,12 @@ def train_reranker(cfg: dict) -> None:
         from rcr.common.protocol import require_locked_upstream
 
         require_locked_upstream(cfg)
+        from rcr.common.provenance import fit_extension
+        from rcr.whoweave.ablation import prepare_ablation
+
+        fit_extension(cfg["rerank"]["output_dir"], create=True)
+
+        prepare_ablation(cfg)
     output = Path(cfg["rerank"]["output_dir"])
     output.mkdir(parents=True, exist_ok=True)
     ev = load_reranker_evidence(cfg, ("train", "val"), device)
@@ -510,6 +568,3 @@ def train_reranker(cfg: dict) -> None:
     ):
         if path.exists():
             record_artifact(path, provenance)
-    from rcr.common.protocol import pipeline_lock
-
-    pipeline_lock(cfg, write=True)

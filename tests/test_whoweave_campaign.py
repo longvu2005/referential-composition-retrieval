@@ -57,7 +57,9 @@ else:
         "fit-evidence",
         "build-evidence",
         "train-role-reader",
+        "train-position-reader",
         "train-reranker",
+        "train-role-term",
         "evaluate-reranker",
         "lock-seed",
         "verify-official",
@@ -66,8 +68,8 @@ else:
         "build-evidence",
         "evaluate-reranker",
     ]
-    assert all(r["gate"] is None for r in rows[:11])
-    assert all(r["gate"] == "test" for r in rows[11:])
+    assert all(r["gate"] is None for r in rows[:13])
+    assert all(r["gate"] == "test" for r in rows[13:])
     assert all(
         "--seed" not in r["args"]
         or r["args"][r["args"].index("--seed") + 1] == str(seed)

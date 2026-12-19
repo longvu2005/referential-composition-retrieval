@@ -39,11 +39,16 @@ Coarse completes 10 sampling epochs and selects 3/7/10 lexicographically by
 CandidateRecall@K, then earlier epoch. Basis and moments fit TRAIN
 only. The separate Subject reader uses the same five folds; its single epoch
 minimizes pair-weighted held-out TRAIN role loss over 1..30, earliest tie.
-OOF epoch-E weights provide TRAIN views and a full-TRAIN E-epoch fit provides
-public VAL/TEST views. No VAL/TEST identity supervision enters the reader.
-Reranker completes 20 epochs and selects 5/10/15/20 by mean Full and Macro
+OOF epoch-E weights provide TRAIN views; the arithmetic mean of those five selected
+readers provides public VAL/TEST views (F1). No VAL/TEST identity supervision enters the reader.
+A separate frozen position reader uses the same five TRAIN folds, completes 40
+epochs per fold and selects E by pair-weighted held-out TRAIN loss. It refits
+full TRAIN for E epochs for public and changed-text inference. Reranker completes 20 epochs and selects 5/10/15/20 by mean Full and Macro
 Full-mAP, earlier epoch on an unrounded tie. All seeds 0,7,21 are independent
-complete pipelines. The [method](whoweave_method.md) defines losses and fallbacks.
+complete pipelines. After reranker selection, one scalar role coefficient fits only
+verified TRAIN margins with the selected scorer frozen, then the pipeline locks.
+Registered controls publish zero or joint coefficients, or local role/position
+refits, without changing TEST gates. The [method](whoweave_method.md) defines losses and fallbacks.
 
 Report every learned seed and mean ± sample SD (`ddof=1`). A deterministic
 baseline has one actual run and no invented training SD or cloned seeds.

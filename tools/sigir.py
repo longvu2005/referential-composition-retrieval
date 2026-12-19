@@ -43,6 +43,7 @@ def plan(cfg, config, runtime):
         for method in official_methods()[1:]:
             flags = ("--seed", seed, "--set", "ablation=" + method)
             yield f"fit-{method}-{seed}", stage("train-reranker", *flags)
+            yield f"role-term-{method}-{seed}", stage("train-role-term", *flags)
             yield (
                 f"val-{method}-{seed}",
                 stage("evaluate-reranker", "--paper", "--split", "val", *flags),

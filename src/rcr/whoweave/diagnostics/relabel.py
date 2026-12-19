@@ -117,6 +117,10 @@ def text_evidence(ev, samples):
     other.condition_views = ViewTable(
         reader, samples, read_views(reader, other, samples)
     )
+    if hasattr(ev.condition_views, "position_reader_class"):
+        other.condition_views.position_reader_class = (
+            ev.condition_views.position_reader_class
+        )
     # ev.cfg already carries the verified TEST feature paths used by the bank.
     return other, native_prompts(cfg, samples, ev.device)
 

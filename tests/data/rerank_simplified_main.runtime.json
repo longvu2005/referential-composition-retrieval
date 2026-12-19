@@ -1,0 +1,13 @@
+{
+  "runtime": {
+    "os": "Darwin",
+    "platform": "macOS-13.7.8-x86_64-i386-64bit",
+    "arch": "x86_64",
+    "torch": "2.5.1",
+    "torch_build_sha256": "1ac08bdb67c53ff5ca4d1c36218ec54be1e7279a52a17e7700a9f41ab8991017",
+    "blas": "open",
+    "threads": 1
+  },
+  "golden_sha256": "812c74f34914ff7c6ec25605610de2ff11260b78bfee1d4fe1de68a19e0f6e08",
+  "protocol": "synthetic-simplified-main-text-apsi-scalar-mean-role-1"
+}

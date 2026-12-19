@@ -21,6 +21,7 @@ POLICY = {
     "buckets": "0,+/-1,2,4,8,16,32+;nearest-mention;earlier-tie",
     "attention": "shared key log(2*sigmoid(+/-delta));eager;all-layers",
     "pool": "last-position;final-ln;pretrained-head;l2;main-fp16-cache-policy",
+    "views": "train-own-held-out-fold;non-train-arithmetic-fold-mean;reencode-same",
 }
 
 

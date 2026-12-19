@@ -1,6 +1,10 @@
 # Saved results and table exports
 
-Main evaluations publish under `results/official/whoweave-shared-anonymized-v1/`:
+The published `results/official/whoweave-main/` predates the validated architecture
+(F1, frozen position pair branch, swap loss and post-hoc role term). It must be
+regenerated in a fresh campaign; the published files have not been edited.
+
+New main evaluations publish under the configured `<results_root>`:
 `<split>/seed-<s>/` for main and `ablations/<key>/<split>/seed-<s>/` for each arm.
 Each immutable cohort contains `metrics.json`, `per-query.npz`, `manifest.json`.
 The manifest binds source/config/runtime, split/data/gallery, membership, evidence,

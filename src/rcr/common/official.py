@@ -46,7 +46,7 @@ def official_methods():
         or list(plan["grounding_only"]) != list(GROUNDING_ABLATIONS)
         or plan["text_policy"] != PUBLIC_TEXT_POLICY
         or sha256_file(MATRIX)
-        != "2625d6d1ef1682ff05090e14dbf03c970508bce00d6e8ec04919539917e6bcd8"
+        != "6441040d5c69f17fc17cd6a8cb593fbcef88977aaabc37db1062143bd0eb0237"
     ):
         raise ValueError("official SIGIR registration differs")
     return methods
@@ -624,14 +624,28 @@ def verify_training_completion(cfg):
         or losses != selection["held_out_loss_by_epoch"]
     ):
         raise ValueError("reader selected epoch differs from TRAIN fold losses")
-    outer = root / "outer/last.pt"
-    if torch.load(outer, weights_only=True, map_location="cpu")["epoch"] != epoch:
-        raise ValueError("reader full TRAIN budget differs")
-    paths.append(outer)
     result["role-reader"] = {
         "selected_epoch": epoch,
         "budget": cfg["role_reader"]["epochs"],
         "fold_digest": reader["fold_digest"],
+    }
+    position = load_phase(cfg, "position-reader")["values"]
+    epoch, losses = choose_epoch(position["histories"], position["held_out_pairs"])
+    if (
+        epoch != position["selected_epochs"]
+        or losses != position["held_out_loss_by_epoch"]
+        or any(
+            len(h) != cfg["position_reader"]["epochs"] for h in position["histories"]
+        )
+    ):
+        raise ValueError("position reader budget/selection differs")
+    if position["fold_digest"] != reader["fold_digest"]:
+        raise ValueError("position and role reader folds differ")
+    load_phase(cfg, "role-term")
+    result["position-reader"] = {
+        "selected_epoch": epoch,
+        "budget": cfg["position_reader"]["epochs"],
+        "fold_digest": position["fold_digest"],
     }
     return result, paths
 
@@ -642,6 +656,7 @@ def validate_official_schedule(cfg):
         (cfg["coarse"]["scoring"], "shortlist_size", 500),
         (cfg["grounding"], "num_folds", 5),
         (cfg["role_reader"], "epochs", 30),
+        (cfg["position_reader"], "epochs", 40),
         (cfg["grounding"], "epochs", 15),
         (cfg["grounding"], "validation_epochs", [5, 10, 15]),
         (cfg["coarse"]["train"]["identity"], "epochs", 10),

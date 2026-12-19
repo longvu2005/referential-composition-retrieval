@@ -35,7 +35,7 @@ ALLOW_TEST=1 python tools/sigir.py --runtime "$RUNTIME_CONFIG" --execute --inclu
 ```
 
 One worker acquires the queue lock. Each seed in order (0, 7, 21) completes
-14 reranker fits and VAL evaluations, five grounding fits, standalone grounding
+23 reranker fits and VAL evaluations, five grounding fits, standalone grounding
 evaluation and an interim VAL report. The worker then runs selected-checkpoint
 VAL diagnostics, the three-seed report and the matrix lock. The driver checks
 the lock before the single TEST stage. It reuses main results and evidence,
@@ -60,3 +60,21 @@ Omit `--seed` for the complete three-seed table after diagnostics. Exports
 under `<results_root>` use `paper-val-seed-S`, `paper-val` or `paper-test`
 with Markdown, JSON and CSV extensions. Only the report stages aggregate
 cohorts. Incomplete unrelated cohorts cannot block single-seed publication.
+
+
+The validated-main controls are L1 (zero beta), H15 (joint beta), H18 (swap-only
+beta gradient), H16 (own-view role term), appendix C2 (restored APSI position bias), L3 (no
+swap loss), L5a (no pair branch), L5b (unary position), L5c (sentence-free
+position), F1 (non-TRAIN full-refit views) and A4 (in-sample TRAIN refit views).
+`without-position-bias` (formerly `without-position-logits`) is replaced by
+`with-position-bias`, preserving C2 as an appendix restoration. Main now uses
+text-only APSI and scalar beta on the mean of separately scaled role channels.
+W-context ties apply to main and C1; C2 is a descriptive comparison. A4 no longer uses a fold mean on TRAIN.
+The queue's reranker command prepares only the required local fitted replacement,
+then runs the normal moments, 20-epoch reranker and role publication sequence.
+The A1/B1/B3 interaction remains a comparison of the replaced components with
+pair and role paths retained. Old whole-score M tie expectations were removed.
+
+This source requires a fresh main campaign: historical `results/official/whoweave-main/`
+predates the validated architecture. Keep roots/runtime fixed within the new
+campaign; do not mix old results or resume old checkpoints under this inventory.

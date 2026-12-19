@@ -111,7 +111,6 @@
         "apsi": {
           "grid_size": "int",
           "appearance_rank": "int",
-          "initial_position_decay": "number",
           "initial_text_scale": "number",
           "initial_crop_share": "number"
         }
@@ -128,7 +127,9 @@
         "lr": "number",
         "condition_reader_lr": "number",
         "weight_decay": "number",
-        "normalization_batch_size": "int"
+        "normalization_batch_size": "int",
+        "swap_weight": "number",
+        "swap_margin": "number"
       },
       "evaluate": {
         "batch_size": "int",
@@ -147,7 +148,18 @@
       "batch_size": "int",
       "lr": "number",
       "weight_decay": "number",
-      "rank": "int"
+      "rank": "int",
+      "targets": "str"
+    },
+    "position_reader": {
+      "epochs": "int",
+      "batch_size": "int",
+      "lr": "number",
+      "weight_decay": "number",
+      "dropout": "number"
+    },
+    "role_term": {
+      "max_iter": "int"
     }
   },
   "runtime": {
@@ -226,5 +238,30 @@
         }
       ]
     }
-  }
+  },
+  "ablations": [
+    "shared-condition",
+    "unanchored-roles",
+    "independent-pooling",
+    "unbound-pooling",
+    "shared-independent-pooling",
+    "without-apsi",
+    "with-position-bias",
+    "without-bilinear-reader",
+    "image-level-fusion",
+    "without-cross-fitting",
+    "without-max-pooling",
+    "subject-balanced-pooling",
+    "global-crop-share",
+    "without-image-features",
+    "without-role-term",
+    "joint-role-coefficient",
+    "swap-gradient-role-coefficient",
+    "non-antisymmetric-role-term",
+    "without-swap-loss",
+    "without-position-reader",
+    "unary-position",
+    "sentence-free-position",
+    "refit-views"
+  ]
 }

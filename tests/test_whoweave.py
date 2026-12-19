@@ -82,6 +82,9 @@ def _bundle(root):
             "image_ids": image_ids,
             "offsets": offsets,
             "head_valid": torch.rand(n_det, generator=g) > 0.2,
+            "boxes": torch.cat((boxes, boxes + 10), 1),
+            "head_boxes": torch.cat((boxes, boxes + 10), 1),
+            "image_sizes": torch.full((n_img, 2), 20),
         },
         root / "gallery-geometry.pt",
     )
@@ -457,7 +460,7 @@ def _assert_golden(cfg, *, sentence=False):
         "without-bilinear-reader": "reader-rank0",
         "without-max-pooling": "pool-mean",
         "without-image-features": "no-image-scores",
-        "without-position-logits": "no-position",
+        "with-position-bias": None,
     }
     legacy_tensors = {
         "fresh": "initial_scores",
@@ -495,6 +498,9 @@ def _train_and_evaluate(cfg, tmp_path):
     path = tmp_path / "whoweave.yaml"
     save_config(path, cfg)
     main(["train-reranker", "--config", str(path)])
+    from conftest import synthetic_role_term
+
+    synthetic_role_term(cfg)
     report = main(["evaluate-reranker", "--config", str(path)])
     assert set(report["metrics"]) >= {
         "full_map",
@@ -647,6 +653,9 @@ def test_reranker_selection_table(config, results_directory, monkeypatch, mismat
         lambda *_: {"full_map": next(scores), "macro_full_map": 50.0},
     )
     train_reranker(config)
+    from conftest import synthetic_role_term
+
+    synthetic_role_term(config)
     directory = results_directory / "val" / "seed-0"
     if mismatch:
         config["rerank"]["evaluate"]["checkpoints"] = ["epoch-15.pt"]
@@ -972,6 +981,7 @@ def test_build_evidence_to_rerank(cached_workflow, tmp_path, monkeypatch):
         ]
     ) == len(data.splits["train"]) + len(data.splits["val"])
     main(["train-role-reader", "--config", str(path)])
+    main(["train-position-reader", "--config", str(path)])
     _train_and_evaluate(cfg, tmp_path)
     with pytest.raises(PermissionError, match="TEST is reserved"):
         main(["build-evidence", "--config", str(path), "--split", "test"])
@@ -1760,7 +1770,10 @@ def test_export_missing_only_and_split_selection(patch_config, tmp_path, monkeyp
         ]
     )
     assert report["exported_image_ids"] == ["c-seed21", "m-square"]
-    assert sorted(p.stem for p in out.glob("*.jpg")) == report["exported_image_ids"]
+    assert (
+        sorted(p.stem for p in out.glob("*.jpg") if not p.name.startswith("._"))
+        == report["exported_image_ids"]
+    )
 
 
 def test_list_missing_uses_patch_rebuild_union_without_data_or_encoders(

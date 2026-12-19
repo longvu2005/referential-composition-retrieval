@@ -12,7 +12,7 @@ from rcr.common.runtime import numerical_runtime
 REPOSITORY = Path(__file__).resolve().parents[3]
 # Pin the inventory itself. Editing the exception list or a reference hash must
 # never make a changed training source look like the original campaign.
-INVENTORY_SHA256 = "b64cbb490ed949b7736a32ef31cc29753ba61bdb30aaebf3b0a5bcdaad12c5e3"
+INVENTORY_SHA256 = "dfbff5c01f7f9bf4f074104a2f2cea7ba1dfe02ca8577b7f4f3f3a3549c6adcd"
 
 
 def _inventory():

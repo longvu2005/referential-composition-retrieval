@@ -1,4 +1,4 @@
-"""Strict TRAIN role supervision; pairs without one crop per Subject are not fitted."""
+"""TRAIN role supervision from the aligned target members of each Subject."""
 
 from __future__ import annotations
 
@@ -31,6 +31,32 @@ def strict_slots(sample, labels):
     if any(len(rows) != 1 for rows in slots) or slots[0] == slots[1]:
         return None, "not_exactly_one_crop"
     return [rows[0] for rows in slots], "kept"
+
+
+def member_slots(sample, labels):
+    """Detection slots of each Subject's aligned members, at least one per Subject."""
+    if len(sample["subjects"]) != 2:
+        return None, "not_two_subjects"
+    slots = []
+    for subject in sample["subjects"]:
+        matched = [
+            [i for i, label in enumerate(labels) if str(label) == str(identity)]
+            for identity in subject["identity_ids"]
+        ]
+        slots.append([rows[0] for rows in matched if len(rows) == 1])
+    if not all(slots):
+        return None, "no_matched_member"
+    return slots, "kept"
+
+
+def subject_target(ev, rows):
+    """Normalized mean member feature; one member keeps its own feature exactly."""
+    rows = torch.tensor(rows, device=ev.device)
+    features = F.normalize(
+        ev.body[rows].float() + ev.head[rows].float() * ev.head_valid[rows, None],
+        dim=-1,
+    )
+    return features[0] if len(rows) == 1 else F.normalize(features.mean(0), dim=-1)
 
 
 def inputs_digest(cfg):
@@ -78,19 +104,23 @@ def load_targets(cfg, ev, wanted=None):
         start, end = ev.offsets[j : j + 2].tolist()
         if len(identities) != end - start:
             raise ValueError("supervision detection slots differ from gallery offsets")
-        slots, reason = strict_slots(sample, identities)
+        if cfg["role_reader"]["targets"] == "single":
+            slots, reason = strict_slots(sample, identities)
+            slots = slots and [[slot] for slot in slots]
+        else:
+            slots, reason = member_slots(sample, identities)
         counts[pair["case_type"] + "/" + reason] += 1
         if slots is None:
             continue
-        rows = torch.tensor([start + slot for slot in slots], device=ev.device)
-        target = (
-            ev.body[rows].float() + ev.head[rows].float() * ev.head_valid[rows, None]
+        target = torch.stack(
+            [subject_target(ev, [start + slot for slot in rows]) for rows in slots]
         )
         examples.append(
             {
                 "sample": sample,
                 "pair": pair,
-                "target": F.normalize(target, dim=-1).detach(),
+                "target": target.detach(),
+                "detection_rows": [[start + slot for slot in rows] for rows in slots],
             }
         )
     counts["verified"] = len(pairs)

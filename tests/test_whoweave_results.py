@@ -137,7 +137,12 @@ def test_aggregation_refuses_incomplete_or_unauthorized_results(tmp_path, defect
     path = directory / "manifest.json"
     manifest = json.loads(path.read_text())
     if defect == "missing":
-        shutil.rmtree(directory)
+
+        def ignore_missing(function, path, error):
+            if not isinstance(error[1], FileNotFoundError):
+                raise error[1]
+
+        shutil.rmtree(directory, onerror=ignore_missing)
     elif defect == "orphan":
         path.unlink()
     elif defect == "tampered":
@@ -220,3 +225,30 @@ def test_val_test_require_identical_selected_pipeline(tmp_path):
     path.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="VAL/TEST selected checkpoint differs"):
         aggregate_results(tmp_path)
+
+
+@pytest.mark.parametrize("arm", ["unary-position", "sentence-free-position"])
+def test_only_position_replacement_may_change_position_artifact(tmp_path, arm):
+    import copy
+
+    from rcr.whoweave.rerank.results import _same_pipeline
+
+    _cohort(tmp_path)
+    main = json.loads((tmp_path / "val/seed-0/manifest.json").read_text())
+    main["evidence_fingerprint"]["position_reader"] = "main-position"
+    other = copy.deepcopy(main)
+    other["ablation"] = arm
+    other["evidence_fingerprint"]["position_reader"] = "local-position"
+    _same_pipeline(main, other, same_split=True)
+    _same_pipeline(other, main, same_split=True)
+    tampered = copy.deepcopy(other)
+    tampered["evidence_fingerprint"]["position_reader"] = "wrong-local-position"
+    with pytest.raises(ValueError, match="position_reader"):
+        _same_pipeline(other, tampered, same_split=True)
+    tampered = copy.deepcopy(other)
+    tampered["ablation"] = "without-role-term"
+    with pytest.raises(ValueError, match="position_reader"):
+        _same_pipeline(main, tampered, same_split=True)
+    other["evidence_fingerprint"]["condition_sentences"] = "changed"
+    with pytest.raises(ValueError, match="condition_sentences"):
+        _same_pipeline(main, other, same_split=True)

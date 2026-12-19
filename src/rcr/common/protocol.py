@@ -136,12 +136,16 @@ def pipeline_lock(cfg, *, write=False):
 
     verify_evidence_phases(cfg)
     load_phase(cfg, "normalization")
+    load_phase(cfg, "position-reader")
+    load_phase(cfg, "role-term")
     for phase in (
         "grounding",
         "identity",
         "pretrained",
         "scene-basis",
         "role-reader",
+        "position-reader",
+        "role-term",
         "normalization",
     ):
         fitted = phase_path(cfg, phase)
@@ -152,6 +156,14 @@ def pipeline_lock(cfg, *, write=False):
         # sentences allows appends while binding all fitted rows. The opaque
         # TEST verifier catches edits before opening any public/label input.
         paths.extend(Path(name) for name in json.loads(sidecar.read_text())["inputs"])
+    if cfg["ablation"] in ("refit-views", "without-cross-fitting"):
+        refit = phase_path(cfg, "role-reader-refit")
+        load_phase(cfg, "role-reader-refit")
+        paths.extend((refit, refit.with_suffix(".json")))
+        paths.extend(
+            Path(name)
+            for name in json.loads(refit.with_suffix(".json").read_text())["inputs"]
+        )
     from rcr.common.official import verify_training_completion
 
     completion, completion_paths = verify_training_completion(cfg)

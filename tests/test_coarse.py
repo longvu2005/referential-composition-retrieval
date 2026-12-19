@@ -120,7 +120,11 @@ def test_cache_build_train_retrieve_evaluate(cached_workflow, tmp_path, monkeypa
         "pooled_text_cache",
     ):
         # Only fixture directories under tmp_path are replaced.
-        shutil.rmtree(cfg["data"][key])
+        def ignore_missing(function, path, error):
+            if not isinstance(error[1], FileNotFoundError):
+                raise error[1]
+
+        shutil.rmtree(cfg["data"][key], onerror=ignore_missing)
     cfg["cache"].update(splits=["train", "val"], image_batch_size=2, crop_batch_size=4)
     # Declare capacity once; the official resolver synchronizes the bank.
     cfg = override_config(cfg, {"coarse.scoring.shortlist_size": 5})
@@ -379,7 +383,9 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
                 "fit-evidence",
                 "build-evidence",
                 "train-role-reader",
+                "train-position-reader",
                 "train-reranker",
+                "train-role-term",
             ]
             * 3
         )
@@ -389,7 +395,7 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
                     "--seed" in c and c[c.index("--seed") + 1] == str(seed)
                     for c in commands
                 )
-                == 6
+                == 8
             )
     elif arguments == ["val"]:
         assert names == ["evaluate-reranker"]
@@ -402,17 +408,19 @@ def test_whoweave_driver_commands(tmp_path, arguments, allow_test):
         )
     else:
         chosen = official_methods()[1:] if arguments[1] == "all" else [arguments[1]]
-        expected = (["train-reranker"] * 3 + ["evaluate-reranker"]) * len(chosen)
+        expected = (
+            ["train-reranker", "train-role-term"] * 3 + ["evaluate-reranker"]
+        ) * len(chosen)
         assert names == expected
         for i, arm in enumerate(chosen):
-            group = commands[4 * i : 4 * (i + 1)]
+            group = commands[7 * i : 7 * (i + 1)]
             assert all(f"ablation={arm}" in command for command in group)
-            assert [row[row.index("--seed") + 1] for row in group[:3]] == [
+            assert [row[row.index("--seed") + 1] for row in group[:6:2]] == [
                 "0",
                 "7",
                 "21",
             ]
-            assert group[3][group[3].index("--split") + 1] == "val"
+            assert group[6][group[6].index("--split") + 1] == "val"
     for command in commands:
         if "--split" in command:
             split = command[command.index("--split") + 1]

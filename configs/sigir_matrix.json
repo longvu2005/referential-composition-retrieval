@@ -1,24 +1,133 @@
 {
   "protocol": "whoweave-sigir-2",
-  "text_policy": "whoweave-shared-anonymized-v1",
-  "seeds": [0, 7, 21],
+  "text_policy": "whoweave-shared-anonymized-v2",
+  "seeds": [
+    0,
+    7,
+    21
+  ],
   "initial_reference": "S_init",
   "retrieval": {
-    "main": ["main", "Main", "WhoWeave"],
-    "shared-condition": ["main", "A1", "Shared condition"],
-    "unanchored-roles": ["main", "A3", "Unanchored roles"],
-    "independent-pooling": ["main", "B1", "Independent pooling"],
-    "unbound-pooling": ["main", "B2", "Unbound pooling"],
-    "shared-independent-pooling": ["main", "B3", "Shared condition and independent pooling"],
-    "without-apsi": ["main", "C1", "Without APSI"],
-    "without-position-logits": ["main", "C2", "Person-agnostic context"],
-    "without-bilinear-reader": ["main", "D1", "Without bilinear reader"],
-    "image-level-fusion": ["main", "D3", "Image-level fusion baseline"],
-    "without-cross-fitting": ["appendix", "A4", "Without cross-fitting"],
-    "without-max-pooling": ["appendix", "B4", "Without max pooling"],
-    "subject-balanced-pooling": ["appendix", "B5", "Subject-balanced pooling"],
-    "global-crop-share": ["appendix", "C4", "Global crop share"],
-    "without-image-features": ["appendix", "D2", "Without image features"]
+    "main": [
+      "main",
+      "Main",
+      "WhoWeave"
+    ],
+    "shared-condition": [
+      "main",
+      "A1",
+      "Shared condition"
+    ],
+    "unanchored-roles": [
+      "main",
+      "A3",
+      "Unanchored roles"
+    ],
+    "independent-pooling": [
+      "main",
+      "B1",
+      "Independent pooling"
+    ],
+    "unbound-pooling": [
+      "main",
+      "B2",
+      "Unbound pooling"
+    ],
+    "shared-independent-pooling": [
+      "main",
+      "B3",
+      "Shared condition and independent pooling"
+    ],
+    "without-apsi": [
+      "main",
+      "C1",
+      "Without APSI"
+    ],
+    "with-position-bias": [
+      "appendix",
+      "C2",
+      "With APSI position bias"
+    ],
+    "without-bilinear-reader": [
+      "main",
+      "D1",
+      "Without bilinear reader"
+    ],
+    "image-level-fusion": [
+      "main",
+      "D3",
+      "Image-level fusion baseline"
+    ],
+    "without-cross-fitting": [
+      "appendix",
+      "A4",
+      "Without cross-fitting"
+    ],
+    "without-max-pooling": [
+      "appendix",
+      "B4",
+      "Without max pooling"
+    ],
+    "subject-balanced-pooling": [
+      "appendix",
+      "B5",
+      "Subject-balanced pooling"
+    ],
+    "global-crop-share": [
+      "appendix",
+      "C4",
+      "Global crop share"
+    ],
+    "without-image-features": [
+      "appendix",
+      "D2",
+      "Without image features"
+    ],
+    "without-role-term": [
+      "main",
+      "L1",
+      "Without role term"
+    ],
+    "joint-role-coefficient": [
+      "main",
+      "H15",
+      "Joint role coefficient"
+    ],
+    "swap-gradient-role-coefficient": [
+      "main",
+      "H18",
+      "Swap-gradient role coefficient"
+    ],
+    "non-antisymmetric-role-term": [
+      "main",
+      "H16",
+      "Non-antisymmetric role term"
+    ],
+    "without-swap-loss": [
+      "main",
+      "L3",
+      "Without swap loss"
+    ],
+    "without-position-reader": [
+      "main",
+      "L5a",
+      "Without position reader"
+    ],
+    "unary-position": [
+      "main",
+      "L5b",
+      "Unary position"
+    ],
+    "sentence-free-position": [
+      "main",
+      "L5c",
+      "Sentence-free position"
+    ],
+    "refit-views": [
+      "main",
+      "F1",
+      "Refit views"
+    ]
   },
   "grounding_only": {
     "without-learned-matching": "Without learned matching",
@@ -27,37 +136,132 @@
     "without-count-prior": "Without count prior",
     "without-within-set-contrast": "Without within-set contrast"
   },
-  "grounding": {"folds": 5, "epochs": 15, "val": [5,10,15], "maximize": "aligned_subject_mean_f1"},
-  "coarse": {"epochs": 10, "val": [3,7,10], "maximize": "CandidateRecall@500"},
-  "rerank": {"epochs": 20, "val": [5,10,15,20], "maximize": "(Full+Macro)/2", "normalization": "per arm TRAIN", "K": 500, "tail": "stable S_init"},
+  "grounding": {
+    "folds": 5,
+    "epochs": 15,
+    "val": [
+      5,
+      10,
+      15
+    ],
+    "maximize": "aligned_subject_mean_f1"
+  },
+  "coarse": {
+    "epochs": 10,
+    "val": [
+      3,
+      7,
+      10
+    ],
+    "maximize": "CandidateRecall@500"
+  },
+  "rerank": {
+    "epochs": 20,
+    "val": [
+      5,
+      10,
+      15,
+      20
+    ],
+    "maximize": "(Full+Macro)/2",
+    "normalization": "per arm TRAIN",
+    "K": 500,
+    "tail": "stable S_init"
+  },
   "selection": "unrounded VAL, earliest tie, complete all budgets",
   "diagnostics": {
-    "exclude": ["image-level-fusion"],
-    "val": ["M", "T", "W", "J", "reassigned", "prefix", "oracle"],
-    "test": ["M", "J", "reassigned", "prefix"],
-    "J": ["main", "shared-condition"],
+    "exclude": [
+      "image-level-fusion"
+    ],
+    "val": [
+      "M",
+      "T",
+      "W",
+      "J",
+      "reassigned",
+      "prefix",
+      "oracle"
+    ],
+    "test": [
+      "M",
+      "J",
+      "reassigned",
+      "prefix"
+    ],
+    "J": [
+      "main",
+      "shared-condition"
+    ],
     "reassignment_seed": 11,
-    "prefix_k_main": [100,250,500],
-    "ties": {"M": ["A1","B3"], "M_equal_members": ["B1"], "W-context": ["C1","C2"]}
-  },
-  "contrasts": {
-    "identity–condition correspondence": {
-      "main-B2": ["Full","TWO-SUBJECT"], "main-B1": ["Full","TWO-SUBJECT"]
-    },
-    "Subject-specific binding": {
-      "main-A1": ["DUAL"], "interaction": ["DUAL","RELATIONAL","TWO-SUBJECT","Full","INDIVIDUAL"],
-      "accuracy": ["M","T"]
-    },
-    "context without losing the referred person": {
-      "main-C1": ["Full","ID-filtered Full","ID-R@1"], "main-C2": ["Full"], "accuracy": ["W-context"]
+    "prefix_k_main": [
+      100,
+      250,
+      500
+    ],
+    "ties": {
+      "W-context": [
+        "Main",
+        "C1"
+      ],
+      "M": [],
+      "M_equal_members": []
     }
   },
-  "interaction": {"Main": 1, "A1": -1, "B1": -1, "B3": 1},
+  "contrasts": {
+    "identity\u2013condition correspondence": {
+      "main-B2": [
+        "Full",
+        "TWO-SUBJECT"
+      ],
+      "main-B1": [
+        "Full",
+        "TWO-SUBJECT"
+      ]
+    },
+    "Subject-specific binding": {
+      "main-A1": [
+        "DUAL"
+      ],
+      "interaction": [
+        "DUAL",
+        "RELATIONAL",
+        "TWO-SUBJECT",
+        "Full",
+        "INDIVIDUAL"
+      ],
+      "accuracy": [
+        "M",
+        "T"
+      ]
+    },
+    "context without losing the referred person": {
+      "main-C1": [
+        "Full",
+        "ID-filtered Full",
+        "ID-R@1"
+      ],
+      "accuracy": [
+        "W-context"
+      ]
+    }
+  },
+  "interaction": {
+    "Main": 1,
+    "A1": -1,
+    "B1": -1,
+    "B3": 1
+  },
   "negative_control": "INDIVIDUAL",
   "inference": {
-    "draws": 8000, "seed": 94,
+    "draws": 8000,
+    "seed": 94,
     "support": "Directional support requires CI95 above the null and three positive signs. M and T pool role-only DUAL and RELATIONAL pairs.",
-    "weak_check": {"main-C1": ["ID-filtered Full","ID-R@1"]},
+    "weak_check": {
+      "main-C1": [
+        "ID-filtered Full",
+        "ID-R@1"
+      ]
+    },
     "weak_rule": "The upper CI95 bound of main minus C1 must be at least zero. This weak check cannot establish non-inferiority."
   },
   "exposure_history": "docs/whoweave_test_history.md"

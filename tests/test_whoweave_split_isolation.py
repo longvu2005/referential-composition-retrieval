@@ -468,39 +468,42 @@ def test_fixed_reranker_scoring_interface_and_ranking_ignore_labels(
     from rcr.whoweave.rerank.train import fit_normalization_moments
 
     cfg = synthetic_config.__wrapped__(tmp_path)
+    from rcr.whoweave.evidence.fitted import load_phase, phase_path, publish_phase
+
+    role = load_phase(cfg, "role-reader")["values"]
+    position_path = phase_path(cfg, "position-reader")
+    position = copy.deepcopy(load_phase(cfg, "position-reader")["values"])
     cfg["ablation"] = variant
-    if variant in ("without-cross-fitting", "unanchored-roles"):
-        from reader_helpers import tiny_loader
+    if variant in (
+        "refit-views",
+        "without-cross-fitting",
+        "unary-position",
+        "sentence-free-position",
+    ):
+        from rcr.common.provenance import fit_extension
 
-        from rcr.whoweave.ablation import views
-        from rcr.whoweave.reader import model as reader_model
+        fit_extension(cfg["rerank"]["output_dir"], create=True)
+    if variant in ("refit-views", "without-cross-fitting"):
+        publish_phase(
+            cfg,
+            "role-reader-refit",
+            {
+                "state": role["fold_states"][0],
+                "selected_epochs": role["selection"]["selected_epochs"],
+                "train_ids": role["sample_ids"],
+            },
+            [phase_path(cfg, "role-reader")],
+        )
+    if variant in ("unary-position", "sentence-free-position"):
+        if variant == "sentence-free-position":
+            from rcr.whoweave.ablation.sentence_free_position import (
+                ConstantPositionReader,
+            )
 
-        monkeypatch.setattr(reader_model, "load_condition_text_encoder", tiny_loader)
-        # Supply selected fold snapshots absent from the equal-slot fixture.
-        load = views.load_phase
-
-        def with_snapshots(config, phase):
-            record = load(config, phase)
-            values = record["values"]
-            root = views.phase_path(config, phase).parent.parent / "role-reader"
-            for entry in values["selection"]["inner"]:
-                fold = entry["fold"]
-                path = root / f"inner-{fold}/epoch-1.pt"
-                torch.save(
-                    {
-                        "epoch": 1,
-                        "signature": entry["signature"],
-                        "model_state_dict": values["outer_state"],
-                    },
-                    path,
-                )
-                entry.update(
-                    epoch_sha256={"1": sha256_file(path)},
-                    held_out_ids=values["sample_ids"][fold::5],
-                )
-            return record
-
-        monkeypatch.setattr(views, "load_phase", with_snapshots)
+            state = ConstantPositionReader().state_dict()
+            position["state"] = state
+            position["fold_states"] = [state] * 5
+        publish_phase(cfg, "position-reader", position, [position_path])
     ev = load_reranker_evidence(cfg, ("train", "val"), "cpu")
     train, run = ev.banks["train"][0], ev.banks["val"][0]
     stats = fit_normalization_moments(
@@ -671,7 +674,10 @@ def test_lock_rejects_incomplete_or_mismatched_training_records(
 
     cfg = synthetic_config.__wrapped__(tmp_path)
     output = Path(cfg["rerank"]["output_dir"])
-    output.mkdir()
+    output.mkdir(exist_ok=True)
+    from conftest import synthetic_role_term
+
+    synthetic_role_term(cfg, lock=False)
     rows = [
         {"epoch": e, "full_map": 0.5, "macro_full_map": 0.5}
         for e in cfg["rerank"]["train"]["validation_epochs"]

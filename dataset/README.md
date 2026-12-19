@@ -28,6 +28,7 @@ location, set `data.image_root` in `configs/runtime/local.yaml`.
 | `gallery.jsonl` | Ordered image registry for shared features |
 | `head_boxes.jsonl` | Ground truth head and identity annotations |
 | `context_pairs.jsonl` | Verified text pairs for DUAL and RELATIONAL queries |
+| `binding_negatives.jsonl` | Reviewed Binding negatives per query |
 | `manifest.json` | Dataset version and counts |
 | `splits/{train,val,test}.txt` | Sample IDs for each split |
 
@@ -54,3 +55,15 @@ Each row of `context_pairs.jsonl` links one DUAL or RELATIONAL query and its tar
 to a rewritten condition that is false for that target. Every row was
 verified by human review. TRAIN pairs fit the Subject reader. VAL pairs are used only for
 diagnostics.
+
+## Binding negatives
+
+A Binding negative contains every required identity and every requested state,
+action or relation, but at least one condition is not satisfied by the
+specified Subject. Each row of `binding_negatives.jsonl` lists one reviewed query
+(`sample_id`, `split`, `case_type`, `query_image_id`, `target_image_id`) and its
+`binding_negative_image_ids` in the candidate catalog's CLIP order. Candidates
+are the query split's identity-compatible images outside the reviewed Full
+Positives. An empty list means the query was reviewed and has none; queries
+without a row were not reviewed. The images are not Full Positives. The method
+and the evaluation do not read this file.

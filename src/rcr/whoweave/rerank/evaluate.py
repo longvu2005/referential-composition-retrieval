@@ -68,9 +68,15 @@ def post_apsi_scores(ev, model, stats, run, pick, seed):
             start[local] + (position + local.new_tensor(shifts)[local]) % counts[local]
         )
         x = torch.cat((x[..., :1], x[shifted, ..., 1:]), -1)
+    pair = (
+        model.pair_evidence(ev, run, pick, stats, x, local, member, owner)
+        if hasattr(model, "pair_output")
+        else None
+    )
     x = (x - stats["pair_features"][0]) / stats["pair_features"][1]
     z = model.pool_person_features(x, local, member, owner, B, m, run, pick)
-    return model.fusion(z, ev, run, pick, stats)
+    score = model.fusion(z, ev, run, pick, stats)
+    return score if pair is None else score + pair @ model.pair_output
 
 
 def prefix_metrics(run, scores, k):
@@ -121,6 +127,23 @@ def score_shortlist(
             out[pick] = post_apsi_scores(ev, model, stats, run, pick, reassignment_seed)
         else:
             out[pick] = model(ev, run, pick, stats, None)
+        if (
+            reassignment_seed is not None
+            and getattr(model, "role_fit_mode", None) == "joint"
+        ):
+            out[pick] += (
+                model.role_components(
+                    ev, run, pick, model.role_sigma, reassignment_seed
+                )
+                * model.role_coefficient
+            )
+        if hasattr(model, "role_beta"):
+            out[pick] += (
+                model.role_components(
+                    ev, run, pick, model.role_sigma, reassignment_seed
+                )
+                * model.role_beta
+            )
     return out
 
 
@@ -132,7 +155,7 @@ def _checkpoints(cfg):
     return [Path(n) if Path(n).is_absolute() else output / n for n in names]
 
 
-def _load_model(path, cfg, ev):
+def _load_model(path, cfg, ev, *, with_role_term=True):
     from rcr.whoweave.evidence.fitted import (
         load_phase,
         phase_path,
@@ -215,6 +238,10 @@ def _load_model(path, cfg, ev):
         k: tuple(t.to(ev.device) for t in v)
         for k, v in normalization["moments"].items()
     }
+    if with_role_term:
+        from rcr.whoweave.rerank.role_term import attach_role_term
+
+        attach_role_term(cfg, model, ev.device)
     return model.eval(), stats
 
 
@@ -347,6 +374,9 @@ def evaluate_reranker(cfg: dict, split: str | None = None, *, paper=False) -> di
         from rcr.common.provenance import extension_digest
 
         manifest["extension_digest"] = extension_digest()
+    from rcr.whoweave.evidence.fitted import phase_path
+
+    manifest["role_term_sha256"] = sha256_file(phase_path(cfg, "role-term"))
     from rcr.evaluation.provenance import digest_json
 
     manifest["gallery_ids_sha256"] = digest_json(

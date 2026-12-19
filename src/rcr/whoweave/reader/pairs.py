@@ -100,6 +100,38 @@ def swap_memberships(run):
     return out
 
 
+def swap_columns(cfg, run, image_ids):
+    """Shortlist column of each verified TRAIN target, or -1 without a usable swap.
+
+    Review established that every listed pair is false after the exchange. Queries
+    with an empty predicted Subject or a target outside the shortlist are skipped.
+    """
+    from rcr.whoweave.rerank.probes import pooling_population
+
+    pairs = verified_pairs(
+        Path(cfg["data"]["final_dir"]) / "context_pairs.jsonl",
+        "train",
+        set(run["sample_ids"]),
+    )
+    usable = pooling_population(run)["both_present"].tolist()
+    by_id = {sid: q for q, sid in enumerate(run["sample_ids"])}
+    by_image = {image: i for i, image in enumerate(image_ids)}
+    candidates = run["candidate_image_indices"]
+    columns = torch.full((len(by_id),), -1, device=candidates.device)
+    counts = {"verified": len(pairs), "empty_prediction": 0, "outside_shortlist": 0}
+    for pair in pairs:
+        q = by_id[pair["sample_id"]]
+        hit = torch.nonzero(candidates[q] == by_image[pair["target_image_id"]])
+        if not usable[q]:
+            counts["empty_prediction"] += 1
+        elif not len(hit):
+            counts["outside_shortlist"] += 1
+        else:
+            columns[q] = hit[0, 0]
+    counts["used"] = int((columns >= 0).sum())
+    return columns, counts
+
+
 @torch.no_grad()
 def replace_conditions(cfg, ev, run, samples):
     evidence, modified = copy.copy(ev), dict(run)
